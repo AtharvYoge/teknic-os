@@ -1,0 +1,62 @@
+import type { en } from "@/i18n/locales/en";
+
+/** Stable, loggable error codes. Never shown to users directly. */
+export type ErrorCode =
+  | "UNEXPECTED"
+  | "VALIDATION_FAILED"
+  | "PLATFORM_UNAVAILABLE"
+  | "STORAGE_UNAVAILABLE"
+  | "DB_UNIQUE_VIOLATION"
+  | "DB_FOREIGN_KEY_VIOLATION"
+  | "DB_NOT_NULL_VIOLATION"
+  | "DB_CHECK_VIOLATION"
+  | "DB_BUSY"
+  | "DB_UNAVAILABLE"
+  | "DB_FAILURE"
+  | "DB_TRANSACTION_CLOSED"
+  | "MIGRATION_INVALID_SEQUENCE"
+  | "MIGRATION_CHECKSUM_MISMATCH"
+  | "MIGRATION_SCHEMA_NEWER"
+  | "MIGRATION_FAILED";
+
+export type ErrorMessageKey = `errors.${keyof typeof en.errors}`;
+
+export type ErrorParams = Readonly<Record<string, string | number>>;
+
+export interface AppErrorOptions {
+  params?: ErrorParams;
+  /** Technical detail for logs. Never rendered to users. */
+  detail?: string;
+  cause?: unknown;
+}
+
+/**
+ * The only error type that crosses layer boundaries.
+ * The UI renders `t(error.messageKey, error.params)`; logs record `code`, `detail` and `cause`.
+ */
+export class AppError extends Error {
+  readonly code: ErrorCode;
+  readonly messageKey: ErrorMessageKey;
+  readonly params: ErrorParams;
+  readonly detail: string | undefined;
+
+  constructor(code: ErrorCode, messageKey: ErrorMessageKey, options: AppErrorOptions = {}) {
+    super(options.detail ? `${code}: ${options.detail}` : code, { cause: options.cause });
+    this.name = "AppError";
+    this.code = code;
+    this.messageKey = messageKey;
+    this.params = options.params ?? {};
+    this.detail = options.detail;
+  }
+}
+
+export function isAppError(value: unknown): value is AppError {
+  return value instanceof AppError;
+}
+
+/** Converts anything thrown into an AppError without losing the original for logging. */
+export function toAppError(value: unknown): AppError {
+  if (isAppError(value)) return value;
+  const detail = value instanceof Error ? value.message : String(value);
+  return new AppError("UNEXPECTED", "errors.unexpected", { detail, cause: value });
+}

@@ -1,0 +1,27 @@
+# Dependencies & build output
+node_modules/
+dist/
+coverage/
+src-tauri/target/
+src-tauri/gen/schemas/
+
+# Secrets & local configuration — never commit
+.env
+.env.*
+!.env.example
+bootstrap.json
+
+# Local data: databases, customer documents, backups, logs
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+/data/
+/backups/
+/logs/
+
+# Editors / OS
+.DS_Store
+Thumbs.db
+.idea/
+*.log
