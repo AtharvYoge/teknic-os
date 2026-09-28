@@ -8,18 +8,19 @@ Each phase ends with: **implement → test → run → verify → document**. We
 | Phase | Goal | Exit criteria | Status |
 |---|---|---|---|
 | 0 | Architecture + repository setup | Docs; Tauri + React + strict TS; SQLite bridge; migration runner; i18n; shell UI; tests green; app launches | ✅ Done |
-| 1 | Database + company settings | Company/users/roles/audit migrations; pre-migration backup; company profile screen (letterhead, bank, terms); audit writer; ULIDs | ⏳ Next |
+| 0.1 | Foundation corrections (B1–B10) | SQLite hardening; Rust-owned SQL migrations with integrity check + pre-migration backup; unit-of-work transactions with watchdogs; row mapping; type-aware lint; error boundary; central formatting; shared data root; Windows CI | ✅ Done locally — Windows CI run pending first push |
+| 1 | Database + company settings | Typed company profile migrations; users (Owner/Staff); audit writer in the same transaction; company profile screen (letterhead, bank, terms); ULIDs | ⏳ Next (after Windows CI is green) |
 | 2 | Customer / product master | CRUD with validation; aliases; approved prices with history; name resolution service with ambiguity reporting; paginated lists | |
 | 3 | Calculation engine | Money (paise), rounding, GST regimes, charges, advances/balance, HSN tax summary, amount in words (Indian system); synthetic reference fixture passes | |
-| 4 | Quotation | Shared document core, workflow state machine, numbering, draft editor, finalize protection | |
+| 4 | Quotation | Document core (documents → versions → lines), document types as data, workflow, FY numbering with continuation, draft editor, finalize protection | |
 | 5 | Proforma Invoice | Advances, conversion Quotation → PI, relationships | |
 | 6 | Tax Invoice | Conversion PI → Invoice, correction workflow, place of supply | |
-| 7 | PDF template engine | Reusable template sections; reference PI layout reproduced; preview = PDF; generated files stored in vault | |
-| 8 | Document Vault + historical import | Folder scan, hashing, dedupe, text extraction, OCR adapter, classification, field confidence, review UI | |
-| 9 | Search | Exact / FTS5 / structured filters; source-linked results; semantic interface | |
-| 10 | AI Copilot | AIProvider abstraction, command schema, resolver, confirmations, live preview, cited answers, graceful offline | |
+| 7 | PDF template engine | Engine chosen by the Typst vs WebView2 proof of concept; bundled Devanagari fonts; reference PI layout reproduced; preview = PDF; generated files stored in vault | |
+| 8 | Document Vault + historical evidence | Folder scan, hashing, dedupe, text extraction, OCR adapter, classification, evidence model with field confidence, explicit approval, review UI | |
+| 9 | Search | Tokenizer chosen by trigram prototype + Marathi search tests; exact / keyword / structured filters; source-linked results | |
+| 10 | AI Copilot | Provider calls in the Rust host (keys never in the webview), command schema, resolver, confirmations, live preview, cited answers, graceful offline | |
 | 11 | English / Marathi completion | Full UI coverage, Marathi/mixed command tests, document language options | |
-| 12 | Backup + audit viewer + polish | Scheduled backups with retention & status, audit viewer, Windows installer, performance pass | |
+| 12 | Backup + audit viewer + polish | Backups of DB + PDFs + metadata with integrity and restore verification, second location (USB/network), retention & status, audit viewer, performance pass | |
 
 i18n infrastructure exists from Phase 0; every phase ships its strings in both languages. Phase 11 is completion and
 review, not a retrofit.
@@ -42,21 +43,45 @@ review, not a retrofit.
   settings page (language, storage locations, schema version), fatal startup screen.
 - Verification: 60 Vitest tests + 15 Rust tests green; app launched via `pnpm app:dev` (macOS), created the folder
   layout, applied migration 1 to a WAL database, persisted the language choice, and was idempotent on relaunch.
-- **Not yet verified on Windows** — first Windows run and `pnpm app:build` (NSIS installer) are the opening task of
-  Phase 1.
+- Superseded in part by the foundation corrections below (migrations moved to Rust, `db_execute_script` and
+  `app_paths` replaced by `startup_status`).
+
+## Foundation corrections (B1–B10) — delivered
+
+Accepted architecture review decisions are recorded in `ARCHITECTURE.md` (§5, §7, §9) and `DATABASE.md`.
+
+| Item | What changed |
+|---|---|
+| B1 SQLite hardening | Defensive mode, `trusted_schema` off, DQS off; webview connection with `LIMIT_ATTACHED=0` and an allow-list authorizer (no DDL, `ATTACH`, `VACUUM [INTO]`, pragma writes, extensions); one statement per call. Rust tests. |
+| B2 Migrations in Rust | Plain `.sql` files in `src-tauri/migrations/`, applied in `setup` before the window exists; integrity check + verified online backup to `backups/pre-migration/` before migrating an existing DB; FK check per migration; refuses newer/foreign/edited schemas. TS runner and `db_execute_script` removed. |
+| B3 Units of work | Services own `transaction(fn, { label })` and pass `tx` down; FIFO connection lock with lock-wait watchdog (`DB_LOCK_TIMEOUT`) instead of silent self-deadlock. |
+| B4 No slow work in transactions | Documented rule; transaction time limit rolls back (`DB_TRANSACTION_TIMEOUT`); slow-transaction warning; ESLint keeps platform/UI imports out of data/domain code. |
+| B5 Type-aware lint | `strictTypeChecked` with `projectService`; `no-floating-promises`, `no-misused-promises`, `switch-exhaustiveness-check`. |
+| B6 Error handling | `ErrorBoundary` per screen and for the app (localized recovery screen, logged); global `error`/`unhandledrejection` logging. |
+| B7 Row mapping | `select` returns untyped `Row[]`; `selectRows`/`selectOptional` + zod row schemas with `column.*` helpers. |
+| B8 Synthetic data | Real customer and financial values removed from source, docs and history (initial commit rewritten locally). |
+| B9 Formatting | `core/format` + `useFormat()`: money from paise, quantities, rates, numbers, dates; Western digits in Marathi; Indian grouping; IST; ESLint bans direct `Intl`. |
+| B10 Windows CI | `.github/workflows/ci.yml` on `windows-latest`: typecheck, lint, Vitest, rustfmt, clippy, cargo test, NSIS build + artifact. |
+| Storage (decision 1) | Default data root `%ProgramData%\TEKNIC OS` shared by all Windows users; machine-wide `bootstrap.json`; per-machine installer grants Users modify rights. |
+
+**Gate before Phase 1:** push, get the Windows CI job green, then install the NSIS artifact on the office PC and run
+the manual checklist (two Windows users see the same data; language persists; relaunch is idempotent).
 
 ## Phase 1 — plan (awaiting go-ahead)
 
 1. ULID generator in `core/ids` (dependency-free, tested).
-2. Migrations `0002_company` (`companies`, `company_addresses`, `company_settings`), `0003_users_roles`
-   (single default local user, roles, permissions), `0004_audit_logs` (append-only via triggers).
-3. `backup_database_to` Rust command using `VACUUM INTO`; runner calls it before applying pending migrations on a
-   non-empty DB.
-4. Audit service (`audit.record(action, entity, old, new)`) used by settings and company services.
+2. Migrations: typed company profile (`companies`, `company_addresses`, `company_contacts`, `company_bank_accounts`,
+   `company_document_defaults`), `users` with `role IN ('OWNER','STAFF')`, `audit_logs` (append-only via triggers).
+3. Permission map in `core/permissions` (Owner/Staff).
+4. Audit writer `audit.record(tx, …)` used inside the same transaction by settings and company services.
 5. Company profile service + screen: legal name, GSTIN (validated format + checksum), UDYAM, state, addresses,
    phones, emails, bank details, default terms, declaration, notes, jurisdiction, logo.
 6. First-run setup: if no company exists, the app opens the company profile screen (no hard-coded company data).
-7. Tests: migrations from empty, trigger immutability of audit, GSTIN validation, company service, pre-migration backup.
+7. Tests: migrations from empty (Rust + Vitest), audit trigger immutability, audit rollback with the business change,
+   GSTIN validation, company service, permission map.
+
+Spikes scheduled before the phases that depend on them: PDF proof of concept (Typst vs WebView2, before Phase 7);
+trigram tokenizer with Marathi search tests (before Phase 9).
 
 ## Reference fixture (for Phase 3+)
 

@@ -1,8 +1,11 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { Root } from "@/app/Root";
+import { installGlobalErrorHandlers } from "@/core/logging";
 import { createI18n } from "@/i18n";
 import "@/styles/index.css";
+
+installGlobalErrorHandlers();
 
 const container = document.getElementById("root");
 if (!container) throw new Error("Missing #root element in index.html.");

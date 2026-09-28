@@ -4,37 +4,48 @@
  */
 export type SqlValue = string | number | null;
 export type SqlParams = readonly SqlValue[];
-export type Row = Record<string, SqlValue>;
+/** A raw row. Untrusted until mapped through a row schema (see `rows.ts`). */
+export type Row = Readonly<Record<string, SqlValue>>;
 
 export interface ExecuteResult {
   changes: number;
   lastInsertRowId: number;
 }
 
-/** Statement-level operations. Positional `?` parameters only. */
+/**
+ * Statement-level operations. Positional `?` parameters only.
+ *
+ * Inside a transaction this is the `tx` handle. Code that receives an executor must use only it
+ * and must never open its own transaction: the caller (the application service) owns the
+ * unit of work.
+ */
 export interface SqlExecutor {
-  /**
-   * Rows are returned as plain objects keyed by column name. The type parameter is an unchecked
-   * assertion: repositories own their SQL and are responsible for matching it.
-   */
-  select<T = Row>(sql: string, params?: SqlParams): Promise<T[]>;
+  /** Raw rows. Repositories map them with `selectRows` / `selectOptional`, never with type assertions. */
+  select(sql: string, params?: SqlParams): Promise<Row[]>;
   execute(sql: string, params?: SqlParams): Promise<ExecuteResult>;
-  /** Runs several `;`-separated statements without parameters (migrations only). */
-  executeScript(sql: string): Promise<void>;
+}
+
+export interface TransactionOptions {
+  /** Shown in logs and watchdog errors, e.g. "settings.set". */
+  label?: string;
 }
 
 export interface SqlDatabase extends SqlExecutor {
   /**
-   * Runs `fn` inside `BEGIN IMMEDIATE … COMMIT`, rolling back on any error.
-   * All other database access waits until the transaction finishes, so inside `fn`
-   * use only the `tx` executor — calling the outer database from `fn` would deadlock.
+   * Runs `fn` as one unit of work inside `BEGIN IMMEDIATE … COMMIT`, rolling back on any error.
+   *
+   * Rules (see ARCHITECTURE.md → Transactions):
+   * - Only application services call this. Repositories and domain helpers receive `tx`.
+   * - Inside `fn` use only `tx`. Calling the outer database, or opening a nested transaction,
+   *   waits for the lock held by this transaction; the lock-wait watchdog then fails it loudly.
+   * - No slow work inside `fn`: no AI calls, file reads, OCR, PDF rendering or network. Prepare
+   *   inputs before, run side effects after. Transactions exceeding the time limit are rolled back.
    */
-  transaction<T>(fn: (tx: SqlExecutor) => Promise<T>): Promise<T>;
+  transaction<T>(fn: (tx: SqlExecutor) => Promise<T>, options?: TransactionOptions): Promise<T>;
 }
 
 /** Raw connection access implemented per platform (Tauri IPC, node:sqlite in tests). */
 export interface SqlDriver {
   select(sql: string, params: SqlParams): Promise<Row[]>;
   execute(sql: string, params: SqlParams): Promise<ExecuteResult>;
-  executeScript(sql: string): Promise<void>;
 }

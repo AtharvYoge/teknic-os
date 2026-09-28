@@ -13,7 +13,7 @@ Runs on an ordinary Windows PC, offline-first.
 
 ## Prerequisites
 
-- Node.js ≥ 22.13 (developed on 24) and pnpm ≥ 10
+- Node.js ≥ 24 (the test driver uses `node:sqlite`) and pnpm 11 (pinned in `package.json` → `packageManager`)
 - Rust (stable) — `rustup` from <https://rustup.rs>
 - Windows: Microsoft C++ Build Tools and WebView2 (preinstalled on Windows 10/11).
   See <https://v2.tauri.app/start/prerequisites/>.
@@ -24,34 +24,41 @@ Runs on an ordinary Windows PC, offline-first.
 |---|---|
 | `pnpm install` | Install frontend dependencies |
 | `pnpm app:dev` | Run the desktop app with hot reload |
-| `pnpm app:build` | Build the Windows installer (run on Windows) → `src-tauri/target/release/bundle/nsis/` |
+| `pnpm app:build` | Build the Windows installer (run on Windows) → `src-tauri/target/release/bundle/nsis/`. On macOS use `pnpm tauri build --bundles app` to verify a release build. |
 | `pnpm test` | TypeScript tests (Vitest; database tests use real SQLite via `node:sqlite`) |
 | `pnpm test:rust` | Rust host tests |
-| `pnpm check` | Typecheck + lint + all tests — must pass before every commit |
+| `pnpm lint:rust` / `pnpm fmt:rust` | Clippy (warnings are errors) / rustfmt check |
+| `pnpm check` | Typecheck + type-aware lint + Vitest + rustfmt + clippy + Rust tests — must pass before every commit |
+
+CI (`.github/workflows/ci.yml`) runs the same gate on `windows-latest` and uploads the unsigned NSIS installer.
 
 `pnpm dev` alone starts only the web UI in a browser; it will show a "must be opened from the desktop
 application" screen because there is no database outside the desktop host.
 
 ## Where data lives
 
-Default data root: `%LOCALAPPDATA%\com.teknic.os\` on Windows (`~/Library/Application Support/com.teknic.os/` on
-macOS). Folders: `data/` (SQLite), `documents/`, `originals/`, `generated/`, `backups/`. Logs:
-`%LOCALAPPDATA%\com.teknic.os\logs\`.
+Company data is shared by every Windows user of the PC (see ARCHITECTURE.md §7).
 
-Override the data root (absolute path) with either:
+- Default data root: `%ProgramData%\TEKNIC OS\` on Windows (`/Users/Shared/TEKNIC OS/` on macOS for development).
+  Folders: `data/` (SQLite), `documents/`, `originals/`, `generated/`, `backups/` (incl. `backups/pre-migration/`).
+- The per-machine installer creates that folder and gives the local Users group modify rights.
+- Logs are per Windows user: `%LOCALAPPDATA%\com.teknic.os\logs\`.
 
-- environment variable `TEKNIC_OS_DATA_ROOT`, or
-- `bootstrap.json` in the app config folder (`%APPDATA%\com.teknic.os\bootstrap.json`):
-  `{ "dataRoot": "D:\\TEKNIC OS" }`
+Relocate the data root (absolute path, local disk) with either:
+
+- environment variable `TEKNIC_OS_DATA_ROOT` (development/tests), or
+- `%ProgramData%\TEKNIC OS\bootstrap.json`: `{ "dataRoot": "D:\\TEKNIC OS" }` (applies to every user).
 
 An invalid `bootstrap.json` stops the app with an explanation rather than silently opening an empty database.
-Do not place the data root in a OneDrive/Dropbox-synced folder — sync tools can corrupt a live SQLite database.
+Do not place the data root on a network share or in a OneDrive/Dropbox-synced folder — SQLite WAL needs a local disk
+and sync tools can corrupt a live database. Use those locations for backups only.
 
 ## Project layout
 
 ```
 src/            React + TypeScript application (domain, services, UI) — see ARCHITECTURE.md §4
-src-tauri/      Rust desktop host (SQLite connection, filesystem, logging)
+src-tauri/      Rust desktop host (SQLite connection + hardening, migrations, filesystem, logging)
+  migrations/   Plain SQL schema migrations, applied at startup before the window opens
 ```
 
 ## Dependencies
@@ -72,7 +79,7 @@ Every dependency must earn its place.
 | Crate | Why |
 |---|---|
 | `tauri`, `tauri-build`, `tauri-plugin-log` | Desktop shell and rotating log files |
-| `rusqlite` (`bundled`) | SQLite with a known, bundled version — no system SQLite dependency on Windows |
+| `rusqlite` (`bundled`, `backup`, `hooks`, `limits`) | SQLite with a known, bundled version; online backup API (pre-migration backups); authorizer and limits (webview connection hardening) |
 | `serde`, `serde_json` | IPC serialization |
 | `thiserror`, `log` | Error types and logging |
 | dev: `tempfile` | Isolated folders in Rust tests |
@@ -87,5 +94,8 @@ Upgrade npm and Rust Tauri packages together, deliberately, in one change. TypeS
 
 - The AI never calculates money or writes to the database directly — see ARCHITECTURE.md §1.
 - Never commit secrets, `.env`, databases, logs or customer documents.
-- Schema changes only through new migrations (DATABASE.md §4).
+- Schema changes only through new migration files in `src-tauri/migrations/` (DATABASE.md §4).
+- Transactions only in application services; no slow work inside them (ARCHITECTURE.md §5.2).
+- Format numbers, money and dates only through `src/core/format` / `useFormat()`.
+- Test data is synthetic. Never commit real customer or company financial data.
 - No user-facing strings in components — add translation keys in `src/i18n/locales/en.ts` and `mr.ts`.

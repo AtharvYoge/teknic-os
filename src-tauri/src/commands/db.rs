@@ -1,4 +1,5 @@
 //! Database IPC commands. Async so they run off the main (UI) thread.
+//! Data access only: the connection behind them rejects DDL, ATTACH, VACUUM and pragma writes.
 
 use serde_json::Value as JsonValue;
 use tauri::State;
@@ -22,11 +23,6 @@ pub async fn db_execute(
     params: Vec<JsonValue>,
 ) -> HostResult<ExecuteResult> {
     database.execute(&sql, &params)
-}
-
-#[tauri::command]
-pub async fn db_execute_script(database: State<'_, Database>, sql: String) -> HostResult<()> {
-    database.execute_script(&sql)
 }
 
 #[tauri::command]

@@ -11,7 +11,7 @@ describe("Tauri driver", () => {
     invokeCommand.mockReset();
   });
 
-  it("maps select, execute and script calls onto host commands", async () => {
+  it("maps select and execute calls onto host commands", async () => {
     invokeCommand.mockImplementation((command) =>
       Promise.resolve(
         command === "db_select" ? [{ k: "ui.language" }] : command === "db_execute" ? { changes: 1, lastInsertRowId: 7 } : null,
@@ -21,15 +21,24 @@ describe("Tauri driver", () => {
 
     expect(await driver.select("SELECT k FROM t WHERE a = ?", [1])).toEqual([{ k: "ui.language" }]);
     expect(await driver.execute("DELETE FROM t", [])).toEqual({ changes: 1, lastInsertRowId: 7 });
-    await driver.executeScript("CREATE TABLE t (k TEXT);");
     await resetDatabaseSession();
 
     expect(invokeCommand.mock.calls).toEqual([
       ["db_select", { sql: "SELECT k FROM t WHERE a = ?", params: [1] }],
       ["db_execute", { sql: "DELETE FROM t", params: [] }],
-      ["db_execute_script", { sql: "CREATE TABLE t (k TEXT);" }],
       ["db_reset_session", undefined],
     ]);
+  });
+
+  it("rejects malformed rows from the host instead of trusting them", async () => {
+    invokeCommand.mockResolvedValue([{ k: { nested: true } }]);
+    await expect(createTauriDriver().select("SELECT k FROM t", [])).rejects.toThrow();
+  });
+
+  it("reports a statement refused by the host connection as not allowed", async () => {
+    invokeCommand.mockRejectedValue({ kind: "sqlite", extendedCode: 23, message: "not authorized" });
+    const db = createSqlDatabase(createTauriDriver());
+    await expect(db.execute("DROP TABLE t")).rejects.toMatchObject({ code: "DB_NOT_ALLOWED", messageKey: "errors.databaseFailure" });
   });
 
   it("turns a host SQLite error into a human-readable AppError", async () => {

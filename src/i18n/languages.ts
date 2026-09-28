@@ -8,8 +8,13 @@ export const LANGUAGE_NATIVE_NAMES: Readonly<Record<Language, string>> = {
   mr: "मराठी",
 };
 
-/** BCP 47 locale used for dates and numbers. Indian digit grouping (10,03,000) in both languages. */
+/** BCP 47 base locale per language. Formatting goes through src/core/format, which forces Western digits. */
 export const LANGUAGE_LOCALES: Readonly<Record<Language, string>> = {
   en: "en-IN",
   mr: "mr-IN",
 };
+
+/** Narrows any language tag (e.g. i18next's resolved language) to a supported language. */
+export function asLanguage(value: string | undefined): Language {
+  return SUPPORTED_LANGUAGES.find((language) => language === value) ?? DEFAULT_LANGUAGE;
+}

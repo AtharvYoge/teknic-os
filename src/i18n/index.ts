@@ -23,6 +23,6 @@ export async function createI18n(language: Language = DEFAULT_LANGUAGE): Promise
   return instance;
 }
 
-export { DEFAULT_LANGUAGE, LANGUAGE_LOCALES, LANGUAGE_NATIVE_NAMES, SUPPORTED_LANGUAGES } from "./languages";
+export { asLanguage, DEFAULT_LANGUAGE, LANGUAGE_LOCALES, LANGUAGE_NATIVE_NAMES, SUPPORTED_LANGUAGES } from "./languages";
 export type { Language } from "./languages";
 export type { TranslationResources } from "./locales/en";

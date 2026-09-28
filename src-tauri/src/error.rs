@@ -1,6 +1,6 @@
 use serde::Serialize;
 
-/// Error returned to the frontend. Mirrors `hostErrorSchema` in src/core/database/tauri-driver.ts.
+/// Error returned to the frontend. Mirrors `hostErrorSchema` in src/core/platform/host-error.ts.
 /// Carries technical detail only; the frontend maps it to a human-readable, translated message.
 #[derive(Debug, Clone, thiserror::Error, Serialize, PartialEq)]
 #[serde(
@@ -17,6 +17,26 @@ pub enum HostError {
     InvalidArgument { message: String },
     #[error("io: {message}")]
     Io { message: String },
+    /// Startup could not bring storage or the database into a usable state.
+    #[error("startup failed ({stage:?}): {message}")]
+    Startup {
+        stage: StartupStage,
+        message: String,
+    },
+}
+
+/// Where startup stopped. The UI shows a specific explanation for each.
+#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum StartupStage {
+    Storage,
+    Database,
+    IntegrityCheck,
+    Backup,
+    MigrationInvalid,
+    MigrationChecksum,
+    SchemaNewer,
+    MigrationFailed,
 }
 
 impl HostError {
@@ -29,6 +49,21 @@ impl HostError {
     pub fn invalid_argument(message: impl Into<String>) -> Self {
         Self::InvalidArgument {
             message: message.into(),
+        }
+    }
+
+    pub fn startup(stage: StartupStage, message: impl Into<String>) -> Self {
+        Self::Startup {
+            stage,
+            message: message.into(),
+        }
+    }
+
+    /// Re-labels a lower-level failure as a startup failure at `stage`, keeping an existing stage.
+    pub fn at_stage(self, stage: StartupStage) -> Self {
+        match self {
+            Self::Startup { .. } => self,
+            other => Self::startup(stage, other.to_string()),
         }
     }
 }

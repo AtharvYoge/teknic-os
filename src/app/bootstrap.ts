@@ -1,15 +1,9 @@
 import type { i18n } from "i18next";
-import {
-  createSqlDatabase,
-  createTauriDriver,
-  migrations,
-  resetDatabaseSession,
-  runMigrations,
-} from "@/core/database";
+import { createSqlDatabase, createTauriDriver, resetDatabaseSession, toDatabaseError } from "@/core/database";
 import { AppError } from "@/core/errors";
 import { logger, setLogSink } from "@/core/logging";
 import { fileLogSink } from "@/core/logging/file-sink";
-import { getAppPaths, getAppVersion, isTauri } from "@/core/platform";
+import { getAppVersion, getStartupStatus, isTauri } from "@/core/platform";
 import { createServices, type AppServices, type RuntimeInfo } from "./services";
 
 export interface BootstrappedApp {
@@ -18,8 +12,9 @@ export interface BootstrappedApp {
 }
 
 /**
- * Startup sequence: logging → storage folders → database → migrations → services → language.
- * Any failure is thrown as an AppError and rendered by the startup error screen.
+ * Frontend startup: logging → read the host's startup result → database handle → services →
+ * language. Storage, integrity checks, pre-migration backups and migrations have already run in
+ * the Rust host before this window was created. Any failure is rendered by the startup error screen.
  */
 export async function bootstrap(i18nInstance: i18n): Promise<BootstrappedApp> {
   if (!isTauri()) {
@@ -29,15 +24,23 @@ export async function bootstrap(i18nInstance: i18n): Promise<BootstrappedApp> {
   }
   setLogSink(fileLogSink);
 
-  const [paths, appVersion] = await Promise.all([getAppPaths(), getAppVersion()]);
-  logger.info("Starting TEKNIC OS", { appVersion, root: paths.root, rootSource: paths.rootSource });
+  const [status, appVersion] = await Promise.all([getStartupStatus(), getAppVersion()]);
+  logger.info("Starting TEKNIC OS", {
+    appVersion,
+    root: status.paths.root,
+    rootSource: status.paths.rootSource,
+    schemaVersion: status.schemaVersion,
+    appliedMigrations: status.appliedMigrations,
+    preMigrationBackup: status.preMigrationBackup,
+  });
 
-  await resetDatabaseSession();
-  const db = createSqlDatabase(createTauriDriver());
-  const report = await runMigrations(db, migrations);
-
-  const services = createServices(db);
+  try {
+    await resetDatabaseSession();
+  } catch (error) {
+    throw toDatabaseError(error);
+  }
+  const services = createServices(createSqlDatabase(createTauriDriver()));
   await i18nInstance.changeLanguage(await services.settings.get("ui.language"));
 
-  return { services, runtime: { appVersion, schemaVersion: report.currentVersion, paths } };
+  return { services, runtime: { appVersion, schemaVersion: status.schemaVersion, paths: status.paths } };
 }

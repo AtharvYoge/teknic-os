@@ -22,6 +22,7 @@ export class DatabaseUnavailable extends Error {
 // https://www.sqlite.org/rescode.html
 const SQLITE_BUSY = 5;
 const SQLITE_LOCKED = 6;
+const SQLITE_AUTH = 23;
 const SQLITE_CONSTRAINT_CHECK = 275;
 const SQLITE_CONSTRAINT_FOREIGNKEY = 787;
 const SQLITE_CONSTRAINT_NOTNULL = 1299;
@@ -47,6 +48,9 @@ export function toDatabaseError(error: unknown): AppError {
         return new AppError("DB_NOT_NULL_VIOLATION", "errors.requiredMissing", options);
       case SQLITE_CONSTRAINT_CHECK:
         return new AppError("DB_CHECK_VIOLATION", "errors.invalidValue", options);
+      case SQLITE_AUTH:
+        // The host connection refused the statement (DDL, ATTACH, pragma write …): a programming error.
+        return new AppError("DB_NOT_ALLOWED", "errors.databaseFailure", options);
       default:
         // Primary result code is the low byte of the extended code.
         if ((error.extendedCode & 0xff) === SQLITE_BUSY || (error.extendedCode & 0xff) === SQLITE_LOCKED) {

@@ -1,12 +1,15 @@
-//! Storage layout. Mirrors `appPathsSchema` in src/core/platform/app-paths.ts.
+//! Storage layout. Mirrors `appPathsSchema` in src/core/platform/startup.ts.
+//!
+//! Company data is shared by every Windows user of the PC, so the default root is machine-wide
+//! (`%ProgramData%\TEKNIC OS`), never a per-user profile folder. See ARCHITECTURE.md → Storage.
 //!
 //! <root>/
 //!   data/teknic.db   SQLite database
 //!   documents/       working area for document files
 //!   originals/       vault copies of imported files (source files are never moved or modified)
 //!   generated/       PDFs produced by TEKNIC OS
-//!   backups/         database and settings backups
-//! Logs go to the OS log directory managed by the log plugin.
+//!   backups/         database backups (pre-migration copies in backups/pre-migration/)
+//! Logs are per Windows user, in the OS log directory managed by the log plugin.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -17,7 +20,32 @@ use crate::error::{HostError, HostResult};
 
 pub const DATA_ROOT_ENV: &str = "TEKNIC_OS_DATA_ROOT";
 pub const BOOTSTRAP_FILE: &str = "bootstrap.json";
+const COMPANY_FOLDER: &str = "TEKNIC OS";
 const DATABASE_FILE: &str = "teknic.db";
+
+/// The machine-wide folder that holds `bootstrap.json` and, unless relocated, the company data.
+///
+/// Windows: `%ProgramData%\TEKNIC OS` (the installer grants the local Users group modify rights).
+/// macOS (development): `/Users/Shared/TEKNIC OS`. Other platforms: the per-user fallback.
+pub fn machine_root(per_user_fallback: PathBuf) -> PathBuf {
+    #[cfg(windows)]
+    {
+        let _ = per_user_fallback;
+        std::env::var_os("ProgramData")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from(r"C:\ProgramData"))
+            .join(COMPANY_FOLDER)
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let _ = per_user_fallback;
+        PathBuf::from("/Users/Shared").join(COMPANY_FOLDER)
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        per_user_fallback
+    }
+}
 
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -58,8 +86,9 @@ fn absolute(path: PathBuf, origin: &str) -> HostResult<PathBuf> {
     }
 }
 
-/// Chooses the data root: environment variable, then bootstrap.json, then the platform default.
+/// Chooses the data root: environment variable, then `<config_dir>/bootstrap.json`, then the default.
 ///
+/// `config_dir` is the machine root, so every Windows user resolves the same data root.
 /// A present-but-invalid bootstrap.json is an error, never a silent fallback: falling back would
 /// start the app on a new, empty database and hide the real company data.
 pub fn resolve_root(
@@ -128,6 +157,24 @@ mod tests {
         let config = temp.path().join("config");
         fs::create_dir_all(&config).unwrap();
         (temp, default_root, config)
+    }
+
+    #[test]
+    fn the_machine_root_is_shared_not_per_user() {
+        let per_user = PathBuf::from("per-user-fallback");
+        let root = machine_root(per_user.clone());
+        #[cfg(windows)]
+        {
+            let program_data = std::env::var_os("ProgramData")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| PathBuf::from(r"C:\ProgramData"));
+            assert_eq!(root, program_data.join("TEKNIC OS"));
+        }
+        #[cfg(target_os = "macos")]
+        assert_eq!(root, PathBuf::from("/Users/Shared/TEKNIC OS"));
+        #[cfg(not(any(windows, target_os = "macos")))]
+        assert_eq!(root, per_user);
+        let _ = per_user;
     }
 
     #[test]

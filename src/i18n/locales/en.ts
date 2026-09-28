@@ -86,7 +86,7 @@ export const en = {
     languageTitle: "Language",
     languageDescription: "Language used for menus and messages. Business documents keep their own language setting.",
     storageTitle: "Storage locations",
-    storageDescription: "Where TEKNIC OS keeps its data on this computer.",
+    storageDescription: "Where TEKNIC OS keeps company data. The same data is shared by everyone who uses TEKNIC OS on this computer.",
     storageRoot: "Data folder",
     storageDatabase: "Database file",
     storageDocuments: "Documents",
@@ -105,6 +105,13 @@ export const en = {
     schemaVersion: "Database schema version",
     databaseStatus: "Database status",
     databaseHealthy: "Healthy",
+  },
+
+  crash: {
+    title: "This screen stopped working",
+    body: "Your saved data is safe. Reload the screen to continue. If it happens again, contact support.",
+    reload: "Reload",
+    goToDashboard: "Go to dashboard",
   },
 
   startup: {
@@ -129,6 +136,10 @@ export const en = {
     migrationChecksum: "The database structure does not match this version of TEKNIC OS. Please contact support before continuing.",
     migrationNewerSchema: "This database was created by a newer version of TEKNIC OS. Please update the application.",
     migrationFailed: "The database could not be updated. No changes were made. Please contact support.",
+    databaseLockTimeout: "The database did not respond in time. No changes were saved. Please try again; if it happens again, contact support.",
+    transactionTimeout: "The action took too long and was cancelled. No changes were saved. Please try again.",
+    databaseIntegrity: "The database failed its safety check, so TEKNIC OS did not open it. Do not delete any files. Please contact support.",
+    backupFailed: "A safety backup could not be created before updating the database, so nothing was changed. Check free disk space and folder access, then restart.",
   },
 };
 

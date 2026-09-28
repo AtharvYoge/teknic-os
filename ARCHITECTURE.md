@@ -1,7 +1,8 @@
 # TEKNIC OS — Architecture
 
-Status: **Phase 0 (foundation)**. This document describes the target architecture and marks what exists today.
-Keep it synchronized with the code; if they disagree, the code is wrong or this document is stale — fix one.
+Status: **Phase 0 (foundation) + foundation corrections B1–B10**. This document describes the target architecture
+and marks what exists today. Keep it synchronized with the code; if they disagree, the code is wrong or this
+document is stale — fix one.
 
 ---
 
@@ -12,10 +13,12 @@ Keep it synchronized with the code; if they disagree, the code is wrong or this 
    calculation engine.
 2. **Local-first.** Everything except the AI provider works offline on one Windows PC. SQLite is the system of record.
 3. **Modular monolith.** One process, one database, clear module boundaries. No microservices, no Docker, no servers.
-4. **Master data ≠ historical data.** Approved current values (prices, tax rates, customer details) live in master
-   tables. Values found in past documents are *evidence*, stored separately, never promoted automatically.
+4. **Master data ≠ historical evidence.** Approved current values (prices, tax rates, customer details) live in master
+   tables. Values found in imported past documents are *evidence*, stored in a separate model, never promoted
+   automatically.
 5. **Finalized financial documents are immutable.** Changes require a revision or an explicit correction workflow.
-6. **Every change is explainable.** Migrations for schema, audit log for business actions, logs for technical detail.
+6. **Every change is explainable.** Migrations for schema, an audit log written in the same transaction as the
+   business change, logs for technical detail.
 7. **Simple UX over visible complexity.** Enterprise quality comes from integrity, validation and tests — not from
    infrastructure.
 
@@ -24,45 +27,46 @@ Keep it synchronized with the code; if they disagree, the code is wrong or this 
 ## 2. Runtime topology
 
 ```
-┌──────────────────────────── Windows PC ────────────────────────────┐
-│  TEKNIC OS.exe (Tauri 2)                                            │
-│                                                                    │
-│  ┌──────────── WebView2 (React + TypeScript) ──────────────┐       │
-│  │  UI (app/, components/, modules/*/ui)                   │       │
-│  │     │ uses                                               │       │
-│  │  Application services (modules/*/application)           │       │
-│  │     │ uses                                               │       │
-│  │  Domain (modules/*/domain, core/money, core/tax …)      │       │
-│  │  Repositories (modules/*/data) ── SqlDatabase interface │       │
-│  └──────────────────────────────┬───────────────────────────┘       │
-│                                 │ Tauri IPC (invoke)                │
-│  ┌──────────────── Rust host (src-tauri) ──────────────────┐       │
-│  │  commands/  db_* · app_paths · (later) pdf, backup, fs  │       │
-│  │  database/  single rusqlite connection (WAL, FK on)     │       │
-│  │  filesystem/ path resolution & folder layout            │       │
-│  └──────────────────────────────┬───────────────────────────┘       │
-│                                 │                                   │
-│   %LOCALAPPDATA%\com.teknic.os\  data\teknic.db  documents\ …       │
-└────────────────────────────────────────────────────────────────────┘
-                     (optional, later) ──► AI provider over HTTPS
+┌──────────────────────────── Windows PC ─────────────────────────────┐
+│  TEKNIC OS.exe (Tauri 2)                                             │
+│                                                                     │
+│  ┌──────────── WebView2 (React + TypeScript) ──────────────┐        │
+│  │  UI (app/, components/, modules/*/ui)                   │        │
+│  │     │ uses                                               │        │
+│  │  Application services (modules/*/application)           │        │
+│  │     │ owns transactions, passes tx down                  │        │
+│  │  Domain (modules/*/domain) · Repositories (modules/*/data)│       │
+│  └──────────────────────────────┬───────────────────────────┘        │
+│                                 │ Tauri IPC (invoke)                 │
+│  ┌──────────────── Rust host (src-tauri) ──────────────────┐        │
+│  │  startup.rs  storage → integrity check + backup →        │        │
+│  │              migrations → then the window is created     │        │
+│  │  commands/   startup_status · db_select · db_execute ·   │        │
+│  │              db_reset_session · (later) pdf, backup, ai  │        │
+│  │  database/   restricted webview connection (authorizer)  │        │
+│  │              + maintenance connection (Rust only)        │        │
+│  │  filesystem/ shared data root resolution & layout        │        │
+│  └──────────────────────────────┬───────────────────────────┘        │
+│                                 │                                    │
+│   %ProgramData%\TEKNIC OS\  data\teknic.db  documents\ … backups\    │
+│   (shared by every Windows user of the PC)                           │
+└─────────────────────────────────────────────────────────────────────┘
+                (later) Rust host ──► AI provider over HTTPS (API key never in the webview)
 ```
 
 ### Why business logic lives in TypeScript (not Rust)
 
 - One language for domain, services, UI and tests keeps the project maintainable by a small team for years.
 - Domain code is pure TypeScript with no React/Tauri imports, so it runs unchanged in Vitest (Node) and in the app.
-- Rust is kept as a **thin, stable platform layer**: SQLite connection, filesystem, PDF rendering, backups, and
-  anything that needs OS access. It contains no business rules.
-
-This separation is also what makes a future sync/server layer possible: domain + services can run in Node against a
-different `SqlDatabase` implementation without rewriting business logic.
+- Rust is kept as a **thin, stable platform layer**: SQLite connection, schema migrations, filesystem, PDF rendering,
+  backups, AI provider calls, and anything that needs OS access or secrets. It contains no business rules.
 
 ### Why our own SQLite commands instead of `tauri-plugin-sql`
 
 `tauri-plugin-sql` uses a connection pool, so `BEGIN … COMMIT` issued over IPC can land on different connections —
-unsafe for financial writes (document numbering, document + items). We instead expose a small set of Rust commands
-backed by **one** `rusqlite` connection, and serialize all access on the TypeScript side (see §5). This gives real,
-interactive transactions with ~150 lines of Rust.
+unsafe for financial writes. We expose a small set of Rust commands backed by **one** `rusqlite` connection, and
+serialize all access on the TypeScript side (§5). That connection is **restricted to data access** (§5.4): the
+webview can read and write rows and control transactions, and nothing else.
 
 ---
 
@@ -71,27 +75,34 @@ interactive transactions with ~150 lines of Rust.
 ```
 ui  ──►  application  ──►  domain
               │
-              └──►  data (repositories)  ──►  core/database (SqlDatabase)
+              └──►  data (repositories)  ──►  core/database (SqlExecutor)
 ```
 
 | Layer | Location | May import | Must not import |
 |---|---|---|---|
-| Domain | `modules/*/domain`, `core/money`, `core/tax` | `zod`, other domain code | React, Tauri, repositories |
-| Data | `modules/*/data` | domain, `core/database`, `core/errors` | React |
-| Application | `modules/*/application` | domain, data interfaces, `core/*` | React components |
-| UI | `app/`, `components/`, `modules/*/ui` | application services (via `useServices()`), i18n | SQL, `invoke()` |
+| Domain | `modules/*/domain`, `core/money`, `core/tax` | `zod`, other domain code | React, Tauri, platform, repositories |
+| Data | `modules/*/data` | domain, `core/database`, `core/errors` | React, `core/platform`, `app/` |
+| Application | `modules/*/application` | domain, data, `core/*` | React components |
+| UI | `app/`, `components/`, `modules/*/ui` | application services (via `useServices()`), i18n, `useFormat()` | SQL, `invoke()`, `Intl` |
 | Platform | `core/platform` | `@tauri-apps/api` | — (only place that calls `invoke`) |
 
-ESLint enforces two of these boundaries: `@tauri-apps/*` imports are allowed only in `core/platform`,
-`core/database/tauri-driver.ts` and `core/logging`; `node:*` imports only in tests and the test driver.
+ESLint (type-aware, `strictTypeChecked`) enforces:
+
+- `@tauri-apps/*` imports only in `core/platform`, `core/database/tauri-driver.ts` and `core/logging`;
+  `node:*` only in tests and the test driver.
+- `modules/*/data` and `modules/*/domain` cannot import `core/platform`, `app/` or React (they run inside
+  transactions; see §5.2).
+- `new Intl.NumberFormat/DateTimeFormat` and `toLocale*String()` only inside `core/format` (§8).
+- `no-floating-promises`, `no-misused-promises`, `switch-exhaustiveness-check`.
 
 Rules:
 
 - **No business logic in React components.** Components call services and render results.
 - **No `invoke()` outside `core/platform` and `core/database/tauri-driver.ts`.**
-- **No SQL outside `modules/*/data` and `core/database/migrations`.**
+- **No SQL outside `modules/*/data` and `src-tauri/migrations`.**
 - **No user-facing string literals in components** — use translation keys (§8).
-- Services receive dependencies through constructors (`createServices()` in `app/services.ts` is the composition root).
+- Services receive dependencies through factory arguments (`createServices()` in `app/services.ts` is the
+  composition root).
 
 ---
 
@@ -102,55 +113,53 @@ Items marked *(planned)* are the intended homes for later phases.
 
 ```
 src/
-  app/                    Bootstrap, composition root (services.ts), router, context, navigation
+  app/                    Bootstrap, composition root (services.ts), router, context, navigation,
+                          ErrorBoundary, useFormat/useLanguage hooks
     layout/               Shell: sidebar, top bar, status bar, language switch
     pages/                App-level pages (placeholder for modules not yet delivered)
-  components/ui/          Generic presentational primitives (Button, Panel, PageHeader, EmptyState).
-                          No business logic, no app/ imports.
+  components/ui/          Generic presentational primitives (Button, Panel, PageHeader, EmptyState)
   core/
-    database/             SqlDatabase interface, transaction/serialization wrapper, drivers, migrations
+    database/             SqlDatabase (unit of work, lock + watchdogs), row mapping, drivers, SQLite error mapping
     errors/               AppError + mapping of low-level failures to human-readable, localizable errors
-    platform/             Tauri bridge (isTauri, app paths). The only module that knows about IPC.
-    logging/              Logger facade (file log via tauri-plugin-log; console in tests)
-    money/     (planned)  Paise-based Money type, rounding, Indian formatting, amount in words
+    format/               The only number/money/date formatting (Western digits, Indian grouping, IST)
+    platform/             Tauri bridge (isTauri, startup status, host error schema). The only module that knows IPC.
+    logging/              Logger facade, file sink, global error/rejection handlers
+    money/     (planned)  Money arithmetic, rounding, amount in words
     tax/       (planned)  GST rule abstraction (CGST+SGST / IGST), configurable rates
-    events/    (planned)  In-process domain events (e.g. DocumentFinalized → audit, search index)
-    permissions/(planned) Role/permission checks at financial authorization points
+    permissions/(planned) Owner/Staff permission map (code, not tables)
   modules/
-    settings/             app_settings: typed, validated key/value settings (language today)
+    settings/             app_settings: typed, validated settings (language today)
     dashboard/            Dashboard UI
-    customers/ (planned)  Customer master, contacts, addresses, aliases, resolution
-    products/  (planned)  Product master, aliases, approved prices, historical price evidence
-    documents/ (planned)  Shared document core: lines, totals, workflow, numbering, relationships, versions
-    quotations/, proforma/, invoices/ (planned)  Thin document-type configurations on top of documents/
-    payments/  (planned)  Advances and payments, allocation to documents
-    vault/     (planned)  Document Vault + Import Center (scan → classify → extract → review → approve → index)
-    search/    (planned)  Hybrid search (exact, FTS5 keyword, structured filters, semantic later)
-    ai/        (planned)  Copilot: AIProvider abstraction, command schema, resolver, conversation state
-    audit/     (planned)  Audit log writer + viewer
+    company/   (planned)  Typed company profile (Phase 1)
+    audit/     (planned)  Audit writer (same transaction) + viewer
+    customers/, products/ (planned)  Master data
+    documents/ (planned)  Shared document core: versions, lines, totals, workflow, numbering, relationships
+    evidence/  (planned)  Imported historical documents as unverified evidence + review/approval
+    vault/, search/, ai/  (planned)
   i18n/                   i18next setup, typed resources (en, mr)
-  templates/ (planned)    HTML/CSS document templates built from reusable sections
   styles/                 Tailwind entry + design tokens
-  test/                   Test setup and helpers (in-memory migrated database)
+  test/                   Test setup; test database built from the production SQL migrations
 
-src-tauri/src/
-  commands/               IPC command handlers (thin; delegate to modules below)
-  database/               Connection lifecycle, pragmas, JSON⇄SQLite value conversion
-  filesystem/             App folder layout and path resolution
-  pdf/       (planned)    HTML → PDF rendering
-  backup/    (planned)    Online SQLite backup (VACUUM INTO), retention, metadata export
-  error.rs                Serializable error type returned to the frontend
+src-tauri/
+  migrations/             NNNN_name.sql — plain SQL, compiled into the binary, applied at startup
+  windows/                NSIS installer hooks (shared data folder + permissions)
+  src/
+    startup.rs            Startup sequence (storage → integrity check → pre-migration backup → migrate → open)
+    commands/             IPC handlers (thin)
+    database/             connection (restricted webview connection), hardening (authorizer, defensive
+                          flags), migrations (runner), maintenance (integrity check, online backup), values
+    filesystem/           Machine-wide data root resolution and folder layout
+    time.rs               UTC timestamps for migration records and backup names
+    error.rs              Serializable error type returned to the frontend (incl. startup stages)
 ```
 
 ### Module anatomy
 
-Every business module follows the same shape (only the parts it needs):
-
 ```
 modules/<name>/
   domain/        types, zod schemas, pure rules
-  data/          repository (SQL) implementing an interface
-  application/   service: use cases, validation, transactions, audit
+  data/          repository (SQL) taking an SqlExecutor; rows mapped through zod row schemas
+  application/   service: use cases, validation, the transaction boundary, audit
   ui/            pages & components for this module
   index.ts       public surface of the module (other modules import only from here)
 ```
@@ -159,126 +168,217 @@ modules/<name>/
 
 ## 5. Database access
 
-- `SqlDatabase` (`core/database/types.ts`) is the only database API the app uses:
-  `select`, `execute`, `executeScript`, `transaction(fn)`.
-- `createSqlDatabase(driver)` wraps a low-level `SqlDriver` and adds:
-  - **Serialization**: an async mutex so only one operation reaches the connection at a time.
-  - **Transactions**: `BEGIN IMMEDIATE` … `COMMIT`, `ROLLBACK` on any error. The mutex is held for the whole
+### 5.1 API
+
+- `SqlExecutor` — `select(sql, params) → Row[]`, `execute(sql, params)`. Used by repositories.
+- `SqlDatabase extends SqlExecutor` — adds `transaction(fn, { label })`. Used by application services only.
+- `createSqlDatabase(driver, options)` wraps a `SqlDriver` (Tauri IPC in the app, `node:sqlite` in tests) and adds:
+  - **Serialization**: a FIFO connection lock; only one operation reaches the single connection at a time.
+  - **Transactions**: `BEGIN IMMEDIATE` … `COMMIT`, `ROLLBACK` on any error. The lock is held for the whole
     transaction, so no unrelated statement can interleave.
+  - **Watchdogs** (fail loudly instead of hanging):
+    - *lock wait* (default 15 s): a caller that cannot get the connection fails with `DB_LOCK_TIMEOUT`, naming the
+      holder. This is what a nested transaction or use of the outer database inside a transaction turns into —
+      instead of a silent deadlock the inner call fails and the outer transaction rolls back.
+    - *transaction time limit* (default 10 s): a transaction still running is marked timed out; further `tx` calls
+      fail, and when `fn` returns the transaction is rolled back with `DB_TRANSACTION_TIMEOUT`.
+    - *slow transaction log* (default 1 s): logged as a warning.
   - **Error normalization**: every failure becomes an `AppError` with a stable code and an i18n message key.
-- Drivers:
-  - `tauri-driver.ts` — `invoke('db_select' | 'db_execute' | 'db_execute_script')` to the Rust host.
-  - `node-driver.ts` — `node:sqlite` for tests (same SQLite engine family, same pragmas, same error codes).
-- Rust opens exactly one connection with `journal_mode=WAL`, `synchronous=FULL`, `foreign_keys=ON`,
-  `busy_timeout=5000`. On frontend start, `db_reset_session` rolls back any transaction left open by a crashed
-  or reloaded webview.
-- **Migrations** are TypeScript modules containing SQL, registered in order in `core/database/migrations/index.ts`
-  and applied by `runMigrations()` at startup. See `DATABASE.md` for the rules.
+
+### 5.2 Transactions and units of work (B3, B4)
+
+- **Transactions begin at service boundaries.** An application service method is the unit of work: it calls
+  `db.transaction(tx => …, { label: "module.useCase" })` and passes `tx` to repositories and helpers
+  (`repositoryFor(tx)`), including the audit writer so the audit row commits or rolls back with the change.
+- **Code that receives `tx` never opens a transaction** and never uses the outer `db`. The `SqlExecutor` type has no
+  `transaction` method, so this is the natural shape; the lock-wait watchdog catches violations.
+- **No slow work inside a transaction.** No AI calls, file reads/writes, hashing, OCR, PDF rendering, network or
+  waiting on the user. Pattern: *prepare* (read files, call AI, compute) → *transaction* (validate + write rows only)
+  → *side effects after commit* (write PDF, index, notify). Enforced by the transaction time limit, by ESLint
+  (data/domain code cannot import platform/UI), and by tests that prove a slow transaction is rolled back.
+- Rust background work (imports, indexing, backups — later phases) uses its **own** connection, never the webview's.
+
+### 5.3 Row mapping (B7)
+
+Raw rows are untrusted. `select` returns `Row[]` (no generic, so no unchecked cast is possible). Repositories map
+rows with `selectRows(db, schema, sql, params)` / `selectOptional(…)`, where `schema` is a zod object built from
+`column.*` helpers (`text`, `integer`, `paise`, `milli`, `basisPoints`, `boolean` 0/1→boolean, `timestamp`, `date`,
+`json(schema)`). A mismatch throws `DB_ROW_INVALID` with the query and the validation problem in the log.
+
+### 5.4 SQLite hardening (B1)
+
+Every connection: `SQLITE_DBCONFIG_DEFENSIVE` (no `writable_schema`, no shadow-table writes), `trusted_schema=OFF`,
+double-quoted string literals off, FTS3 tokenizer registration off, extension loading off (never enabled).
+
+The webview's connection additionally has:
+
+- `SQLITE_LIMIT_ATTACHED = 0` — no `ATTACH`, which also blocks `VACUUM INTO` and `VACUUM`;
+- an **authorizer** that allows only `SELECT`/`INSERT`/`UPDATE`/`DELETE`, reads, transactions and savepoints,
+  ordinary functions, and *reading* `foreign_keys`/`journal_mode`. Everything else — DDL, `ATTACH`/`DETACH`, pragma
+  writes (`foreign_keys=OFF`, `writable_schema`, `journal_mode`), virtual tables, `load_extension`, unknown actions —
+  is denied (`SQLITE_AUTH` → `DB_NOT_ALLOWED`);
+- one statement per call (multi-statement SQL is rejected).
+
+Schema changes, backups and integrity checks happen only in Rust on a separate maintenance connection.
+All of this is tested in Rust against the bundled SQLite (`database/connection.rs`, `hardening.rs`).
+
+### 5.5 Migrations at startup (B2)
+
+Migrations are plain SQL files in `src-tauri/migrations/`, compiled into the binary and applied by the Rust host in
+`setup`, **before the window is created**. For an existing database with pending migrations the host first runs
+`PRAGMA integrity_check`, then writes a verified online backup to `backups/pre-migration/`; if either fails, nothing
+is migrated and the UI shows a specific error. See `DATABASE.md` §4. The frontend only reads the result
+(`startup_status`). Vitest builds its test databases from the same `.sql` files.
 
 Money is stored as **INTEGER paise**; quantities as **INTEGER milli-units**; rates as **INTEGER basis points**.
-No floating point is used for any persisted financial value (see `DATABASE.md`).
 
 ---
 
 ## 6. Error handling
 
-- `AppError { code, messageKey, params?, cause? }`. `code` is stable and loggable; `messageKey` is a translation key.
-- Low-level errors (SQLite constraint, IPC failure) are mapped once, in `core/errors` / `core/database`.
-  Services may re-map to domain-specific keys (e.g. unique `number` on invoices → `errors.invoice.numberExists`).
-- The UI shows `t(error.messageKey)`. Technical details go to the log file, never to the user.
-- Startup failures render a dedicated fatal screen with a human message and the log folder location.
+- `AppError { code, messageKey, params?, detail?, cause? }`. `code` is stable and loggable; `messageKey` is a
+  translation key; `detail` is technical and goes only to logs.
+- Low-level errors (SQLite result codes, IPC failures, startup stages) are mapped once, in `core/database` and
+  `core/platform`.
+- The UI shows `t(error.messageKey)`. Startup failures render a dedicated screen.
+- **Rendering errors**: an `ErrorBoundary` wraps each routed screen (keyed by route, so navigating away recovers) and
+  the whole app. It logs the error with the component stack and shows a localized recovery screen.
+- **Escaped errors**: `installGlobalErrorHandlers()` (called before React renders) logs `window` `error` events and
+  `unhandledrejection`s. Type-aware lint (`no-floating-promises`) prevents most unhandled rejections at the source.
 
 ---
 
-## 7. Configuration & secrets
+## 7. Storage, configuration & secrets
+
+### 7.1 Shared company data root (decision 1)
+
+Company data belongs to the company, not to a Windows user: every user of the PC must see the same database and vault.
+
+| Item | Location | Shared? |
+|---|---|---|
+| Data root (default) | `%ProgramData%\TEKNIC OS\` (`C:\ProgramData\TEKNIC OS\`) | all users |
+| Bootstrap file | `%ProgramData%\TEKNIC OS\bootstrap.json` `{ "dataRoot": "D:\\TEKNIC OS" }` | all users |
+| Logs | `%LOCALAPPDATA%\com.teknic.os\logs\` | per user |
+| macOS development | `/Users/Shared/TEKNIC OS/` | — |
+
+Resolution order: env `TEKNIC_OS_DATA_ROOT` → `bootstrap.json` in the machine root → default. The path is **not
+irreversible**: moving the data is "copy the folder, then point `bootstrap.json` at it". An invalid `bootstrap.json`
+stops the app with an explanation instead of silently opening an empty database.
+
+**Windows permission model.** By default, a file created under `ProgramData` by one standard user is read-only for
+other users, which would make the database read-only for everyone but its creator. The per-machine NSIS installer
+(elevated) therefore creates `%ProgramData%\TEKNIC OS` and grants `BUILTIN\Users` (SID `S-1-5-32-545`, so it works
+on any Windows language) **Modify**, inherited by new files and folders (`src-tauri/windows/installer-hooks.nsh`).
+The uninstaller never deletes this folder. A relocated data root needs the same grant (documented for the admin).
+
+**Constraints.** The data root must be on a **local disk**: SQLite WAL mode is not safe on network shares, and
+sync tools (OneDrive, Dropbox) can corrupt a live database. Network/USB locations are for backups only (Phase 12).
+Two Windows users running TEKNIC OS at the same time (fast user switching) share the file safely through SQLite
+locking; a write that waits longer than `busy_timeout` reports "database busy".
+
+### 7.2 Configuration and secrets
 
 | Kind | Where | Examples |
 |---|---|---|
-| Bootstrap (before DB opens) | env `TEKNIC_OS_DATA_ROOT`, else `<app config dir>/bootstrap.json` `{ "dataRoot": "…" }`, else default | data root folder |
-| Business settings | `app_settings` / `company_settings` tables, validated by zod | language, numbering rules, tax config, AI model name |
-| Secrets | OS credential store (planned, Phase 10) — never the DB in plain text, never Git | AI API key |
+| Bootstrap (before DB opens) | env / machine `bootstrap.json` | data root folder |
+| Business settings | `app_settings`, typed company tables, validated by zod | language, numbering, tax config |
+| Secrets | OS credential store, read **only by the Rust host** (Phase 10) | AI API key |
 
-Nothing company-specific (names, GSTIN, prices, bank details) is hard-coded in source. The Teknic PI appears only
-as a **test fixture**.
+**AI boundary (decision 7).** AI provider calls are made by the Rust host. The webview sends the user's text and
+receives a structured command; API keys never enter the webview, the database in plain text, logs or Git.
 
----
-
-## 8. Localization
-
-- i18next + react-i18next. Resources are TypeScript objects: `i18n/locales/en.ts` defines the shape;
-  `mr.ts` must satisfy the same type, so a missing Marathi key is a **compile error**. A test also checks parity
-  and non-empty values at runtime.
-- Keys are namespaced by area: `nav.*`, `dashboard.*`, `settings.*`, `errors.*`, `common.*`.
-- UI language is a setting (`ui.language`), persisted in SQLite and applied globally.
-- **Document language** (English / Marathi / bilingual) is a separate setting from UI language (Phase 7/11).
-- Canonical business data (customer names, product descriptions) is stored once and never machine-translated
-  destructively. Labels are translated; data is rendered as stored.
-- Fonts: system stack with Devanagari coverage (`Segoe UI` + `Nirmala UI` on Windows) — no network fonts.
+Nothing company-specific (names, GSTIN, prices, bank details) is in source. Test fixtures are synthetic.
 
 ---
 
-## 9. Planned subsystems (design notes, not yet built)
+## 8. Localization and formatting
+
+- i18next + react-i18next. `i18n/locales/en.ts` defines the shape; `mr.ts` must satisfy the same type, so a missing
+  Marathi key is a **compile error**. Tests check parity, placeholders and Devanagari content at runtime.
+- UI language is a setting (`ui.language`), persisted in SQLite and applied globally. **Document language** is a
+  separate setting (Phase 7/11). Business data is rendered as stored, never machine-translated.
+- **Formatting (B9)**: `core/format` is the only place that formats money, quantities, rates, numbers and dates;
+  components use `useFormat()`. Western Arabic digits in every language, including Marathi (`₹10,03,000.00`, never
+  Devanagari digits — decision 2), Indian grouping, money from integer paise with integer arithmetic, calendar dates
+  that never shift, timestamps in `Asia/Kolkata`. ESLint forbids `Intl`/`toLocale*` elsewhere.
+- Fonts: system stack with Devanagari coverage today; documents will bundle fonts (§9.4).
+
+---
+
+## 9. Planned subsystems (design, not yet built)
 
 ### 9.1 Calculation engine (Phase 3)
-Pure functions over integer paise with `bigint` intermediates. Inputs: lines (qty, rate, discount), charges
-(packing/forwarding, installation), tax regime, rounding rule, advances. Outputs: every derived value
-(taxable, CGST/SGST/IGST, round-off, grand total, advance, balance, tax summary by HSN, amount in words).
-The UI and PDF only *display* engine output. Reference fixture: synthetic SYN-PI-0001 (see `DEVELOPMENT_PLAN.md`).
+Pure functions over integer paise with `bigint` intermediates. Outputs every derived value (taxable, CGST/SGST/IGST,
+round-off, grand total, advances, balance, HSN tax summary, amount in words). Reference fixture: synthetic
+SYN-PI-0001 (`DEVELOPMENT_PLAN.md`).
 
-### 9.2 Document core (Phases 4–6)
-One `documents`-centric model shared by Quotation / PI / Invoice. A document type is configuration:
-number series, allowed workflow transitions, template, which sections apply. Workflow is a state machine;
-`FINALIZED` rows are write-protected in the service layer *and* by SQLite triggers. Revisions create a new
-`document_versions` row; conversions (Quotation → PI → Invoice) create a new document and a
-`document_relationships` edge.
+### 9.2 Document model (decision 8)
+One model for every financial document: `documents` → `document_versions` → `document_version_lines`
+(+ `document_version_charges`). There are **no** per-type item tables. The document type (Quotation, PI, Invoice) is
+data/configuration: number series, allowed workflow transitions, template, sections. Editing a finalized quotation/PI
+creates a new version; converting Quotation → PI → Invoice creates a **new document** whose first version copies the
+source lines, linked by `document_relationships`. Finalized versions are protected by the service layer and triggers.
 
-### 9.3 Numbering (Phase 4)
-`number_series` table (prefix, padding, next value, optional financial-year reset). Allocation happens inside the
-document-finalization transaction with a single `UPDATE … RETURNING` statement plus a `UNIQUE(document_type, number)`
-constraint as the last line of defence.
+### 9.3 Numbering (decision 10)
+Each numbered document stores `fiscal_year` (e.g. `2026-27`), `sequence_number` and the printed `display_number`.
+`number_series` per document type holds the prefix/format and per-fiscal-year next sequence; the series can **start
+from any number** to continue the existing manual numbering. Allocation happens inside the finalize transaction;
+`UNIQUE(document_type, fiscal_year, sequence_number)` and `UNIQUE(document_type, display_number)` are the last line
+of defence.
 
-### 9.4 Templates & PDF (Phase 7)
-React components render a document view-model into print-ready HTML/CSS (A4). The same components power the live
-preview and the PDF. Rust renders the PDF from the HTML via the system WebView2 print pipeline
-(to be spiked in Phase 7; fallback: headless Edge `--print-to-pdf`, which ships with every Windows 10/11 PC).
+### 9.4 Company profile and snapshots (decision 11)
+Typed tables (`companies`, `company_addresses`, `company_bank_accounts`, `company_contacts`, …) — not key/value.
+A finalized document version stores a **snapshot of the issuer details it printed** (name, GSTIN, addresses, bank,
+terms), so later profile edits never change past documents.
 
-### 9.5 Vault & import (Phase 8)
-Pipeline stages are resumable jobs persisted in SQLite: discover → hash (SHA-256) → dedupe → extract text →
-(OCR adapter) → classify → extract fields with per-field confidence → human review → approve → index. Originals are
-**never** moved, renamed or modified; the source path and hash are recorded. Heavy work runs off the UI thread
-(Rust background task or web worker) and processes files incrementally.
+### 9.5 Audit (decision 12)
+The audit writer takes `tx` and inserts into `audit_logs` inside the same transaction as the business change. No
+asynchronous events are a source of truth. `audit_logs` is append-only (triggers reject `UPDATE`/`DELETE`).
 
-### 9.6 Search (Phase 9)
-SQLite FTS5 for keyword search, structured SQL filters, exact-number lookup. Semantic search is added behind a
-`SemanticIndex` interface (local embeddings or provider embeddings) without changing callers.
+### 9.6 Roles (decision 15)
+Two roles, **Owner** and **Staff**, stored on `users.role`. What each may do is a permission map in code
+(`core/permissions`), checked by services at financial authorization points (finalize, approve price, change tax…).
 
-### 9.7 AI Copilot (Phase 10)
+### 9.7 Templates & PDF (decision 14)
+Not chosen yet. A proof of concept will compare **Typst** and **WebView2 printing** on: English, Marathi and
+mixed text with bundled Devanagari fonts, A4 layout, long tables with page breaks and repeated headers, amount in
+words, logo, signature image, output on Windows, and visual consistency between preview and PDF. PDF rendering will
+run outside any database transaction.
+
+### 9.8 Historical documents as evidence (decision 9)
+Imported documents never enter `documents`. They live in an evidence model (`evidence_documents`,
+`evidence_fields` with per-field confidence and review status, `evidence_prices`) linked to vault files.
+Everything imported is **unverified** until a user explicitly approves it; approval creates or links master data
+through the normal audited services. Originals are never moved, renamed or modified.
+
+### 9.9 Search (decision 13)
+No default FTS5 tokenizer for Marathi (`unicode61` splits Devanagari words into fragments). The plan is to prototype
+the **trigram** tokenizer and ship real Marathi and mixed-script search tests before choosing.
+
+### 9.10 Backups (decision 16)
+Backups include the database (online backup API), generated PDFs and required metadata, with integrity verification
+of every backup, a restore verification, and a copy to a second location (USB or network). Pre-migration backups
+already exist (§5.5).
+
+### 9.11 AI Copilot (Phase 10)
 ```
-text ─► AIProvider.parse() ─► CopilotCommand (zod-validated, discriminated union)
-      ─► Resolver (customers/products via master data + aliases; ambiguity ⇒ question to user)
-      ─► Application service (same services the manual UI uses)
-      ─► Calculation engine ─► updated draft ─► live preview
+text ─► Rust host ─► AI provider ─► CopilotCommand (zod-validated) ─► Resolver (master data + aliases)
+      ─► Application service ─► Calculation engine ─► updated draft ─► live preview
 ```
-`AIProvider` is an interface (OpenAI first; local models later). The model never sees authority it could abuse: it
-returns commands; it cannot write the DB or produce totals. Historical answers cite source documents.
-When AI is unavailable, the Copilot panel says so and every workflow remains available manually.
-
-### 9.8 Future scalability hooks
-- Stable, globally unique IDs (ULID text) for business entities — safe to merge across PCs later.
-- `created_at` / `updated_at` / `created_by` on business rows; an append-only audit log.
-- Services depend on `SqlDatabase`, not on Tauri — a server can host the same services.
-- Users/roles tables exist from Phase 1 even though V1 has a single local user.
+The model returns commands; it cannot write the DB or produce totals. When AI is unavailable every workflow remains
+available manually.
 
 ---
 
-## 10. Testing strategy
+## 10. Testing and CI
 
 | Level | Tool | What |
 |---|---|---|
-| Domain / services | Vitest (Node) | calculations, GST, rounding, numbering, resolution, command validation |
-| Database | Vitest + `node:sqlite` | migrations from empty DB, constraints, repositories, transactions |
-| UI | Vitest + Testing Library (jsdom) | shell renders, localization switching, critical flows |
-| Rust | `cargo test` | value conversion, pragmas, path layout |
-| End-to-end | manual checklist per phase (automated later if justified) | app launch, flows on Windows |
+| Domain / services | Vitest (Node) | calculations, numbering, services, transactions, watchdogs, row mapping, formatting |
+| Database | Vitest + `node:sqlite` | schema from the production `.sql` migrations, constraints, repositories |
+| UI | Vitest + Testing Library (jsdom) | shell, localization, error boundary, global handlers |
+| Rust | `cargo test` (bundled SQLite) | migrations, pre-migration backup, integrity check, hardening, storage paths, IPC errors |
+| End-to-end | manual checklist per phase | app launch and flows on Windows |
 
-`pnpm check` runs typecheck, lint, Vitest and Rust tests.
+`pnpm check` runs typecheck, lint, Vitest, `cargo fmt --check`, clippy and Rust tests.
+**CI** (`.github/workflows/ci.yml`) runs the same gate on `windows-latest` and builds the unsigned NSIS installer.

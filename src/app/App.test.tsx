@@ -26,7 +26,7 @@ const runtime: RuntimeInfo = {
 
 async function renderApp(route = "/") {
   window.location.hash = `#${route}`;
-  const db = await createMigratedDatabase();
+  const db = createMigratedDatabase();
   const services = createServices(db);
   const i18n = await createI18n(await services.settings.get("ui.language"));
   render(
@@ -74,6 +74,8 @@ describe("App shell", () => {
     expect(await screen.findByRole("heading", { level: 1, name: "डॅशबोर्ड" })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "नवीन टॅक्स इनव्हॉइस" })).toBeInTheDocument();
     expect(document.documentElement.lang).toBe("mr");
+    // Numbers stay in Western digits in Marathi.
+    expect(screen.getByText("स्कीमा v1")).toBeInTheDocument();
     expect(await services.settings.get("ui.language")).toBe("mr");
   });
 

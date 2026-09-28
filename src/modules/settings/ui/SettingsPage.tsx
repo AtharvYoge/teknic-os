@@ -1,5 +1,6 @@
 import { useTranslation } from "react-i18next";
 import { useRuntime } from "@/app/app-context";
+import { useFormat } from "@/app/use-format";
 import { useLanguage } from "@/app/use-language";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { Panel } from "@/components/ui/Panel";
@@ -18,6 +19,7 @@ export function SettingsPage() {
   const { t } = useTranslation();
   const { language, setLanguage } = useLanguage();
   const { paths, appVersion, schemaVersion } = useRuntime();
+  const format = useFormat();
 
   return (
     <div className="mx-auto max-w-4xl space-y-4">
@@ -64,7 +66,7 @@ export function SettingsPage() {
       <Panel title={t("settings.systemTitle")}>
         <dl>
           <Field label={t("settings.appVersion")} value={appVersion} />
-          <Field label={t("settings.schemaVersion")} value={String(schemaVersion)} />
+          <Field label={t("settings.schemaVersion")} value={format.number(schemaVersion)} />
           <Field label={t("settings.databaseStatus")} value={t("settings.databaseHealthy")} />
         </dl>
       </Panel>

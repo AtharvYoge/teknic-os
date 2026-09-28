@@ -5,6 +5,7 @@ use rusqlite::{params_from_iter, Connection};
 use serde::Serialize;
 use serde_json::{Map, Value as JsonValue};
 
+use super::hardening::{apply_safe_defaults, restrict_to_data_access};
 use super::values::{json_to_sql, sql_to_json};
 use crate::error::{HostError, HostResult};
 
@@ -23,35 +24,34 @@ pub struct ExecuteResult {
     pub last_insert_row_id: i64,
 }
 
-/// The application's single SQLite connection.
+/// A connection with production pragmas and safe defaults but no authorizer.
+/// Used by Rust-owned maintenance (migrations, backups, integrity checks) only; never exposed over IPC.
+pub fn open_connection(path: &Path) -> HostResult<Connection> {
+    let connection = Connection::open(path)?;
+    connection.execute_batch(PRAGMAS)?;
+    apply_safe_defaults(&connection)?;
+    Ok(connection)
+}
+
+/// The single SQLite connection that serves the webview.
 ///
 /// One connection (not a pool) is deliberate: the frontend issues BEGIN/COMMIT as separate
 /// calls, and they must reach the same connection. The frontend serializes access; the mutex
-/// here only protects the connection object itself.
+/// here only protects the connection object itself. The connection is restricted to data access
+/// (see `hardening`), so the webview cannot change the schema, attach files or change pragmas.
 pub struct Database {
     connection: Mutex<Option<Connection>>,
     open_error: Option<String>,
 }
 
-pub fn open_connection(path: &Path) -> HostResult<Connection> {
-    let connection = Connection::open(path)?;
-    connection.execute_batch(PRAGMAS)?;
-    Ok(connection)
-}
-
 impl Database {
-    pub fn open(path: &Path) -> Self {
-        match open_connection(path) {
-            Ok(connection) => Self::from_connection(connection),
-            Err(error) => Self::unavailable(format!("could not open {}: {error}", path.display())),
-        }
-    }
-
-    pub fn from_connection(connection: Connection) -> Self {
-        Self {
+    pub fn open(path: &Path) -> HostResult<Self> {
+        let connection = open_connection(path)?;
+        restrict_to_data_access(&connection)?;
+        Ok(Self {
             connection: Mutex::new(Some(connection)),
             open_error: None,
-        }
+        })
     }
 
     /// A database that failed to open. Every call reports the reason so the UI can explain it.
@@ -119,10 +119,6 @@ impl Database {
         })
     }
 
-    pub fn execute_script(&self, sql: &str) -> HostResult<()> {
-        self.with_connection(|connection| Ok(connection.execute_batch(sql)?))
-    }
-
     /// Rolls back a transaction left open by a webview that crashed or reloaded mid-transaction.
     /// Returns true if a rollback was necessary.
     pub fn reset_session(&self) -> HostResult<bool> {
@@ -141,26 +137,49 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    const SQLITE_AUTH: i32 = 23;
+
     fn file_database() -> (tempfile::TempDir, Database) {
         let dir = tempfile::tempdir().unwrap();
-        let database = Database::open(&dir.path().join("test.db"));
-        database
-            .execute_script(
+        let path = dir.path().join("test.db");
+        open_connection(&path)
+            .unwrap()
+            .execute_batch(
                 "CREATE TABLE parents (id TEXT PRIMARY KEY, code TEXT NOT NULL UNIQUE);
                  CREATE TABLE children (id INTEGER PRIMARY KEY, parent_id TEXT NOT NULL REFERENCES parents(id));",
             )
             .unwrap();
-        (dir, database)
+        (dir, Database::open(&path).unwrap())
+    }
+
+    fn assert_rejected(database: &Database, sql: &str) {
+        let error = database.execute(sql, &[]).unwrap_err();
+        assert!(
+            matches!(error, HostError::Sqlite { .. }),
+            "{sql} should be rejected by SQLite, got {error:?}"
+        );
     }
 
     #[test]
     fn applies_production_pragmas() {
-        let (_dir, database) = file_database();
-        let row = |sql: &str| database.select(sql, &[]).unwrap().remove(0);
-        assert_eq!(row("PRAGMA journal_mode"), json!({ "journal_mode": "wal" }));
-        assert_eq!(row("PRAGMA foreign_keys"), json!({ "foreign_keys": 1 }));
-        assert_eq!(row("PRAGMA synchronous"), json!({ "synchronous": 2 }));
-        assert_eq!(row("PRAGMA busy_timeout"), json!({ "timeout": 5000 }));
+        let (dir, database) = file_database();
+        assert_eq!(
+            database.select("PRAGMA journal_mode", &[]).unwrap(),
+            vec![json!({ "journal_mode": "wal" })]
+        );
+        assert_eq!(
+            database.select("PRAGMA foreign_keys", &[]).unwrap(),
+            vec![json!({ "foreign_keys": 1 })]
+        );
+        // The webview may not read the others; check them on a maintenance connection.
+        let c = open_connection(&dir.path().join("test.db")).unwrap();
+        let pragma = |name: &str| -> i64 {
+            c.query_row(&format!("PRAGMA {name}"), [], |r| r.get(0))
+                .unwrap()
+        };
+        assert_eq!(pragma("synchronous"), 2);
+        assert_eq!(pragma("busy_timeout"), 5000);
+        assert_eq!(pragma("trusted_schema"), 0);
     }
 
     #[test]
@@ -190,6 +209,122 @@ mod tests {
             .select("INSERT INTO parents VALUES ('p1', 'A') RETURNING code", &[])
             .unwrap();
         assert_eq!(rows, vec![json!({ "code": "A" })]);
+    }
+
+    #[test]
+    fn allows_transactions_and_savepoints() {
+        let (_dir, database) = file_database();
+        for sql in [
+            "BEGIN IMMEDIATE",
+            "SAVEPOINT s1",
+            "INSERT INTO parents VALUES ('p1', 'A')",
+            "RELEASE s1",
+            "COMMIT",
+        ] {
+            database.execute(sql, &[]).unwrap();
+        }
+        let rows = database
+            .select("SELECT COUNT(*) AS n FROM parents", &[])
+            .unwrap();
+        assert_eq!(rows, vec![json!({ "n": 1 })]);
+    }
+
+    #[test]
+    fn rejects_attaching_other_database_files() {
+        let (dir, database) = file_database();
+        let other = dir.path().join("other.db");
+        let error = database
+            .execute(
+                &format!("ATTACH DATABASE '{}' AS other", other.display()),
+                &[],
+            )
+            .unwrap_err();
+        assert!(
+            matches!(
+                error,
+                HostError::Sqlite {
+                    extended_code: SQLITE_AUTH,
+                    ..
+                }
+            ),
+            "{error:?}"
+        );
+        assert!(!other.exists());
+    }
+
+    #[test]
+    fn rejects_vacuum_into_and_vacuum() {
+        let (dir, database) = file_database();
+        let copy = dir.path().join("copy.db");
+        assert_rejected(&database, &format!("VACUUM INTO '{}'", copy.display()));
+        assert!(!copy.exists(), "VACUUM INTO wrote a file");
+        assert_rejected(&database, "VACUUM");
+    }
+
+    #[test]
+    fn rejects_schema_changes() {
+        let (_dir, database) = file_database();
+        for sql in [
+            "CREATE TABLE sneaky (id INTEGER)",
+            "CREATE TEMP TABLE sneaky (id INTEGER)",
+            "CREATE INDEX idx ON parents (code)",
+            "CREATE TRIGGER t AFTER INSERT ON parents BEGIN DELETE FROM children; END",
+            "CREATE VIEW v AS SELECT 1",
+            "DROP TABLE children",
+            "ALTER TABLE parents ADD COLUMN extra TEXT",
+            "CREATE VIRTUAL TABLE f USING fts5(body)",
+        ] {
+            assert_rejected(&database, sql);
+        }
+    }
+
+    #[test]
+    fn rejects_pragma_writes_and_unlisted_pragma_reads() {
+        let (_dir, database) = file_database();
+        for sql in [
+            "PRAGMA foreign_keys = OFF",
+            "PRAGMA writable_schema = ON",
+            "PRAGMA journal_mode = DELETE",
+            "PRAGMA trusted_schema = ON",
+        ] {
+            assert_rejected(&database, sql);
+        }
+        assert!(database.select("PRAGMA table_info(parents)", &[]).is_err());
+        assert!(database.select("PRAGMA foreign_keys", &[]).is_ok());
+        // Foreign keys are still enforced after the attempt to disable them.
+        assert_rejected(
+            &database,
+            "INSERT INTO children (parent_id) VALUES ('none')",
+        );
+    }
+
+    #[test]
+    fn rejects_extension_loading_and_multiple_statements() {
+        let (_dir, database) = file_database();
+        assert!(database
+            .select("SELECT load_extension('/tmp/evil')", &[])
+            .is_err());
+        assert!(database
+            .execute(
+                "INSERT INTO parents VALUES ('p1', 'A'); DROP TABLE children",
+                &[]
+            )
+            .is_err());
+        assert!(database.select("SELECT 1; SELECT 2", &[]).is_err());
+    }
+
+    #[test]
+    fn safe_defaults_block_writable_schema_even_without_the_authorizer() {
+        let dir = tempfile::tempdir().unwrap();
+        let connection = open_connection(&dir.path().join("admin.db")).unwrap();
+        connection
+            .execute_batch("CREATE TABLE t (id INTEGER)")
+            .unwrap();
+        connection
+            .execute_batch("PRAGMA writable_schema = ON")
+            .unwrap();
+        let result = connection.execute("UPDATE sqlite_schema SET sql = 'x' WHERE name = 't'", []);
+        assert!(result.is_err(), "defensive mode allowed a schema write");
     }
 
     #[test]
@@ -267,6 +402,14 @@ mod tests {
         assert_eq!(
             serde_json::to_value(HostError::invalid_argument("x")).unwrap(),
             json!({ "kind": "invalidArgument", "message": "x" })
+        );
+        assert_eq!(
+            serde_json::to_value(HostError::startup(
+                crate::error::StartupStage::SchemaNewer,
+                "v9"
+            ))
+            .unwrap(),
+            json!({ "kind": "startup", "stage": "schemaNewer", "message": "v9" })
         );
     }
 }

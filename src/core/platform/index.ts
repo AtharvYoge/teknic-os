@@ -1,3 +1,5 @@
 export { getAppVersion, invokeCommand, isTauri } from "./tauri";
-export { appPathsSchema, getAppPaths } from "./app-paths";
-export type { AppPaths } from "./app-paths";
+export { hostErrorSchema } from "./host-error";
+export type { HostError, StartupStage } from "./host-error";
+export { appPathsSchema, getStartupStatus, startupErrorFromHost, startupStatusSchema } from "./startup";
+export type { AppPaths, StartupStatus } from "./startup";

@@ -1,7 +1,7 @@
 import { ArrowRight, FileClock, FileText, Inbox, MessageSquareText, Receipt, Users } from "lucide-react";
 import { Link } from "react-router";
 import { useTranslation } from "react-i18next";
-import { useLanguage } from "@/app/use-language";
+import { useFormat } from "@/app/use-format";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { Panel } from "@/components/ui/Panel";
@@ -14,10 +14,8 @@ const QUICK_ACTIONS = [
 
 export function DashboardPage() {
   const { t } = useTranslation();
-  const { locale } = useLanguage();
-  const today = new Intl.DateTimeFormat(locale, { weekday: "long", day: "numeric", month: "long", year: "numeric" }).format(
-    new Date(),
-  );
+  const format = useFormat();
+  const today = format.date(new Date(), "long");
 
   return (
     <div className="mx-auto max-w-6xl">

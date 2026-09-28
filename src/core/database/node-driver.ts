@@ -4,9 +4,12 @@ import type { Row, SqlDriver, SqlParams } from "./types";
 
 /**
  * Test driver backed by Node's built-in SQLite. Applies the same pragmas as the Rust host
- * (src-tauri/src/database/connection.rs) so constraints behave identically.
+ * (src-tauri/src/database/connection.rs) so constraints behave identically. It does not
+ * reproduce the host's authorizer; those protections are tested in Rust against the bundled SQLite.
  */
 export interface NodeDriver extends SqlDriver {
+  /** Runs a multi-statement script (test schema setup only; the app has no such capability). */
+  exec(sql: string): void;
   close(): void;
 }
 
@@ -34,13 +37,17 @@ export function createNodeDriver(path = ":memory:"): NodeDriver {
   `);
 
   return {
-    select: (sql, params) => wrap(() => db.prepare(sql).all(...bind(params)).map((row) => ({ ...row }) as Row)),
+    select: (sql, params) => wrap(() => db.prepare(sql).all(...bind(params)).map((row): Row => ({ ...row }) as Row)),
     execute: (sql, params) =>
       wrap(() => {
         const result = db.prepare(sql).run(...bind(params));
         return { changes: Number(result.changes), lastInsertRowId: Number(result.lastInsertRowid) };
       }),
-    executeScript: (sql) => wrap(() => db.exec(sql)),
-    close: () => db.close(),
+    exec: (sql) => {
+      db.exec(sql);
+    },
+    close: () => {
+      db.close();
+    },
   };
 }

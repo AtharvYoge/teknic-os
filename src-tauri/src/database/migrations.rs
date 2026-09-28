@@ -1,0 +1,432 @@
+//! Schema migrations, owned by the Rust host and applied at startup before the window opens.
+//!
+//! Migrations are plain SQL files in `src-tauri/migrations/NNNN_name.sql`, compiled into the
+//! binary. They are append-only: an applied migration is never edited (its checksum is verified
+//! on every start); changes ship as a new migration.
+
+use rusqlite::{params, Connection, TransactionBehavior};
+
+use crate::error::{HostError, HostResult, StartupStage};
+
+pub struct Migration {
+    pub version: u32,
+    pub name: &'static str,
+    pub file: &'static str,
+    pub sql: &'static str,
+}
+
+macro_rules! migration {
+    ($version:literal, $name:literal, $file:literal) => {
+        Migration {
+            version: $version,
+            name: $name,
+            file: $file,
+            sql: include_str!(concat!("../../migrations/", $file)),
+        }
+    };
+}
+
+/// Every migration, in order. A test fails if a file in `migrations/` is missing from this list.
+pub static MIGRATIONS: &[Migration] = &[migration!(1, "app_settings", "0001_app_settings.sql")];
+
+const CREATE_MIGRATIONS_TABLE: &str = "
+    CREATE TABLE IF NOT EXISTS schema_migrations (
+        version    INTEGER PRIMARY KEY,
+        name       TEXT NOT NULL,
+        checksum   TEXT NOT NULL,
+        applied_at TEXT NOT NULL
+    );
+";
+
+fn invalid(message: String) -> HostError {
+    HostError::startup(StartupStage::MigrationInvalid, message)
+}
+
+/// 64-bit FNV-1a over the normalized SQL. Detects accidental edits; not a security control.
+/// Line endings and trailing whitespace are normalized so a CRLF checkout on Windows matches.
+pub fn checksum(sql: &str) -> String {
+    let normalized = sql
+        .replace("\r\n", "\n")
+        .replace('\r', "\n")
+        .lines()
+        .map(str::trim_end)
+        .collect::<Vec<_>>()
+        .join("\n");
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in normalized.trim().bytes() {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    format!("{hash:016x}")
+}
+
+/// Rejects a list that is not 1..n, has names that do not match their files, or empty SQL.
+pub fn validate(migrations: &[Migration]) -> HostResult<()> {
+    for (index, migration) in migrations.iter().enumerate() {
+        let expected = index as u32 + 1;
+        if migration.version != expected {
+            return Err(invalid(format!(
+                "expected version {expected} at position {index}, found {}",
+                migration.version
+            )));
+        }
+        let valid_name = !migration.name.is_empty()
+            && migration
+                .name
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_');
+        if !valid_name
+            || migration.file != format!("{:04}_{}.sql", migration.version, migration.name)
+        {
+            return Err(invalid(format!(
+                "migration {} has an invalid name or file name ({}, {})",
+                migration.version, migration.name, migration.file
+            )));
+        }
+        if migration.sql.trim().is_empty() {
+            return Err(invalid(format!(
+                "migration {} has no SQL",
+                migration.version
+            )));
+        }
+    }
+    Ok(())
+}
+
+pub fn schema_version(connection: &Connection) -> HostResult<u32> {
+    let has_table: bool = connection.query_row(
+        "SELECT EXISTS (SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'schema_migrations')",
+        [],
+        |row| row.get(0),
+    )?;
+    if !has_table {
+        return Ok(0);
+    }
+    Ok(connection.query_row(
+        "SELECT COALESCE(MAX(version), 0) FROM schema_migrations",
+        [],
+        |row| row.get(0),
+    )?)
+}
+
+/// Verifies what has been applied and returns the migrations still to apply.
+///
+/// Refuses: a database written by a newer build, an applied migration whose SQL changed, a gap in
+/// the applied versions, and a non-empty database that was never managed by TEKNIC OS.
+pub fn pending<'m>(
+    connection: &Connection,
+    migrations: &'m [Migration],
+) -> HostResult<Vec<&'m Migration>> {
+    if schema_version(connection)? == 0 {
+        let foreign_tables: i64 = connection.query_row(
+            "SELECT COUNT(*) FROM sqlite_schema
+             WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name <> 'schema_migrations'",
+            [],
+            |row| row.get(0),
+        )?;
+        if foreign_tables > 0 {
+            return Err(invalid(
+                "the database file contains tables but no migration history; it is not a TEKNIC OS database".into(),
+            ));
+        }
+    }
+    connection.execute_batch(CREATE_MIGRATIONS_TABLE)?;
+
+    let mut statement = connection
+        .prepare("SELECT version, name, checksum FROM schema_migrations ORDER BY version")?;
+    let applied: Vec<(u32, String, String)> = statement
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+        .collect::<Result<_, _>>()?;
+
+    for (index, (version, name, stored)) in applied.iter().enumerate() {
+        let known = version
+            .checked_sub(1)
+            .and_then(|i| migrations.get(i as usize));
+        let Some(known) = known else {
+            return Err(HostError::startup(
+                StartupStage::SchemaNewer,
+                format!(
+                    "database has migration {version} ({name}); this build knows {}",
+                    migrations.len()
+                ),
+            ));
+        };
+        if *version as usize != index + 1 {
+            return Err(invalid(format!(
+                "applied migrations are not contiguous: found {version} at position {index}"
+            )));
+        }
+        if *stored != checksum(known.sql) {
+            return Err(HostError::startup(
+                StartupStage::MigrationChecksum,
+                format!("migration {version} ({name}) was modified after it was applied"),
+            ));
+        }
+    }
+    Ok(migrations.iter().skip(applied.len()).collect())
+}
+
+/// Applies one migration atomically together with its schema_migrations record.
+///
+/// Follows SQLite's procedure for schema changes: foreign keys are switched off for the duration
+/// (so tables can be rebuilt), and `foreign_key_check` must be clean before the commit.
+pub fn apply(
+    connection: &mut Connection,
+    migration: &Migration,
+    applied_at: &str,
+) -> HostResult<()> {
+    let failed = |error: HostError| {
+        HostError::startup(
+            StartupStage::MigrationFailed,
+            format!(
+                "migration {} ({}) failed: {error}",
+                migration.version, migration.name
+            ),
+        )
+    };
+
+    connection
+        .execute_batch("PRAGMA foreign_keys = OFF")
+        .map_err(|e| failed(e.into()))?;
+    let result = (|| -> HostResult<()> {
+        let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        tx.execute_batch(migration.sql)?;
+        let violations: i64 =
+            tx.query_row("SELECT COUNT(*) FROM pragma_foreign_key_check", [], |row| {
+                row.get(0)
+            })?;
+        if violations > 0 {
+            return Err(HostError::invalid_argument(format!(
+                "{violations} foreign key violation(s)"
+            )));
+        }
+        tx.execute(
+            "INSERT INTO schema_migrations (version, name, checksum, applied_at) VALUES (?1, ?2, ?3, ?4)",
+            params![migration.version, migration.name, checksum(migration.sql), applied_at],
+        )?;
+        tx.commit()?;
+        Ok(())
+    })();
+    let restored = connection.execute_batch("PRAGMA foreign_keys = ON");
+    result.map_err(failed)?;
+    restored.map_err(|e| failed(e.into()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::database::open_connection;
+    use std::collections::BTreeSet;
+    use std::path::Path;
+
+    fn connection() -> (tempfile::TempDir, Connection) {
+        let dir = tempfile::tempdir().unwrap();
+        let connection = open_connection(&dir.path().join("m.db")).unwrap();
+        (dir, connection)
+    }
+
+    fn migrate(connection: &mut Connection, migrations: &[Migration]) -> HostResult<Vec<u32>> {
+        validate(migrations)?;
+        let pending = pending(connection, migrations)?;
+        let mut applied = Vec::new();
+        for migration in pending {
+            apply(connection, migration, "2030-04-01T00:00:00.000Z")?;
+            applied.push(migration.version);
+        }
+        Ok(applied)
+    }
+
+    fn stage(result: HostResult<impl std::fmt::Debug>) -> StartupStage {
+        match result.unwrap_err() {
+            HostError::Startup { stage, .. } => stage,
+            other => panic!("expected a startup error, got {other:?}"),
+        }
+    }
+
+    const A: Migration = Migration {
+        version: 1,
+        name: "a",
+        file: "0001_a.sql",
+        sql: "CREATE TABLE a (id INTEGER PRIMARY KEY);",
+    };
+    const B: Migration = Migration {
+        version: 2,
+        name: "b",
+        file: "0002_b.sql",
+        sql: "CREATE TABLE b (id INTEGER PRIMARY KEY, a_id INTEGER NOT NULL REFERENCES a(id));",
+    };
+
+    #[test]
+    fn every_migration_file_is_registered_in_order() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("migrations");
+        let on_disk: BTreeSet<String> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .filter(|name| name.ends_with(".sql"))
+            .collect();
+        let registered: BTreeSet<String> = MIGRATIONS.iter().map(|m| m.file.to_string()).collect();
+        assert_eq!(on_disk, registered);
+        validate(MIGRATIONS).unwrap();
+    }
+
+    #[test]
+    fn applies_the_real_migrations_to_an_empty_database_with_the_bundled_sqlite() {
+        let (_dir, mut connection) = connection();
+        let applied = migrate(&mut connection, MIGRATIONS).unwrap();
+        assert_eq!(applied.len(), MIGRATIONS.len());
+        assert_eq!(
+            schema_version(&connection).unwrap(),
+            MIGRATIONS.len() as u32
+        );
+        // Idempotent on the next start.
+        assert!(migrate(&mut connection, MIGRATIONS).unwrap().is_empty());
+        crate::database::maintenance::integrity_check(&connection).unwrap();
+    }
+
+    #[test]
+    fn bundled_sqlite_supports_the_features_the_schema_relies_on() {
+        let (_dir, connection) = connection();
+        let version: String = connection
+            .query_row("SELECT sqlite_version()", [], |r| r.get(0))
+            .unwrap();
+        let parts: Vec<u32> = version.split('.').map(|p| p.parse().unwrap()).collect();
+        assert!(
+            parts[0] == 3 && parts[1] >= 45,
+            "SQLite {version} is too old"
+        );
+        connection
+            .execute_batch(
+                "CREATE TABLE s (v TEXT NOT NULL CHECK (json_valid(v)), n INTEGER NOT NULL) STRICT;
+                 INSERT INTO s VALUES ('{\"a\":1}', 1);",
+            )
+            .unwrap();
+        let strict = connection.execute("INSERT INTO s VALUES ('{}', 'abc')", []);
+        assert!(
+            matches!(&strict, Err(rusqlite::Error::SqliteFailure(e, _)) if e.extended_code == 3091),
+            "STRICT did not reject text in an INTEGER column: {strict:?}"
+        );
+    }
+
+    #[test]
+    fn applies_only_pending_migrations() {
+        let (_dir, mut connection) = connection();
+        assert_eq!(migrate(&mut connection, &[A]).unwrap(), vec![1]);
+        assert_eq!(migrate(&mut connection, &[A, B]).unwrap(), vec![2]);
+        assert_eq!(schema_version(&connection).unwrap(), 2);
+    }
+
+    #[test]
+    fn rolls_back_a_failing_migration_completely() {
+        let (_dir, mut connection) = connection();
+        let broken = Migration {
+            version: 1,
+            name: "broken",
+            file: "0001_broken.sql",
+            sql: "CREATE TABLE ok (id INTEGER); CREATE TABLE ok (id INTEGER);",
+        };
+        assert_eq!(
+            stage(migrate(&mut connection, &[broken])),
+            StartupStage::MigrationFailed
+        );
+        assert_eq!(schema_version(&connection).unwrap(), 0);
+        let tables: i64 = connection
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_schema WHERE name = 'ok'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(tables, 0);
+        let fk: i64 = connection
+            .query_row("PRAGMA foreign_keys", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(fk, 1, "foreign keys must be re-enabled after a failure");
+    }
+
+    #[test]
+    fn refuses_a_migration_that_leaves_foreign_key_violations() {
+        let (_dir, mut connection) = connection();
+        migrate(&mut connection, &[A, B]).unwrap();
+        let orphan = Migration {
+            version: 3,
+            name: "orphan",
+            file: "0003_orphan.sql",
+            sql: "INSERT INTO b (id, a_id) VALUES (1, 999);",
+        };
+        assert_eq!(
+            stage(migrate(&mut connection, &[A, B, orphan])),
+            StartupStage::MigrationFailed
+        );
+        let rows: i64 = connection
+            .query_row("SELECT COUNT(*) FROM b", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(rows, 0);
+    }
+
+    #[test]
+    fn refuses_a_database_from_a_newer_build() {
+        let (_dir, mut connection) = connection();
+        migrate(&mut connection, &[A, B]).unwrap();
+        assert_eq!(
+            stage(migrate(&mut connection, &[A])),
+            StartupStage::SchemaNewer
+        );
+    }
+
+    #[test]
+    fn refuses_an_applied_migration_that_was_edited() {
+        let (_dir, mut connection) = connection();
+        migrate(&mut connection, &[A]).unwrap();
+        let edited = Migration {
+            sql: "CREATE TABLE a (id INTEGER PRIMARY KEY, extra TEXT);",
+            ..A
+        };
+        assert_eq!(
+            stage(migrate(&mut connection, &[edited])),
+            StartupStage::MigrationChecksum
+        );
+    }
+
+    #[test]
+    fn refuses_a_foreign_database() {
+        let (_dir, mut connection) = connection();
+        connection
+            .execute_batch("CREATE TABLE unrelated (x)")
+            .unwrap();
+        assert_eq!(
+            stage(migrate(&mut connection, &[A])),
+            StartupStage::MigrationInvalid
+        );
+    }
+
+    #[test]
+    fn rejects_invalid_migration_lists() {
+        let gap = Migration {
+            version: 3,
+            file: "0003_b.sql",
+            ..B
+        };
+        assert_eq!(stage(validate(&[A, gap])), StartupStage::MigrationInvalid);
+        let wrong_file = Migration {
+            file: "0001_other.sql",
+            ..A
+        };
+        assert_eq!(
+            stage(validate(&[wrong_file])),
+            StartupStage::MigrationInvalid
+        );
+        let empty = Migration { sql: "  ", ..A };
+        assert_eq!(stage(validate(&[empty])), StartupStage::MigrationInvalid);
+    }
+
+    #[test]
+    fn checksum_ignores_line_endings_and_trailing_whitespace_only() {
+        let base = "CREATE TABLE a (\n  id INTEGER\n);";
+        assert_eq!(
+            checksum(base),
+            checksum("CREATE TABLE a (  \r\n  id INTEGER\r\n);\r\n")
+        );
+        assert_ne!(checksum(base), checksum("CREATE TABLE a (\n  id TEXT\n);"));
+        assert_eq!(checksum(""), "cbf29ce484222325");
+    }
+}

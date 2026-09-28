@@ -1,0 +1,8 @@
+# Keep LF in the repository and in working trees on every OS (Windows CI included), so migration
+# checksums, snapshots and diffs are identical everywhere.
+* text=auto eol=lf
+
+*.png binary
+*.ico binary
+*.icns binary
+*.pdf binary
