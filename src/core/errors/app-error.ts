@@ -23,7 +23,10 @@ export type ErrorCode =
   | "MIGRATION_INVALID_SEQUENCE"
   | "MIGRATION_CHECKSUM_MISMATCH"
   | "MIGRATION_SCHEMA_NEWER"
-  | "MIGRATION_FAILED";
+  | "MIGRATION_FAILED"
+  | "CUSTOMER_NOT_FOUND"
+  | "CUSTOMER_DUPLICATE_GSTIN"
+  | "CUSTOMER_DUPLICATE_PAN";
 
 export type ErrorMessageKey = `errors.${keyof typeof en.errors}`;
 

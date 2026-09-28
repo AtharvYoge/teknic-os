@@ -1,0 +1,156 @@
+// @vitest-environment jsdom
+import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { I18nextProvider } from "react-i18next";
+import { describe, expect, it } from "vitest";
+import { App } from "@/app/App";
+import { createServices, type RuntimeInfo } from "@/app/services";
+import { gstinChecksum } from "@/core/india";
+import { createI18n } from "@/i18n";
+import { emptyCustomerInput } from "@/modules/customers";
+import { createMigratedDatabase } from "@/test/database";
+
+const runtime: RuntimeInfo = {
+  appVersion: "0.1.0",
+  schemaVersion: 3,
+  paths: {
+    root: "C:\\TeknicOS",
+    data: "C:\\TeknicOS\\data",
+    databaseFile: "C:\\TeknicOS\\data\\teknic.db",
+    documents: "C:\\TeknicOS\\documents",
+    originals: "C:\\TeknicOS\\originals",
+    generated: "C:\\TeknicOS\\generated",
+    backups: "C:\\TeknicOS\\backups",
+    logs: "C:\\TeknicOS\\logs",
+    rootSource: "default",
+  },
+};
+
+function gstin(parts: readonly string[]): string {
+  const body = parts.join("");
+  return body + gstinChecksum(body);
+}
+
+const SAMPLE_GSTIN = gstin(["27", "SAMPL", "0000", "A", "1Z"]);
+
+async function renderCustomers(hash = "#/customers") {
+  window.location.hash = hash;
+  const services = createServices(createMigratedDatabase());
+  const i18n = await createI18n("en");
+  render(
+    <I18nextProvider i18n={i18n}>
+      <App app={{ services, runtime }} />
+    </I18nextProvider>,
+  );
+  return { services, i18n };
+}
+
+describe("Customer master screen", () => {
+  it("creates, searches, edits, deactivates and reactivates a customer", async () => {
+    const { services } = await renderCustomers();
+    const user = userEvent.setup();
+    expect(await screen.findByRole("heading", { level: 1, name: "Customers" })).toBeInTheDocument();
+    expect(await screen.findByText("No customers yet.")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("link", { name: "Add customer" }));
+    expect(await screen.findByRole("heading", { level: 1, name: "Add customer" })).toBeInTheDocument();
+    await user.type(screen.getByLabelText("Customer name"), "ABC Engineering Pvt Ltd");
+    await user.type(screen.getByLabelText("GSTIN"), SAMPLE_GSTIN);
+    await user.type(screen.getByRole("textbox", { name: "Alias" }), "ABC Engg");
+    await user.click(screen.getByRole("button", { name: "Add alias" }));
+    const billing = screen.getByRole("group", { name: "Billing address" });
+    await user.type(within(billing).getByLabelText("Address line 1"), "Plot 1");
+    await user.type(within(billing).getByLabelText("City"), "Pune");
+    await user.type(within(billing).getByLabelText("State"), "Maharashtra");
+    await user.selectOptions(within(billing).getByLabelText("State code"), "27");
+    await user.type(within(billing).getByLabelText("Pincode"), "411000");
+    await user.type(screen.getByLabelText("Contact person"), "Sample Contact");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(await screen.findByRole("heading", { level: 1, name: "Customer" })).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent("Saved");
+    expect(await services.customers.search("")).toHaveLength(1);
+
+    await user.click(screen.getByRole("link", { name: "Cancel" }));
+    expect(await screen.findByRole("heading", { level: 1, name: "Customers" })).toBeInTheDocument();
+    expect(await screen.findByRole("link", { name: "ABC Engineering Pvt Ltd" })).toBeInTheDocument();
+    expect(screen.getByRole("columnheader", { name: "GSTIN" })).toBeInTheDocument();
+    expect(screen.getByText("Active")).toBeInTheDocument();
+    expect(screen.getByText("Maharashtra")).toBeInTheDocument();
+
+    const search = screen.getByRole("searchbox", { name: "Search customers" });
+    await user.type(search, "zzzz");
+    expect(await screen.findByText("No customers match this search.")).toBeInTheDocument();
+    await user.clear(search);
+    await user.type(search, "engg");
+    expect(await screen.findByRole("link", { name: "ABC Engineering Pvt Ltd" })).toBeInTheDocument();
+    await user.click(screen.getByRole("link", { name: "ABC Engineering Pvt Ltd" }));
+
+    const notes = await screen.findByRole("textbox", { name: "Notes" });
+    await user.type(notes, "Synthetic note");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByRole("status")).toHaveTextContent("Saved");
+
+    await user.click(screen.getByRole("button", { name: "Deactivate" }));
+    expect(screen.getByText("Deactivate this customer? The record stays, so documents can still refer to it.")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Confirm deactivation" }));
+    expect(await screen.findByText("Status: Inactive")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("link", { name: "Cancel" }));
+    expect(await screen.findByText("Inactive")).toBeInTheDocument();
+    await user.clear(screen.getByRole("searchbox", { name: "Search customers" }));
+    await user.type(screen.getByRole("searchbox", { name: "Search customers" }), "engg");
+    expect(await screen.findByRole("link", { name: "ABC Engineering Pvt Ltd" })).toBeInTheDocument();
+    await user.click(screen.getByRole("link", { name: "ABC Engineering Pvt Ltd" }));
+
+    await user.click(await screen.findByRole("button", { name: "Reactivate" }));
+    await user.click(screen.getByRole("button", { name: "Confirm reactivation" }));
+    expect(await screen.findByText("Status: Active")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("radio", { name: "मराठी" }));
+    expect(await screen.findByRole("heading", { level: 1, name: "ग्राहक" })).toBeInTheDocument();
+    expect(screen.getByLabelText("ग्राहकाचे नाव")).toHaveValue("ABC Engineering Pvt Ltd");
+    expect(screen.getByText("स्थिती: सक्रिय")).toBeInTheDocument();
+  });
+
+  it("shows a field error and saves nothing when the GSTIN is not valid", async () => {
+    const { services } = await renderCustomers("#/customers/new");
+    const user = userEvent.setup();
+    await user.type(await screen.findByLabelText("Customer name"), "Sample Customer");
+    await user.type(screen.getByLabelText("GSTIN"), "not-a-gstin");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+    expect(screen.getByText("Enter a valid 15-character GSTIN.")).toBeInTheDocument();
+    expect(await services.customers.search("")).toEqual([]);
+  });
+
+  it("offers the existing customer when the GSTIN is already on file", async () => {
+    const { services } = await renderCustomers("#/customers/new");
+    const existing = await services.customers.create({
+      ...emptyCustomerInput(),
+      name: "ABC Engineering Pvt Ltd",
+      gstin: SAMPLE_GSTIN,
+    });
+    const user = userEvent.setup();
+    await user.type(await screen.findByLabelText("Customer name"), "Other Customer");
+    await user.type(screen.getByLabelText("GSTIN"), SAMPLE_GSTIN);
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("ABC Engineering Pvt Ltd");
+    await user.click(within(alert).getByRole("link", { name: "Open existing customer" }));
+    expect(await screen.findByDisplayValue(existing.name)).toBeInTheDocument();
+  });
+
+  it("warns about a similar name and still saves", async () => {
+    const { services } = await renderCustomers("#/customers/new");
+    await services.customers.create({ ...emptyCustomerInput(), name: "ABC Engineering Pvt Ltd" });
+    const user = userEvent.setup();
+    const name = await screen.findByLabelText("Customer name");
+    await user.type(name, "ABC Engineering");
+    await user.tab();
+    expect(await screen.findByText("Another customer with a similar name exists.")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByRole("status")).toHaveTextContent("Saved");
+    expect(await services.customers.search("")).toHaveLength(2);
+  });
+});

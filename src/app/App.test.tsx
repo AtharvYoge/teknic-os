@@ -95,8 +95,8 @@ describe("App shell", () => {
   });
 
   it("shows an honest placeholder for areas that are not built yet", async () => {
-    await renderApp("/customers");
-    expect(screen.getByRole("heading", { level: 1, name: "Customers" })).toBeInTheDocument();
+    await renderApp("/products");
+    expect(screen.getByRole("heading", { level: 1, name: "Machines & Products" })).toBeInTheDocument();
     expect(screen.getByText("This area is being built")).toBeInTheDocument();
   });
 });

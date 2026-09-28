@@ -9,7 +9,7 @@ Each phase ends with: **implement → test → run → verify → document**. We
 |---|---|---|---|
 | 0 | Architecture + repository setup | Docs; Tauri + React + strict TS; SQLite bridge; migration runner; i18n; shell UI; tests green; app launches | ✅ Done |
 | 0.1 | Foundation corrections (B1–B10) | SQLite hardening; Rust-owned SQL migrations with integrity check + pre-migration backup; unit-of-work transactions with watchdogs; row mapping; type-aware lint; error boundary; central formatting; shared data root; Windows CI | ✅ Done locally — Windows CI run pending first push |
-| 1 | Business core, first document workflow | Company profile first, then customers, products, calculation, quotation, PDF | ⏳ In progress — company profile done |
+| 1 | Business core, first document workflow | Company profile first, then customers, products, calculation, quotation, PDF | ⏳ In progress — company profile and customer master done |
 | 2 | Customer / product master | CRUD with validation; aliases; approved prices with history; name resolution service with ambiguity reporting; paginated lists | |
 | 3 | Calculation engine | Money (paise), rounding, GST regimes, charges, advances/balance, HSN tax summary, amount in words (Indian system); synthetic reference fixture passes | |
 | 4 | Quotation | Document core (documents → versions → lines), document types as data, workflow, FY numbering with continuation, draft editor, finalize protection | |
@@ -69,10 +69,12 @@ the manual checklist (two Windows users see the same data; language persists; re
 
 ## Phase 1 — in progress
 
-Company profile (step 1) is in place: migration `0002_company_profile`, ULID ids, GSTIN/PAN/Udyam/IFSC validation,
-the profile service and screen (English and Marathi), the issuer snapshot, and `recordAudit(tx)` in the same
-transaction. Still to do before this phase is finished: users and the Owner/Staff permission map, then customers,
-products, the calculation engine, the quotation workflow and the PDF proof of concept. No company data is seeded.
+Company profile (step 1) and the customer master (step 2) are in place. Customers use migration
+`0003_customers`, the same GSTIN/PAN/Udyam validation, exact GSTIN and PAN duplicate checks, aliases,
+deactivate/reactivate, deterministic search, and `recordAudit(tx)` in the same transaction. A
+`toCustomerSnapshot` function exists for a future document; no document version is written yet. Still to do
+before this phase is finished: users and the Owner/Staff permission map, products, the calculation engine,
+the quotation workflow and the PDF proof of concept. No company or customer data is seeded.
 
 Spikes scheduled before the phases that depend on them: PDF proof of concept (Typst vs WebView2, before Phase 7);
 trigram tokenizer with Marathi search tests (before Phase 9).

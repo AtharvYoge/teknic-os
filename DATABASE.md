@@ -9,7 +9,8 @@ users; see `ARCHITECTURE.md` §7). Accessed by the application only through `Sql
 |---|---|---|
 | `0001_app_settings.sql` | `app_settings` | 0 ✅ |
 | `0002_company_profile.sql` | current company profile + append-only `audit_logs` | 1 ✅ |
-| `0003_…` onward | users, masters, documents … (design below) | 1+ |
+| `0003_customers.sql` | customer master: identity, addresses, contact, aliases | 1 ✅ |
+| `0004_…` onward | users, products, documents … (design below) | 1+ |
 
 Migrations live in `src-tauri/migrations/` and are applied by the Rust host at startup. `schema_migrations` is created
 by the runner itself.
@@ -128,14 +129,16 @@ GSTIN, addresses, bank, terms, signatory and logo that were printed. The logo is
 |---|---|---|
 | `users` | `id`, `display_name`, `role` (`OWNER`/`STAFF`), `is_active` | Permissions are a map in code (decision 15), not tables. |
 
-### 6.3 Customers (Phase 2)
+### 6.3 Customers — implemented (`0003_customers.sql`)
+
+The live customer. A finalized document will store a `CustomerSnapshot` (schemaVersion 1, `toCustomerSnapshot`) and will not read these tables. Customers are deactivated, not deleted. Phone and email are not unique. An alias is unique per customer, not globally, so two customers are never merged because a short name matches. There is no district column. Country defaults to India. When shipping matches billing, only the billing row is stored (`shipping_same_as_billing = 1`).
 
 | Table | Key columns | Notes |
 |---|---|---|
-| `customers` | `id`, `name`, `gstin`, `state_code`, `phone`, `email`, `notes`, `is_active` | `gstin` unique when present (partial unique index). |
-| `customer_addresses` | `customer_id`, `kind` (`BILLING`/`SHIPPING`), `line1..3`, `city`, `state`, `state_code`, `pincode`, `is_default` | |
-| `customer_contacts` | `customer_id`, `name`, `phone`, `email`, `designation` | |
-| `customer_aliases` | `customer_id`, `alias`, `alias_normalized` | Unique on `alias_normalized`; source for resolution ("Sample" → "Sample Customer"). |
+| `customers` | `id`, `name`, `name_normalized`, `gstin`, `pan`, `udyam_number`, `state_code`, `notes`, `shipping_same_as_billing`, `is_active` | Partial unique indexes on `gstin` and `pan` where not null. |
+| `customer_addresses` | `customer_id`, `kind` (`BILLING`/`SHIPPING`), `line1..3`, `city`, `state`, `state_code`, `pincode`, `country` | One of each kind. |
+| `customer_contacts` | `customer_id`, `contact_name`, `phone`, `email` | At most one row. Absent when all three are blank. |
+| `customer_aliases` | `customer_id`, `alias`, `alias_normalized` | `UNIQUE (customer_id, alias_normalized)`. |
 
 ### 6.4 Products (Phase 2)
 

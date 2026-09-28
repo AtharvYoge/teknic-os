@@ -3,6 +3,8 @@ import { useTranslation } from "react-i18next";
 import { HashRouter, Navigate, Route, Routes } from "react-router";
 import { toAppError, type AppError } from "@/core/errors";
 import { CompanyPage } from "@/modules/company/ui/CompanyPage";
+import { CustomerFormPage } from "@/modules/customers/ui/CustomerFormPage";
+import { CustomersPage } from "@/modules/customers/ui/CustomersPage";
 import { DashboardPage } from "@/modules/dashboard/ui/DashboardPage";
 import { SettingsPage } from "@/modules/settings/ui/SettingsPage";
 import { AppContextProvider, useServices } from "./app-context";
@@ -52,6 +54,9 @@ export function App({ app }: { app: BootstrappedApp }) {
             <Route index element={<HomeRoute />} />
             <Route path="company" element={<CompanyPage />} />
             <Route path="settings" element={<SettingsPage />} />
+            <Route path="customers" element={<CustomersPage />} />
+            <Route path="customers/new" element={<CustomerFormPage />} />
+            <Route path="customers/:customerId" element={<CustomerFormPage />} />
             {PLANNED_ITEMS.map((item) => (
               <Route key={item.id} path={item.path.slice(1)} element={<PlannedModulePage id={item.id} icon={item.icon} />} />
             ))}

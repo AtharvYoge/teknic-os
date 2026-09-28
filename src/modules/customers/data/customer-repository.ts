@@ -1,0 +1,378 @@
+import { z } from "zod";
+import { column, selectOptional, selectRows, type SqlExecutor } from "@/core/database";
+import { AppError } from "@/core/errors";
+import { compactGstin, isGstStateCode, type GstStateCode } from "@/core/india";
+import type {
+  Customer,
+  CustomerAddress,
+  CustomerAlias,
+  CustomerListItem,
+  CustomerNameMatch,
+  NormalizedCustomer,
+} from "../domain/model";
+import { likeContains, normalizeLabel } from "../domain/normalize";
+
+const customerRow = z.object({
+  id: column.text(),
+  name: column.text(),
+  gstin: column.text().nullable(),
+  pan: column.text().nullable(),
+  udyam_number: column.text().nullable(),
+  state_code: column.text().nullable(),
+  notes: column.text().nullable(),
+  shipping_same_as_billing: column.boolean(),
+  is_active: column.boolean(),
+  created_at: column.timestamp(),
+  updated_at: column.timestamp(),
+});
+
+const addressRow = z.object({
+  kind: z.enum(["BILLING", "SHIPPING"]),
+  line1: column.text(),
+  line2: column.text().nullable(),
+  line3: column.text().nullable(),
+  city: column.text(),
+  state: column.text(),
+  state_code: column.text(),
+  pincode: column.text(),
+  country: column.text(),
+});
+
+const contactRow = z.object({
+  contact_name: column.text().nullable(),
+  phone: column.text().nullable(),
+  email: column.text().nullable(),
+});
+
+const aliasRow = z.object({
+  alias: column.text(),
+});
+
+const matchRow = z.object({
+  id: column.text(),
+  name: column.text(),
+});
+
+const listRow = z.object({
+  id: column.text(),
+  name: column.text(),
+  gstin: column.text().nullable(),
+  state_code: column.text().nullable(),
+  is_active: column.boolean(),
+  billing_state: column.text().nullable(),
+});
+
+export interface StoredAddress {
+  id: string;
+  address: CustomerAddress;
+}
+
+export interface StoredContact {
+  id: string;
+  contactName: string | null;
+  phone: string | null;
+  email: string | null;
+}
+
+export interface StoredAlias {
+  id: string;
+  alias: CustomerAlias;
+}
+
+/** Child rows, already given ids by the service. Replaced as a set on every save. */
+export interface CustomerDetails {
+  billingAddress: StoredAddress | null;
+  shippingAddress: StoredAddress | null;
+  contact: StoredContact | null;
+  aliases: readonly StoredAlias[];
+}
+
+export interface CustomerRepository {
+  load(id: string): Promise<Customer | null>;
+  insert(id: string, customer: NormalizedCustomer): Promise<void>;
+  update(id: string, customer: NormalizedCustomer): Promise<void>;
+  replaceDetails(customerId: string, details: CustomerDetails): Promise<void>;
+  setActive(id: string, active: boolean): Promise<void>;
+  findByGstin(gstin: string, exceptId: string | null): Promise<CustomerNameMatch | null>;
+  findByPan(pan: string, exceptId: string | null): Promise<CustomerNameMatch | null>;
+  insertAlias(customerId: string, alias: StoredAlias): Promise<void>;
+  deleteAlias(customerId: string, normalized: string): Promise<void>;
+  /** Deterministic local search. A later search module can replace this method only. */
+  search(query: string): Promise<CustomerListItem[]>;
+  similarNames(normalizedName: string, exceptId: string | null): Promise<CustomerNameMatch[]>;
+}
+
+function badRow(detail: string): AppError {
+  return new AppError("DB_ROW_INVALID", "errors.databaseFailure", { detail });
+}
+
+function optionalStateCode(value: string | null): GstStateCode | null {
+  if (value === null) return null;
+  if (!isGstStateCode(value)) throw badRow("customers.state_code: unknown GST state code.");
+  return value;
+}
+
+function requiredStateCode(value: string): GstStateCode {
+  if (!isGstStateCode(value)) throw badRow("customer_addresses.state_code: unknown GST state code.");
+  return value;
+}
+
+const CUSTOMER_COLUMNS = `id, name, gstin, pan, udyam_number, state_code, notes, shipping_same_as_billing,
+  is_active, created_at, updated_at`;
+
+const SEARCH_LIMIT = 200;
+
+const LIST_SQL = `SELECT c.id, c.name, c.gstin, c.state_code, c.is_active, b.state AS billing_state
+  FROM customers c
+  LEFT JOIN customer_addresses b ON b.customer_id = c.id AND b.kind = 'BILLING'`;
+
+export function createCustomerRepository(db: SqlExecutor): CustomerRepository {
+  return {
+    async load(id) {
+      const row = await selectOptional(db, customerRow, `SELECT ${CUSTOMER_COLUMNS} FROM customers WHERE id = ?`, [id]);
+      if (!row) return null;
+
+      const addresses = await selectRows(
+        db,
+        addressRow,
+        `SELECT kind, line1, line2, line3, city, state, state_code, pincode, country
+         FROM customer_addresses WHERE customer_id = ?`,
+        [id],
+      );
+      const contact = await selectOptional(
+        db,
+        contactRow,
+        "SELECT contact_name, phone, email FROM customer_contacts WHERE customer_id = ?",
+        [id],
+      );
+      const aliases = await selectRows(
+        db,
+        aliasRow,
+        "SELECT alias FROM customer_aliases WHERE customer_id = ? ORDER BY alias_normalized, id",
+        [id],
+      );
+
+      const address = (kind: "BILLING" | "SHIPPING"): CustomerAddress | null => {
+        const found = addresses.find((item) => item.kind === kind);
+        if (!found) return null;
+        return {
+          line1: found.line1,
+          line2: found.line2,
+          line3: found.line3,
+          city: found.city,
+          state: found.state,
+          stateCode: requiredStateCode(found.state_code),
+          pincode: found.pincode,
+          country: found.country,
+        };
+      };
+
+      return {
+        id: row.id,
+        name: row.name,
+        gstin: row.gstin,
+        pan: row.pan,
+        udyamNumber: row.udyam_number,
+        stateCode: optionalStateCode(row.state_code),
+        billingAddress: address("BILLING"),
+        shippingSameAsBilling: row.shipping_same_as_billing,
+        shippingAddress: row.shipping_same_as_billing ? null : address("SHIPPING"),
+        contactName: contact?.contact_name ?? null,
+        phone: contact?.phone ?? null,
+        email: contact?.email ?? null,
+        aliases: aliases.map((item) => item.alias),
+        notes: row.notes,
+        isActive: row.is_active,
+        createdAt: row.created_at,
+        updatedAt: row.updated_at,
+      };
+    },
+
+    async insert(id, customer) {
+      await db.execute(
+        `INSERT INTO customers (
+           id, name, name_normalized, gstin, pan, udyam_number, state_code, notes, shipping_same_as_billing
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          id,
+          customer.name,
+          customer.nameNormalized,
+          customer.gstin,
+          customer.pan,
+          customer.udyamNumber,
+          customer.stateCode,
+          customer.notes,
+          customer.shippingSameAsBilling ? 1 : 0,
+        ],
+      );
+    },
+
+    async update(id, customer) {
+      await db.execute(
+        `UPDATE customers
+         SET name = ?, name_normalized = ?, gstin = ?, pan = ?, udyam_number = ?, state_code = ?, notes = ?,
+             shipping_same_as_billing = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+         WHERE id = ?`,
+        [
+          customer.name,
+          customer.nameNormalized,
+          customer.gstin,
+          customer.pan,
+          customer.udyamNumber,
+          customer.stateCode,
+          customer.notes,
+          customer.shippingSameAsBilling ? 1 : 0,
+          id,
+        ],
+      );
+    },
+
+    async replaceDetails(customerId, details) {
+      await db.execute("DELETE FROM customer_addresses WHERE customer_id = ?", [customerId]);
+      await db.execute("DELETE FROM customer_contacts WHERE customer_id = ?", [customerId]);
+      await db.execute("DELETE FROM customer_aliases WHERE customer_id = ?", [customerId]);
+
+      const writeAddress = async (kind: "BILLING" | "SHIPPING", stored: StoredAddress | null) => {
+        if (!stored) return;
+        const address = stored.address;
+        await db.execute(
+          `INSERT INTO customer_addresses (
+             id, customer_id, kind, line1, line2, line3, city, state, state_code, pincode, country
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
+            stored.id,
+            customerId,
+            kind,
+            address.line1,
+            address.line2,
+            address.line3,
+            address.city,
+            address.state,
+            address.stateCode,
+            address.pincode,
+            address.country,
+          ],
+        );
+      };
+      await writeAddress("BILLING", details.billingAddress);
+      await writeAddress("SHIPPING", details.shippingAddress);
+
+      if (details.contact) {
+        await db.execute(
+          `INSERT INTO customer_contacts (id, customer_id, contact_name, phone, email) VALUES (?, ?, ?, ?, ?)`,
+          [
+            details.contact.id,
+            customerId,
+            details.contact.contactName,
+            details.contact.phone,
+            details.contact.email,
+          ],
+        );
+      }
+      for (const alias of details.aliases) {
+        await db.execute(
+          `INSERT INTO customer_aliases (id, customer_id, alias, alias_normalized) VALUES (?, ?, ?, ?)`,
+          [alias.id, customerId, alias.alias.text, alias.alias.normalized],
+        );
+      }
+    },
+
+    async setActive(id, active) {
+      await db.execute(
+        `UPDATE customers SET is_active = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?`,
+        [active ? 1 : 0, id],
+      );
+    },
+
+    findByGstin(gstin, exceptId) {
+      return selectOptional(
+        db,
+        matchRow,
+        "SELECT id, name FROM customers WHERE gstin = ?1 AND (?2 IS NULL OR id != ?2)",
+        [gstin, exceptId],
+      );
+    },
+
+    findByPan(pan, exceptId) {
+      return selectOptional(
+        db,
+        matchRow,
+        "SELECT id, name FROM customers WHERE pan = ?1 AND (?2 IS NULL OR id != ?2)",
+        [pan, exceptId],
+      );
+    },
+
+    async insertAlias(customerId, alias) {
+      await db.execute(
+        `INSERT INTO customer_aliases (id, customer_id, alias, alias_normalized) VALUES (?, ?, ?, ?)`,
+        [alias.id, customerId, alias.alias.text, alias.alias.normalized],
+      );
+      await db.execute(`UPDATE customers SET updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?`, [customerId]);
+    },
+
+    async deleteAlias(customerId, normalized) {
+      await db.execute("DELETE FROM customer_aliases WHERE customer_id = ? AND alias_normalized = ?", [
+        customerId,
+        normalized,
+      ]);
+      await db.execute(`UPDATE customers SET updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?`, [customerId]);
+    },
+
+    async search(query) {
+      const trimmed = query.trim();
+      if (trimmed === "") {
+        const rows = await selectRows(db, listRow, `${LIST_SQL} ORDER BY c.name COLLATE NOCASE, c.id LIMIT ${SEARCH_LIMIT}`);
+        return rows.map(toListItem);
+      }
+      const namePattern = likeContains(normalizeLabel(trimmed));
+      const idPattern = likeContains(compactGstin(trimmed) ?? normalizeLabel(trimmed).toUpperCase());
+      const rows = await selectRows(
+        db,
+        listRow,
+        `SELECT DISTINCT c.id, c.name, c.gstin, c.state_code, c.is_active, b.state AS billing_state
+         FROM customers c
+         LEFT JOIN customer_addresses b ON b.customer_id = c.id AND b.kind = 'BILLING'
+         LEFT JOIN customer_aliases a ON a.customer_id = c.id
+         LEFT JOIN customer_contacts ct ON ct.customer_id = c.id
+         WHERE c.name_normalized LIKE ?1 ESCAPE '~'
+            OR a.alias_normalized LIKE ?1 ESCAPE '~'
+            OR lower(ifnull(ct.contact_name, '')) LIKE ?1 ESCAPE '~'
+            OR ifnull(c.gstin, '') LIKE ?2 ESCAPE '~'
+            OR ifnull(c.pan, '') LIKE ?2 ESCAPE '~'
+         ORDER BY c.name COLLATE NOCASE, c.id
+         LIMIT ${SEARCH_LIMIT}`,
+        [namePattern, idPattern],
+      );
+      return rows.map(toListItem);
+    },
+
+    async similarNames(normalizedName, exceptId) {
+      if (normalizedName.length < 4) return [];
+      return selectRows(
+        db,
+        matchRow,
+        `SELECT id, name FROM customers
+         WHERE (?2 IS NULL OR id != ?2)
+           AND (
+             name_normalized = ?1
+             OR instr(name_normalized, ?1) > 0
+             OR (length(name_normalized) >= 4 AND instr(?1, name_normalized) > 0)
+           )
+         ORDER BY name COLLATE NOCASE, id
+         LIMIT 5`,
+        [normalizedName, exceptId],
+      );
+    },
+  };
+}
+
+function toListItem(row: z.output<typeof listRow>): CustomerListItem {
+  return {
+    id: row.id,
+    name: row.name,
+    gstin: row.gstin,
+    stateCode: optionalStateCode(row.state_code),
+    billingState: row.billing_state,
+    isActive: row.is_active,
+  };
+}

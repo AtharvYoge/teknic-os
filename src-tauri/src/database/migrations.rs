@@ -30,6 +30,7 @@ macro_rules! migration {
 pub static MIGRATIONS: &[Migration] = &[
     migration!(1, "app_settings", "0001_app_settings.sql"),
     migration!(2, "company_profile", "0002_company_profile.sql"),
+    migration!(3, "customers", "0003_customers.sql"),
 ];
 
 const CREATE_MIGRATIONS_TABLE: &str = "
@@ -482,5 +483,60 @@ mod tests {
             rows,
             vec![serde_json::json!({ "summary": "Created company profile" })]
         );
+    }
+
+    #[test]
+    fn the_webview_can_save_a_customer_and_the_schema_rejects_a_bad_row() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("teknic.db");
+        {
+            let mut connection = open_connection(&path).unwrap();
+            migrate(&mut connection, MIGRATIONS).unwrap();
+        }
+        let database = crate::database::Database::open(&path).unwrap();
+        let customer = "01ARZ3NDEKTSV4RRFFQ69G5FB0";
+        database
+            .execute(
+                "INSERT INTO customers (id, name, name_normalized) VALUES (?1, 'Sample Customer', 'sample customer')",
+                &[serde_json::json!(customer)],
+            )
+            .unwrap();
+        database
+            .execute(
+                "INSERT INTO customer_addresses (
+                    id, customer_id, kind, line1, city, state, state_code, pincode
+                 ) VALUES ('01ARZ3NDEKTSV4RRFFQ69G5FB1', ?1, 'BILLING', 'Plot 1', 'Pune', 'Maharashtra', '27', '411000')",
+                &[serde_json::json!(customer)],
+            )
+            .unwrap();
+        database
+            .execute(
+                "INSERT INTO customer_aliases (id, customer_id, alias, alias_normalized)
+                 VALUES ('01ARZ3NDEKTSV4RRFFQ69G5FB2', ?1, 'ABC', 'abc')",
+                &[serde_json::json!(customer)],
+            )
+            .unwrap();
+
+        assert!(database
+            .execute(
+                "INSERT INTO customer_addresses (
+                    id, customer_id, kind, line1, city, state, state_code, pincode
+                 ) VALUES ('01ARZ3NDEKTSV4RRFFQ69G5FB3', '01ARZ3NDEKTSV4RRFFQ69G5FB9', 'BILLING', 'Plot 1', 'Pune', 'Maharashtra', '27', '411000')",
+                &[],
+            )
+            .is_err());
+        assert!(database
+            .execute(
+                "UPDATE customers SET is_active = 2 WHERE id = ?1",
+                &[serde_json::json!(customer)]
+            )
+            .is_err());
+        assert!(database
+            .execute(
+                "INSERT INTO customer_aliases (id, customer_id, alias, alias_normalized)
+                 VALUES ('01ARZ3NDEKTSV4RRFFQ69G5FB4', ?1, 'abc', 'abc')",
+                &[serde_json::json!(customer)],
+            )
+            .is_err());
     }
 }

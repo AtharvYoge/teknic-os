@@ -46,7 +46,7 @@ export const NAVIGATION: readonly NavSection[] = [
   {
     id: "sectionRecords",
     items: [
-      { id: "customers", path: "/customers", icon: Users, planned: true },
+      { id: "customers", path: "/customers", icon: Users, planned: false },
       { id: "products", path: "/products", icon: Package, planned: true },
       { id: "vault", path: "/vault", icon: Archive, planned: true },
       { id: "search", path: "/search", icon: Search, planned: true },
