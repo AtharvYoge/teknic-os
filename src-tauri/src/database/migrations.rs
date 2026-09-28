@@ -27,7 +27,10 @@ macro_rules! migration {
 }
 
 /// Every migration, in order. A test fails if a file in `migrations/` is missing from this list.
-pub static MIGRATIONS: &[Migration] = &[migration!(1, "app_settings", "0001_app_settings.sql")];
+pub static MIGRATIONS: &[Migration] = &[
+    migration!(1, "app_settings", "0001_app_settings.sql"),
+    migration!(2, "company_profile", "0002_company_profile.sql"),
+];
 
 const CREATE_MIGRATIONS_TABLE: &str = "
     CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -428,5 +431,56 @@ mod tests {
         );
         assert_ne!(checksum(base), checksum("CREATE TABLE a (\n  id TEXT\n);"));
         assert_eq!(checksum(""), "cbf29ce484222325");
+    }
+
+    #[test]
+    fn the_webview_can_save_a_company_but_cannot_change_the_audit_log() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("teknic.db");
+        {
+            let mut connection = open_connection(&path).unwrap();
+            migrate(&mut connection, MIGRATIONS).unwrap();
+        }
+        let database = crate::database::Database::open(&path).unwrap();
+        let company = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
+        database
+            .execute(
+                "INSERT INTO companies (id, legal_name) VALUES (?1, 'Sample Industries')",
+                &[serde_json::json!(company)],
+            )
+            .unwrap();
+        database
+            .execute(
+                "UPDATE companies SET legal_name = 'Sample Industries Pvt' WHERE id = ?1",
+                &[serde_json::json!(company)],
+            )
+            .unwrap();
+        database
+            .execute(
+                "INSERT INTO company_addresses (
+                    id, company_id, kind, line1, city, state, state_code, pincode, sort_order
+                 ) VALUES ('01ARZ3NDEKTSV4RRFFQ69G5FAX', ?1, 'REGISTERED', 'Plot 1', 'Pune', 'Maharashtra', '27', '411000', 0)",
+                &[serde_json::json!(company)],
+            )
+            .unwrap();
+        database
+            .execute(
+                "INSERT INTO audit_logs (id, action, entity_type, entity_id, summary)
+                 VALUES ('01ARZ3NDEKTSV4RRFFQ69G5FAW', 'company.created', 'company', ?1, 'Created company profile')",
+                &[serde_json::json!(company)],
+            )
+            .unwrap();
+
+        assert!(database
+            .execute("UPDATE audit_logs SET summary = 'changed'", &[])
+            .is_err());
+        assert!(database.execute("DELETE FROM audit_logs", &[]).is_err());
+        let rows = database
+            .select("SELECT summary FROM audit_logs", &[])
+            .unwrap();
+        assert_eq!(
+            rows,
+            vec![serde_json::json!({ "summary": "Created company profile" })]
+        );
     }
 }

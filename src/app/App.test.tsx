@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { I18nextProvider } from "react-i18next";
 import { describe, expect, it } from "vitest";
 import { createI18n } from "@/i18n";
+import { emptyCompanyInput } from "@/modules/company";
 import { createMigratedDatabase } from "@/test/database";
 import { App } from "./App";
 import { createServices, type RuntimeInfo } from "./services";
@@ -24,10 +25,11 @@ const runtime: RuntimeInfo = {
   },
 };
 
-async function renderApp(route = "/") {
+async function renderApp(route = "/", options?: { company?: boolean }) {
   window.location.hash = `#${route}`;
   const db = createMigratedDatabase();
   const services = createServices(db);
+  if (options?.company) await services.company.save({ ...emptyCompanyInput(), legalName: "Sample Industries" });
   const i18n = await createI18n(await services.settings.get("ui.language"));
   render(
     <I18nextProvider i18n={i18n}>
@@ -38,9 +40,14 @@ async function renderApp(route = "/") {
 }
 
 describe("App shell", () => {
-  it("shows the dashboard with the primary document actions", async () => {
+  it("opens company setup when no company has been saved", async () => {
     await renderApp();
-    expect(screen.getByRole("heading", { level: 1, name: "Dashboard" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { level: 1, name: "Set up your company" })).toBeInTheDocument();
+  });
+
+  it("shows the dashboard with the primary document actions", async () => {
+    await renderApp("/", { company: true });
+    expect(await screen.findByRole("heading", { level: 1, name: "Dashboard" })).toBeInTheDocument();
     for (const action of ["New Quotation", "New Proforma Invoice", "New Tax Invoice"]) {
       expect(screen.getByRole("link", { name: action })).toBeInTheDocument();
     }
@@ -61,6 +68,7 @@ describe("App shell", () => {
       "Machines & Products",
       "Document Vault",
       "Search",
+      "Company",
       "Audit Log",
       "Backup",
       "Settings",
@@ -68,7 +76,8 @@ describe("App shell", () => {
   });
 
   it("switches the whole interface to Marathi and remembers the choice", async () => {
-    const { services } = await renderApp();
+    const { services } = await renderApp("/", { company: true });
+    expect(await screen.findByRole("heading", { level: 1, name: "Dashboard" })).toBeInTheDocument();
     await userEvent.click(screen.getByRole("radio", { name: "मराठी" }));
 
     expect(await screen.findByRole("heading", { level: 1, name: "डॅशबोर्ड" })).toBeInTheDocument();

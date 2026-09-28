@@ -1,15 +1,18 @@
 import type { SqlDatabase } from "@/core/database";
 import type { AppPaths } from "@/core/platform";
+import { createCompanyService, type CompanyService } from "@/modules/company";
 import { createSettingsService, type SettingsService } from "@/modules/settings";
 
 /** Composition root: the only place where concrete services are wired together. */
 export interface AppServices {
   settings: SettingsService;
+  company: CompanyService;
 }
 
 export function createServices(db: SqlDatabase): AppServices {
   return {
     settings: createSettingsService(db),
+    company: createCompanyService(db),
   };
 }
 

@@ -8,7 +8,8 @@ users; see `ARCHITECTURE.md` §7). Accessed by the application only through `Sql
 | Migration | Contents | Phase |
 |---|---|---|
 | `0001_app_settings.sql` | `app_settings` | 0 ✅ |
-| `0002_…` onward | company, users, audit, masters, documents … (design below) | 1+ |
+| `0002_company_profile.sql` | current company profile + append-only `audit_logs` | 1 ✅ |
+| `0003_…` onward | users, masters, documents … (design below) | 1+ |
 
 Migrations live in `src-tauri/migrations/` and are applied by the Rust host at startup. `schema_migrations` is created
 by the runner itself.
@@ -105,21 +106,29 @@ CREATE TABLE app_settings (               -- 0001
 Columns listed are the important ones; every business table also has `created_at`, `updated_at`, and where relevant
 `created_by`/`updated_by`. Each phase refines this and replaces it with the real SQL.
 
-### 6.1 Company, users, audit (Phase 1)
+### 6.1 Company and audit — implemented (`0002_company_profile.sql`)
 
-Typed tables, not key/value (decision 11).
+Typed tables, not key/value (decision 11). These rows are the profile **as it is today**. A finalized document
+does not read them: it stores an `IssuerSnapshot` (schemaVersion 1, defined in the company module) — the names,
+GSTIN, addresses, bank, terms, signatory and logo that were printed. The logo is `logo_media_type` + `logo_data`
+(base64), not a file path, so a later file overwrite cannot change history.
 
 | Table | Key columns | Notes |
 |---|---|---|
-| `companies` | `id`, `legal_name`, `display_name`, `gstin`, `udyam_number`, `pan`, `state_code`, `tagline`, `logo_file` | One row today; the table allows more. |
-| `company_addresses` | `company_id`, `kind` (`REGISTERED`/`PLANT`/…), `line1..3`, `city`, `state`, `state_code`, `pincode`, `sort_order` | The reference PI prints registered office + plant. |
-| `company_contacts` | `company_id`, `kind` (`PHONE`/`EMAIL`/`WEBSITE`), `value`, `label`, `sort_order` | |
-| `company_bank_accounts` | `company_id`, `bank_name`, `branch`, `account_name`, `account_number`, `ifsc`, `is_default` | |
-| `company_document_defaults` | `company_id`, `document_type`, `terms`, `declaration`, `notes`, `jurisdiction` | Typed text columns per document type. |
-| `users` | `id`, `display_name`, `role` (`OWNER`/`STAFF`), `is_active` | Permissions are a map in code (decision 15), not tables. |
-| `audit_logs` | `id`, `occurred_at`, `user_id`, `action`, `entity_type`, `entity_id`, `old_value` (JSON), `new_value` (JSON), `summary` | Written in the **same transaction** as the change. Append-only: triggers reject `UPDATE`/`DELETE`. Indexed on `(entity_type, entity_id)`, `occurred_at`. |
+| `companies` | `id`, `legal_name`, `trade_name`, `gstin`, `pan`, `udyam_number`, `state_code`, `tagline`, signatory, `logo_media_type`, `logo_data`, `is_current` | At most one `is_current = 1`. |
+| `company_addresses` | `company_id`, `kind` (`REGISTERED`/`PLANT`), `line1..3`, `city`, `state`, `state_code`, `pincode` | One of each kind. |
+| `company_contacts` | `company_id`, `kind` (`PHONE`/`EMAIL`), `value` | One of each kind for now. |
+| `company_bank_accounts` | `bank_name`, `branch`, `account_name`, `account_number`, `ifsc`, `is_default` | At most one default per company. |
+| `company_document_defaults` | `document_type` (`QUOTATION`/`PROFORMA_INVOICE`/`TAX_INVOICE`), `terms`, `declaration`, `notes`, `jurisdiction` | The setup screen writes the same text to all three. |
+| `audit_logs` | `occurred_at`, `user_id`, `action`, `entity_type`, `entity_id`, `old_value`, `new_value`, `summary` | Same transaction as the change. Triggers reject `UPDATE`/`DELETE`. `user_id` has no foreign key until `users` exists. Logo bytes are not copied into the JSON. |
 
-### 6.2 Customers (Phase 2)
+### 6.2 Users (still planned)
+
+| Table | Key columns | Notes |
+|---|---|---|
+| `users` | `id`, `display_name`, `role` (`OWNER`/`STAFF`), `is_active` | Permissions are a map in code (decision 15), not tables. |
+
+### 6.3 Customers (Phase 2)
 
 | Table | Key columns | Notes |
 |---|---|---|
@@ -128,7 +137,7 @@ Typed tables, not key/value (decision 11).
 | `customer_contacts` | `customer_id`, `name`, `phone`, `email`, `designation` | |
 | `customer_aliases` | `customer_id`, `alias`, `alias_normalized` | Unique on `alias_normalized`; source for resolution ("Sample" → "Sample Customer"). |
 
-### 6.3 Products (Phase 2)
+### 6.4 Products (Phase 2)
 
 | Table | Key columns | Notes |
 |---|---|---|
@@ -136,7 +145,7 @@ Typed tables, not key/value (decision 11).
 | `product_aliases` | `product_id`, `alias`, `alias_normalized` | User-managed, not hard-coded. |
 | `product_prices` | `product_id`, `price_paise`, `effective_from`, `effective_to`, `status` (`APPROVED`/`SUPERSEDED`), `approved_by`, `approved_at`, `label` | **Authoritative.** At most one open `APPROVED` price per product+label. |
 
-### 6.4 Documents (Phases 4–7)
+### 6.5 Documents (Phases 4–7)
 
 One model for every document type (decision 8). No per-type item tables.
 
@@ -154,7 +163,7 @@ One model for every document type (decision 8). No per-type item tables.
 Finalized-version protection: triggers raise on `UPDATE`/`DELETE` of lines/charges/versions of a finalized version,
 in addition to service-layer checks.
 
-### 6.5 Vault, evidence, search (Phases 8–9)
+### 6.6 Vault, evidence, search (Phases 8–9)
 
 Imported historical documents are **evidence**, never rows in `documents` (decision 9).
 
@@ -168,7 +177,7 @@ Imported historical documents are **evidence**, never rows in `documents` (decis
 | `evidence_prices` | `evidence_document_id`, `product_id`, `customer_id`, `price_paise`, `observed_on`, `confidence` | Price history shown as context; never an approved price. |
 | `search_index` | FTS5 virtual table (tokenizer to be chosen: trigram prototype, decision 13) | Marathi search tests decide the tokenizer. |
 
-### 6.6 Settings
+### 6.7 Settings
 
 `app_settings` (per installation: UI language, backup retention) vs typed company tables (per company). Both
 validated in code.

@@ -130,8 +130,8 @@ src/
   modules/
     settings/             app_settings: typed, validated settings (language today)
     dashboard/            Dashboard UI
-    company/   (planned)  Typed company profile (Phase 1)
-    audit/     (planned)  Audit writer (same transaction) + viewer
+    company/              Current company profile + issuer snapshot (the copy a finalized document stores)
+    audit/                Audit writer used inside the caller's transaction (viewer UI still planned)
     customers/, products/ (planned)  Master data
     documents/ (planned)  Shared document core: versions, lines, totals, workflow, numbering, relationships
     evidence/  (planned)  Imported historical documents as unverified evidence + review/approval
@@ -327,13 +327,15 @@ from any number** to continue the existing manual numbering. Allocation happens 
 of defence.
 
 ### 9.4 Company profile and snapshots (decision 11)
-Typed tables (`companies`, `company_addresses`, `company_bank_accounts`, `company_contacts`, …) — not key/value.
-A finalized document version stores a **snapshot of the issuer details it printed** (name, GSTIN, addresses, bank,
-terms), so later profile edits never change past documents.
+Typed tables (`companies`, `company_addresses`, `company_bank_accounts`, `company_contacts`,
+`company_document_defaults`) hold the profile **as it is today**. `toIssuerSnapshot()` returns a detached,
+versioned copy (`schemaVersion: 1`) of the details that would be printed, including the logo bytes. A finalized
+document version will store that JSON and render from it, never from the live tables.
 
 ### 9.5 Audit (decision 12)
-The audit writer takes `tx` and inserts into `audit_logs` inside the same transaction as the business change. No
-asynchronous events are a source of truth. `audit_logs` is append-only (triggers reject `UPDATE`/`DELETE`).
+`recordAudit(tx, …)` inserts into `audit_logs` inside the same transaction as the business change. Company saves
+do this. No asynchronous events are a source of truth. `audit_logs` is append-only (triggers reject `UPDATE` and
+`DELETE`). The audit viewer screen is still planned.
 
 ### 9.6 Roles (decision 15)
 Two roles, **Owner** and **Staff**, stored on `users.role`. What each may do is a permission map in code

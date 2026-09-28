@@ -9,7 +9,7 @@ Each phase ends with: **implement → test → run → verify → document**. We
 |---|---|---|---|
 | 0 | Architecture + repository setup | Docs; Tauri + React + strict TS; SQLite bridge; migration runner; i18n; shell UI; tests green; app launches | ✅ Done |
 | 0.1 | Foundation corrections (B1–B10) | SQLite hardening; Rust-owned SQL migrations with integrity check + pre-migration backup; unit-of-work transactions with watchdogs; row mapping; type-aware lint; error boundary; central formatting; shared data root; Windows CI | ✅ Done locally — Windows CI run pending first push |
-| 1 | Database + company settings | Typed company profile migrations; users (Owner/Staff); audit writer in the same transaction; company profile screen (letterhead, bank, terms); ULIDs | ⏳ Next (after Windows CI is green) |
+| 1 | Business core, first document workflow | Company profile first, then customers, products, calculation, quotation, PDF | ⏳ In progress — company profile done |
 | 2 | Customer / product master | CRUD with validation; aliases; approved prices with history; name resolution service with ambiguity reporting; paginated lists | |
 | 3 | Calculation engine | Money (paise), rounding, GST regimes, charges, advances/balance, HSN tax summary, amount in words (Indian system); synthetic reference fixture passes | |
 | 4 | Quotation | Document core (documents → versions → lines), document types as data, workflow, FY numbering with continuation, draft editor, finalize protection | |
@@ -67,18 +67,12 @@ Accepted architecture review decisions are recorded in `ARCHITECTURE.md` (§5, �
 **Gate before Phase 1:** push, get the Windows CI job green, then install the NSIS artifact on the office PC and run
 the manual checklist (two Windows users see the same data; language persists; relaunch is idempotent).
 
-## Phase 1 — plan (awaiting go-ahead)
+## Phase 1 — in progress
 
-1. ULID generator in `core/ids` (dependency-free, tested).
-2. Migrations: typed company profile (`companies`, `company_addresses`, `company_contacts`, `company_bank_accounts`,
-   `company_document_defaults`), `users` with `role IN ('OWNER','STAFF')`, `audit_logs` (append-only via triggers).
-3. Permission map in `core/permissions` (Owner/Staff).
-4. Audit writer `audit.record(tx, …)` used inside the same transaction by settings and company services.
-5. Company profile service + screen: legal name, GSTIN (validated format + checksum), UDYAM, state, addresses,
-   phones, emails, bank details, default terms, declaration, notes, jurisdiction, logo.
-6. First-run setup: if no company exists, the app opens the company profile screen (no hard-coded company data).
-7. Tests: migrations from empty (Rust + Vitest), audit trigger immutability, audit rollback with the business change,
-   GSTIN validation, company service, permission map.
+Company profile (step 1) is in place: migration `0002_company_profile`, ULID ids, GSTIN/PAN/Udyam/IFSC validation,
+the profile service and screen (English and Marathi), the issuer snapshot, and `recordAudit(tx)` in the same
+transaction. Still to do before this phase is finished: users and the Owner/Staff permission map, then customers,
+products, the calculation engine, the quotation workflow and the PDF proof of concept. No company data is seeded.
 
 Spikes scheduled before the phases that depend on them: PDF proof of concept (Typst vs WebView2, before Phase 7);
 trigram tokenizer with Marathi search tests (before Phase 9).

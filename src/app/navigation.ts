@@ -1,5 +1,6 @@
 import {
   Archive,
+  Building2,
   DatabaseBackup,
   FileClock,
   FileText,
@@ -54,6 +55,7 @@ export const NAVIGATION: readonly NavSection[] = [
   {
     id: "sectionSystem",
     items: [
+      { id: "company", path: "/company", icon: Building2, planned: false },
       { id: "audit", path: "/audit", icon: ScrollText, planned: true },
       { id: "backup", path: "/backup", icon: DatabaseBackup, planned: true },
       { id: "settings", path: "/settings", icon: Settings, planned: false },

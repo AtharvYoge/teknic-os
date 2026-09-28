@@ -1,0 +1,192 @@
+import { AppError } from "@/core/errors";
+import {
+  compactGstin,
+  gstinPan,
+  gstinStateCode,
+  inspectGstin,
+  isAccountNumber,
+  isEmail,
+  isGstStateCode,
+  isIfsc,
+  isPan,
+  isPhone,
+  isPincode,
+  isUdyam,
+  type GstStateCode,
+} from "@/core/india";
+import { inspectLogo } from "./logo";
+import type { AddressInput, BankInput, CompanyInput, DocumentText, NormalizedCompany, PostalAddress } from "./model";
+
+export const COMPANY_VALIDATION_CODES = [
+  "required",
+  "tooLong",
+  "gstin",
+  "gstinState",
+  "pan",
+  "panMismatch",
+  "udyam",
+  "stateCode",
+  "pincode",
+  "email",
+  "phone",
+  "ifsc",
+  "accountNumber",
+  "logoType",
+  "logoSize",
+  "logoContent",
+] as const;
+
+export type CompanyValidationCode = (typeof COMPANY_VALIDATION_CODES)[number];
+
+export interface FieldError {
+  path: string;
+  code: CompanyValidationCode;
+}
+
+/** Field-level failure. `fields` is what the form highlights; the message key is the summary. */
+export class CompanyValidationError extends AppError {
+  readonly fields: readonly FieldError[];
+
+  constructor(fields: readonly FieldError[]) {
+    super("VALIDATION_FAILED", "errors.validation", {
+      detail: fields.map((field) => `${field.path}: ${field.code}`).join("; "),
+    });
+    this.name = "CompanyValidationError";
+    this.fields = fields;
+  }
+}
+
+function blank(value: string): string {
+  return value.trim();
+}
+
+/**
+ * Turns the form into the normalized profile, or throws `CompanyValidationError` listing every problem.
+ * Does not touch the database. An empty optional group (address, bank, logo) is stored as null.
+ */
+export function parseCompanyInput(input: CompanyInput): NormalizedCompany {
+  const fields: FieldError[] = [];
+  const add = (path: string, code: CompanyValidationCode) => fields.push({ path, code });
+
+  const clipped = (value: string, max: number, path: string, required = false): string | null => {
+    const trimmed = blank(value);
+    if (trimmed === "") {
+      if (required) add(path, "required");
+      return null;
+    }
+    if (trimmed.length > max) add(path, "tooLong");
+    return trimmed;
+  };
+
+  const legalName = clipped(input.legalName, 200, "legalName", true) ?? "";
+  const tradeName = clipped(input.tradeName, 200, "tradeName");
+  const tagline = clipped(input.tagline, 200, "tagline");
+  const signatoryName = clipped(input.signatoryName, 200, "signatoryName");
+  const signatoryDesignation = clipped(input.signatoryDesignation, 200, "signatoryDesignation");
+
+  let stateCode: GstStateCode | null = null;
+  const rawState = blank(input.stateCode);
+  if (rawState !== "") {
+    if (!isGstStateCode(rawState)) add("stateCode", "stateCode");
+    else stateCode = rawState;
+  }
+
+  const gstin = compactGstin(input.gstin);
+  if (gstin !== null) {
+    if (inspectGstin(gstin) !== "ok") add("gstin", "gstin");
+    else if (stateCode === null) stateCode = gstinStateCode(gstin);
+    else if (stateCode !== gstinStateCode(gstin)) add("stateCode", "gstinState");
+  }
+
+  const pan = compactGstin(input.pan);
+  if (pan !== null) {
+    if (!isPan(pan)) add("pan", "pan");
+    else if (gstin !== null && inspectGstin(gstin) === "ok" && gstinPan(gstin) !== pan) add("pan", "panMismatch");
+  }
+
+  const udyam = compactGstin(input.udyamNumber);
+  if (udyam !== null && !isUdyam(udyam)) add("udyamNumber", "udyam");
+
+  const address = (value: AddressInput, prefix: string): PostalAddress | null => {
+    const empty = [value.line1, value.line2, value.line3, value.city, value.state, value.stateCode, value.pincode].every(
+      (part) => blank(part) === "",
+    );
+    if (empty) return null;
+    const before = fields.length;
+    const line1 = clipped(value.line1, 200, `${prefix}.line1`, true);
+    const line2 = clipped(value.line2, 200, `${prefix}.line2`);
+    const line3 = clipped(value.line3, 200, `${prefix}.line3`);
+    const city = clipped(value.city, 100, `${prefix}.city`, true);
+    const state = clipped(value.state, 100, `${prefix}.state`, true);
+    const code = blank(value.stateCode);
+    let addressState: GstStateCode | null = null;
+    if (!isGstStateCode(code)) add(`${prefix}.stateCode`, code === "" ? "required" : "stateCode");
+    else addressState = code;
+    const pincode = blank(value.pincode);
+    if (!isPincode(pincode)) add(`${prefix}.pincode`, pincode === "" ? "required" : "pincode");
+    if (fields.length > before || !line1 || !city || !state || !addressState) return null;
+    return { line1, line2, line3, city, state, stateCode: addressState, pincode };
+  };
+
+  const bankOf = (value: BankInput): NormalizedCompany["bankAccount"] => {
+    const empty = [value.bankName, value.branch, value.accountName, value.accountNumber, value.ifsc].every(
+      (part) => blank(part) === "",
+    );
+    if (empty) return null;
+    const before = fields.length;
+    const bankName = clipped(value.bankName, 200, "bank.bankName", true);
+    const branch = clipped(value.branch, 200, "bank.branch");
+    const accountName = clipped(value.accountName, 200, "bank.accountName", true);
+    const accountNumber = blank(value.accountNumber);
+    if (!isAccountNumber(accountNumber)) add("bank.accountNumber", accountNumber === "" ? "required" : "accountNumber");
+    const ifsc = blank(value.ifsc).toUpperCase();
+    if (ifsc === "") add("bank.ifsc", "required");
+    else if (!isIfsc(ifsc)) add("bank.ifsc", "ifsc");
+    if (fields.length > before || !bankName || !accountName || !isAccountNumber(accountNumber) || !isIfsc(ifsc)) return null;
+    return { bankName, branch, accountName, accountNumber, ifsc };
+  };
+
+  const phoneRaw = blank(input.phone);
+  if (phoneRaw !== "" && !isPhone(phoneRaw)) add("phone", "phone");
+  const emailRaw = blank(input.email);
+  if (emailRaw !== "" && !isEmail(emailRaw)) add("email", "email");
+
+  let logo: NormalizedCompany["logo"] = null;
+  if (input.logo) {
+    const inspected = inspectLogo(input.logo);
+    if (!inspected.ok) add("logo", inspected.problem);
+    else logo = { mediaType: input.logo.mediaType, dataBase64: input.logo.dataBase64 };
+  }
+
+  const documentText: DocumentText = {
+    terms: clipped(input.terms, 8000, "terms"),
+    declaration: clipped(input.declaration, 8000, "declaration"),
+    notes: clipped(input.notes, 8000, "notes"),
+    jurisdiction: clipped(input.jurisdiction, 200, "jurisdiction"),
+  };
+
+  const registeredAddress = address(input.registeredAddress, "registeredAddress");
+  const plantAddress = address(input.plantAddress, "plantAddress");
+  const bankAccount = bankOf(input.bank);
+
+  if (fields.length > 0 || legalName === "") throw new CompanyValidationError(fields);
+
+  return {
+    legalName,
+    tradeName,
+    gstin: gstin !== null && inspectGstin(gstin) === "ok" ? gstin : null,
+    pan: pan !== null && isPan(pan) ? pan : null,
+    udyamNumber: udyam !== null && isUdyam(udyam) ? udyam : null,
+    stateCode,
+    tagline,
+    signatoryName,
+    signatoryDesignation,
+    logo,
+    registeredAddress,
+    plantAddress,
+    phone: phoneRaw === "" ? null : phoneRaw,
+    email: emailRaw === "" ? null : emailRaw,
+    bankAccount,
+    documentText,
+  };
+}
