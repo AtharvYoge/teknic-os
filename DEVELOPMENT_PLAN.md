@@ -61,7 +61,7 @@ Accepted architecture review decisions are recorded in `ARCHITECTURE.md` (ยง5, ย
 | B7 Row mapping | `select` returns untyped `Row[]`; `selectRows`/`selectOptional` + zod row schemas with `column.*` helpers. |
 | B8 Synthetic data | Real customer and financial values removed from source, docs and history (initial commit rewritten locally). |
 | B9 Formatting | `core/format` + `useFormat()`: money from paise, quantities, rates, numbers, dates; Western digits in Marathi; Indian grouping; IST; ESLint bans direct `Intl`. |
-| B10 Windows CI | `.github/workflows/ci.yml` on `windows-latest`: typecheck, lint, Vitest, rustfmt, clippy, cargo test, NSIS build + artifact. |
+| B10 Windows CI | `.github/workflows/ci.yml` on `windows-latest`: hygiene, typecheck, lint, Vitest, rustfmt, clippy, cargo test, NSIS build, embedded-migration check, install smoke test, `TEKNIC-OS-Windows-Installer` artifact. |
 | Storage (decision 1) | Default data root `%ProgramData%\TEKNIC OS` shared by all Windows users; machine-wide `bootstrap.json`; per-machine installer grants Users modify rights. |
 
 **Gate before Phase 1:** push, get the Windows CI job green, then install the NSIS artifact on the office PC and run

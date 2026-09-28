@@ -380,5 +380,8 @@ available manually.
 | Rust | `cargo test` (bundled SQLite) | migrations, pre-migration backup, integrity check, hardening, storage paths, IPC errors |
 | End-to-end | manual checklist per phase | app launch and flows on Windows |
 
-`pnpm check` runs typecheck, lint, Vitest, `cargo fmt --check`, clippy and Rust tests.
-**CI** (`.github/workflows/ci.yml`) runs the same gate on `windows-latest` and builds the unsigned NSIS installer.
+`pnpm check` runs the repository hygiene check, typecheck, lint, Vitest, `cargo fmt --check`, clippy and Rust tests.
+**CI** (`.github/workflows/ci.yml`) runs the same gate on `windows-latest`, builds the unsigned NSIS installer,
+verifies the migrations are embedded in the binary, and smoke-tests the installer on the runner (per-machine install,
+`%ProgramData%\TEKNIC OS` with Users modify rights, migrations on first start, none on the second, uninstall keeps
+company data) before uploading it as the `TEKNIC-OS-Windows-Installer` artifact.

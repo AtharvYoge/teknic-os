@@ -13,7 +13,7 @@ Runs on an ordinary Windows PC, offline-first.
 
 ## Prerequisites
 
-- Node.js ≥ 24 (the test driver uses `node:sqlite`) and pnpm 11 (pinned in `package.json` → `packageManager`)
+- Node.js 24 (`package.json` → `engines.node`; the test driver uses `node:sqlite`) and pnpm 11 (`packageManager`)
 - Rust (stable) — `rustup` from <https://rustup.rs>
 - Windows: Microsoft C++ Build Tools and WebView2 (preinstalled on Windows 10/11).
   See <https://v2.tauri.app/start/prerequisites/>.
@@ -28,9 +28,24 @@ Runs on an ordinary Windows PC, offline-first.
 | `pnpm test` | TypeScript tests (Vitest; database tests use real SQLite via `node:sqlite`) |
 | `pnpm test:rust` | Rust host tests |
 | `pnpm lint:rust` / `pnpm fmt:rust` | Clippy (warnings are errors) / rustfmt check |
-| `pnpm check` | Typecheck + type-aware lint + Vitest + rustfmt + clippy + Rust tests — must pass before every commit |
+| `pnpm check:hygiene` | Fails if the repo tracks secrets, databases, documents, or real-looking GSTINs, PANs, IFSC codes, emails or phone numbers |
+| `pnpm check` | Hygiene + typecheck + type-aware lint + Vitest + rustfmt + clippy + Rust tests — must pass before every commit |
 
-CI (`.github/workflows/ci.yml`) runs the same gate on `windows-latest` and uploads the unsigned NSIS installer.
+## Windows installer (GitHub Actions)
+
+The **Windows CI and installer** workflow (`.github/workflows/ci.yml`) runs on `windows-latest` for every push to
+`main`, every pull request, and on demand (Actions → Windows CI and installer → Run workflow). It needs no secrets.
+It runs the full `pnpm check` gate, builds the NSIS installer with `pnpm tauri build --bundles nsis`, checks that
+every SQL migration is embedded in the binary, then installs the installer on the runner: it verifies the shared
+`%ProgramData%\TEKNIC OS` folder and its Users modify rights, starts the app twice (migrations on the first start,
+none on the second) and uninstalls it, checking that company data survives. Only then is the installer uploaded as
+the artifact **`TEKNIC-OS-Windows-Installer`** (kept 30 days). The run summary lists each check, the Tauri version,
+the installer file name and its SHA-256.
+
+To install on the office PC: open the latest green run of the workflow on `main`, download
+`TEKNIC-OS-Windows-Installer` from **Artifacts** (a zip containing `TEKNIC OS_<version>_x64-setup.exe`), extract it
+and run the installer as an administrator. The installer is unsigned, so Windows SmartScreen shows "Windows protected
+your PC": choose **More info → Run anyway**.
 
 `pnpm dev` alone starts only the web UI in a browser; it will show a "must be opened from the desktop
 application" screen because there is no database outside the desktop host.

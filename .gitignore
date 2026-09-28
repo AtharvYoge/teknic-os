@@ -16,6 +16,19 @@ bootstrap.json
 *.db-wal
 *.db-shm
 *.sqlite
+*.sqlite3
+*.db.partial
+
+# Company documents and keys: fixtures are synthetic text, never real files
+*.pdf
+*.xls
+*.xlsx
+*.doc
+*.docx
+*.pem
+*.key
+*.p12
+*.pfx
 /data/
 /backups/
 /logs/

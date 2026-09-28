@@ -1,7 +1,10 @@
-# TEKNIC OS continuous integration. Windows is the target platform, so the gate runs on Windows:
-# typecheck, lint (type-aware), frontend tests, Rust fmt/clippy/tests against the bundled SQLite,
-# and a release build of the unsigned NSIS installer, which is kept as an artifact.
-name: CI
+# TEKNIC OS continuous integration. Windows is the target platform, so the whole gate runs there:
+# repository hygiene, typecheck, type-aware lint, frontend tests, Rust fmt/clippy/tests against the
+# bundled SQLite, a release build of the unsigned NSIS installer, and an install smoke test of that
+# installer (per-machine install, shared %ProgramData%\TEKNIC OS folder, migrations on first launch,
+# uninstall keeps company data). Only an installer that passed all of it is uploaded.
+# Needs no secrets: the app builds and starts from its clean initial state.
+name: Windows CI and installer
 
 on:
   push:
@@ -16,27 +19,33 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  ARTIFACT_NAME: TEKNIC-OS-Windows-Installer
+
 jobs:
   windows:
-    name: Windows — check, test, build installer
+    name: Windows — check, test, build and install
     runs-on: windows-latest
-    timeout-minutes: 60
+    timeout-minutes: 75
     env:
       CARGO_TERM_COLOR: always
+    defaults:
+      run:
+        shell: pwsh
     steps:
       - name: Check out
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
 
       - name: Set up pnpm (version from package.json "packageManager")
-        uses: pnpm/action-setup@v4
+        uses: pnpm/action-setup@v6
 
-      - name: Set up Node.js 24 (node:sqlite is used by the test driver)
-        uses: actions/setup-node@v5
+      - name: Set up Node.js (version from package.json "engines.node")
+        uses: actions/setup-node@v7
         with:
-          node-version: 24
+          node-version-file: package.json
           cache: pnpm
 
-      - name: Set up Rust
+      - name: Set up Rust (stable)
         uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy, rustfmt
@@ -46,34 +55,241 @@ jobs:
         with:
           workspaces: src-tauri -> target
 
-      - name: Install dependencies
+      - name: Repository contains synthetic data only
+        id: hygiene
+        run: node scripts/check-repo-hygiene.mjs
+
+      - name: Install dependencies (frozen lockfile)
+        id: install
         run: pnpm install --frozen-lockfile
 
+      - name: Record toolchain versions
+        id: versions
+        run: |
+          $cli = (Get-Content node_modules/@tauri-apps/cli/package.json -Raw | ConvertFrom-Json).version
+          $lock = Get-Content src-tauri/Cargo.lock -Raw
+          if ($lock -notmatch '(?m)^name = "tauri"\r?\nversion = "([^"]+)"') { throw 'tauri crate not found in Cargo.lock' }
+          $crate = $Matches[1]
+          $app = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+          "tauri-cli=$cli" >> $env:GITHUB_OUTPUT
+          "tauri-crate=$crate" >> $env:GITHUB_OUTPUT
+          "app-version=$app" >> $env:GITHUB_OUTPUT
+          "node=$(node --version)" >> $env:GITHUB_OUTPUT
+          "pnpm=$(pnpm --version)" >> $env:GITHUB_OUTPUT
+          "rust=$((rustc --version) -replace '^rustc ', '')" >> $env:GITHUB_OUTPUT
+
       - name: Typecheck
+        id: typecheck
         run: pnpm typecheck
 
       - name: Lint
+        id: lint
         run: pnpm lint
 
-      - name: Frontend tests
+      - name: Frontend tests (Vitest)
+        id: vitest
         run: pnpm test
 
       - name: Rust format
+        id: rustfmt
         run: cargo fmt --manifest-path src-tauri/Cargo.toml --check
 
-      - name: Rust lint
-        run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --locked -- -D warnings
+      - name: Rust lint (clippy)
+        id: clippy
+        run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --all-features --locked -- -D warnings
 
       - name: Rust tests (bundled SQLite, migrations, hardening, storage)
+        id: cargotest
         run: cargo test --manifest-path src-tauri/Cargo.toml --locked
 
       - name: Build unsigned NSIS installer
-        run: pnpm tauri build --bundles nsis
+        id: build
+        run: |
+          Remove-Item -Recurse -Force src-tauri/target/release/bundle -ErrorAction SilentlyContinue
+          pnpm tauri build --bundles nsis
 
-      - name: Upload installer
-        uses: actions/upload-artifact@v4
+      - name: Locate installer
+        id: installer
+        run: |
+          $files = @(Get-ChildItem src-tauri/target/release/bundle/nsis -Filter *.exe)
+          if ($files.Count -ne 1) { throw "Expected exactly one NSIS installer, found $($files.Count)" }
+          $file = $files[0]
+          $hash = (Get-FileHash $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          $size = '{0:N1} MB' -f ($file.Length / 1MB)
+          Write-Host "$($file.Name)  $size  sha256=$hash"
+          "path=$($file.FullName)" >> $env:GITHUB_OUTPUT
+          "name=$($file.Name)" >> $env:GITHUB_OUTPUT
+          "size=$size" >> $env:GITHUB_OUTPUT
+          "sha256=$hash" >> $env:GITHUB_OUTPUT
+
+      - name: SQL migrations are embedded in the application binary
+        id: migrations
+        run: |
+          $latin1 = [System.Text.Encoding]::Latin1
+          $binary = $latin1.GetString([IO.File]::ReadAllBytes('src-tauri/target/release/teknic-os.exe'))
+          $migrations = @(Get-ChildItem src-tauri/migrations -Filter *.sql | Sort-Object Name)
+          if ($migrations.Count -eq 0) { throw 'No migrations found in src-tauri/migrations' }
+          foreach ($migration in $migrations) {
+            $sql = $latin1.GetString([IO.File]::ReadAllBytes($migration.FullName))
+            if (-not $binary.Contains($sql)) { throw "$($migration.Name) is not embedded in teknic-os.exe" }
+            Write-Host "Embedded: $($migration.Name)"
+          }
+          "list=$(($migrations | ForEach-Object Name) -join ', ')" >> $env:GITHUB_OUTPUT
+
+      - name: Install smoke test (per-machine install, shared data folder, migrations, uninstall)
+        id: smoke
+        env:
+          INSTALLER: ${{ steps.installer.outputs.path }}
+        run: |
+          $dataRoot = Join-Path $env:ProgramData 'TEKNIC OS'
+          $installDir = Join-Path $env:ProgramFiles 'TEKNIC OS'
+          $app = Join-Path $installDir 'teknic-os.exe'
+          $database = Join-Path $dataRoot 'data\teknic.db'
+          $logFile = Join-Path $env:LOCALAPPDATA 'com.teknic.os\logs\teknic-os.log'
+          if (Test-Path $dataRoot) { throw "$dataRoot already exists; expected a clean runner" }
+
+          Write-Host '== Silent per-machine install'
+          $install = Start-Process -FilePath $env:INSTALLER -ArgumentList '/S' -Wait -PassThru
+          if ($install.ExitCode -ne 0) { throw "Installer exited with code $($install.ExitCode)" }
+          if (-not (Test-Path $app)) { throw "Installed application not found at $app" }
+
+          Write-Host "== Installer created $dataRoot with modify rights for the local Users group"
+          if (-not (Test-Path $dataRoot)) { throw "Installer did not create $dataRoot" }
+          $users = [System.Security.Principal.SecurityIdentifier]::new('S-1-5-32-545')
+          $modify = [System.Security.AccessControl.FileSystemRights]::Modify
+          $inherit = [System.Security.AccessControl.InheritanceFlags]'ContainerInherit, ObjectInherit'
+          $grant = (Get-Acl $dataRoot).GetAccessRules($true, $false, [System.Security.Principal.SecurityIdentifier]) |
+            Where-Object {
+              $_.IdentityReference -eq $users -and $_.AccessControlType -eq 'Allow' -and
+              ($_.FileSystemRights -band $modify) -eq $modify -and ($_.InheritanceFlags -band $inherit) -eq $inherit
+            }
+          icacls $dataRoot
+          if (-not $grant) { throw "BUILTIN\Users has no inheritable Modify grant on $dataRoot" }
+
+          $migrations = @(Get-ChildItem src-tauri/migrations -Filter *.sql | Sort-Object Name | ForEach-Object {
+            if ($_.BaseName -notmatch '^(\d+)_(.+)$') { throw "Unexpected migration file name $($_.Name)" }
+            [pscustomobject]@{ Version = [int]$Matches[1]; Name = $Matches[2] }
+          })
+          $latest = ($migrations | Measure-Object Version -Maximum).Maximum
+
+          function Invoke-Launch([string] $label, [string[]] $expected, [string[]] $forbidden) {
+            Write-Host "== Launch: $label"
+            $skip = if (Test-Path $logFile) { @(Get-Content $logFile).Count } else { 0 }
+            $process = Start-Process -FilePath $app -PassThru
+            $deadline = (Get-Date).AddSeconds(120)
+            $lines = @()
+            do {
+              Start-Sleep -Seconds 2
+              if (Test-Path $logFile) { $lines = @(Get-Content $logFile | Select-Object -Skip $skip) }
+              $missing = @($expected | Where-Object { $e = $_; -not ($lines | Where-Object { $_.Contains($e) }) })
+            } while ($missing.Count -gt 0 -and -not $process.HasExited -and (Get-Date) -lt $deadline)
+            $exited = $process.HasExited
+            Get-Process teknic-os -ErrorAction SilentlyContinue | Stop-Process -Force
+            Start-Sleep -Seconds 3
+            $lines | ForEach-Object { Write-Host "  log: $_" }
+            if ($exited) { throw "$label — the application exited on its own" }
+            if ($missing.Count -gt 0) { throw "$label — log lines not seen within 120 s: $($missing -join ' | ')" }
+            foreach ($f in $forbidden) {
+              if ($lines | Where-Object { $_.Contains($f) }) { throw "$label — unexpected log line: $f" }
+            }
+          }
+
+          $first = @("Data root: $dataRoot (Default)", 'Starting TEKNIC OS', "`"schemaVersion`":$latest") +
+            @($migrations | ForEach-Object { "Applied migration $($_.Version) ($($_.Name))" })
+          Invoke-Launch 'first start (creates and migrates the database)' $first @('Startup failed')
+          if (-not (Test-Path $database)) { throw "Database not created at $database" }
+
+          Invoke-Launch 'second start (already migrated)' @('Starting TEKNIC OS', "`"schemaVersion`":$latest", '"appliedMigrations":[]') @('Startup failed', 'Applied migration')
+
+          Write-Host '== Silent uninstall keeps company data'
+          Start-Process -FilePath (Join-Path $installDir 'uninstall.exe') -ArgumentList '/S' -Wait
+          $deadline = (Get-Date).AddSeconds(60)
+          while ((Test-Path $app) -and (Get-Date) -lt $deadline) { Start-Sleep -Seconds 2 }
+          if (Test-Path $app) { throw 'Uninstaller did not remove the application' }
+          if (-not (Test-Path $database)) { throw "Uninstall removed company data at $database" }
+          Write-Host 'Install smoke test passed.'
+
+      - name: Upload installer artifact
+        id: upload
+        uses: actions/upload-artifact@v7
         with:
-          name: teknic-os-windows-installer
-          path: src-tauri/target/release/bundle/nsis/*.exe
+          name: ${{ env.ARTIFACT_NAME }}
+          path: ${{ steps.installer.outputs.path }}
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 30
+          compression-level: 0
+
+      - name: Summary
+        if: always()
+        env:
+          JOB_STATUS: ${{ job.status }}
+          HYGIENE: ${{ steps.hygiene.outcome }}
+          INSTALL: ${{ steps.install.outcome }}
+          TYPECHECK: ${{ steps.typecheck.outcome }}
+          LINT: ${{ steps.lint.outcome }}
+          VITEST: ${{ steps.vitest.outcome }}
+          RUSTFMT: ${{ steps.rustfmt.outcome }}
+          CLIPPY: ${{ steps.clippy.outcome }}
+          CARGOTEST: ${{ steps.cargotest.outcome }}
+          BUILD: ${{ steps.build.outcome }}
+          MIGRATIONS: ${{ steps.migrations.outcome }}
+          MIGRATION_LIST: ${{ steps.migrations.outputs.list }}
+          SMOKE: ${{ steps.smoke.outcome }}
+          UPLOAD: ${{ steps.upload.outcome }}
+          ARTIFACT_URL: ${{ steps.upload.outputs.artifact-url }}
+          INSTALLER_NAME: ${{ steps.installer.outputs.name }}
+          INSTALLER_SIZE: ${{ steps.installer.outputs.size }}
+          INSTALLER_SHA256: ${{ steps.installer.outputs.sha256 }}
+          TAURI_CLI: ${{ steps.versions.outputs.tauri-cli }}
+          TAURI_CRATE: ${{ steps.versions.outputs.tauri-crate }}
+          APP_VERSION: ${{ steps.versions.outputs.app-version }}
+          NODE_VERSION: ${{ steps.versions.outputs.node }}
+          PNPM_VERSION: ${{ steps.versions.outputs.pnpm }}
+          RUST_VERSION: ${{ steps.versions.outputs.rust }}
+        run: |
+          function Show([string] $outcome) {
+            switch ($outcome) {
+              'success' { '✅ Passed' }
+              'failure' { '❌ Failed' }
+              'cancelled' { '⚪ Cancelled' }
+              default { '⏭️ Not run' }
+            }
+          }
+          function Both([string] $a, [string] $b) {
+            if ($a -eq 'success' -and $b -eq 'success') { 'success' }
+            elseif ($a -eq 'failure' -or $b -eq 'failure') { 'failure' }
+            else { 'skipped' }
+          }
+          function Or([string] $value) { if ($value) { $value } else { 'n/a' } }
+          $overall = if ($env:JOB_STATUS -eq 'success') { '✅ Success' } else { "❌ $($env:JOB_STATUS)" }
+          $artifact = if ($env:UPLOAD -eq 'success') { "[``$($env:ARTIFACT_NAME)``]($($env:ARTIFACT_URL))" } else { 'not uploaded' }
+          $summary = @"
+          ## TEKNIC OS — Windows build: $overall
+
+          | Check | Result |
+          |---|---|
+          | Repository hygiene (synthetic data only) | $(Show $env:HYGIENE) |
+          | Install dependencies (frozen lockfile) | $(Show $env:INSTALL) |
+          | TypeScript typecheck | $(Show $env:TYPECHECK) |
+          | ESLint (type-aware) | $(Show $env:LINT) |
+          | Vitest | $(Show $env:VITEST) |
+          | cargo fmt | $(Show $env:RUSTFMT) |
+          | clippy (-D warnings) | $(Show $env:CLIPPY) |
+          | cargo test | $(Show $env:CARGOTEST) |
+          | **Tests overall** | $(Show (Both $env:VITEST $env:CARGOTEST)) |
+          | **Windows build** (``tauri build --bundles nsis``) | $(Show $env:BUILD) |
+          | Migrations embedded in binary ($(Or $env:MIGRATION_LIST)) | $(Show $env:MIGRATIONS) |
+          | Install smoke test (``%ProgramData%\TEKNIC OS``, migrations, uninstall) | $(Show $env:SMOKE) |
+          | Artifact upload | $(Show $env:UPLOAD) |
+
+          | Item | Value |
+          |---|---|
+          | Installer artifact | $artifact |
+          | Installer file | ``$(Or $env:INSTALLER_NAME)`` ($(Or $env:INSTALLER_SIZE)) |
+          | Installer SHA-256 | ``$(Or $env:INSTALLER_SHA256)`` |
+          | App version | $(Or $env:APP_VERSION) |
+          | Tauri | CLI $(Or $env:TAURI_CLI), crate $(Or $env:TAURI_CRATE) |
+          | Toolchain | Node $(Or $env:NODE_VERSION), pnpm $(Or $env:PNPM_VERSION), Rust $(Or $env:RUST_VERSION) |
+          | Code signing | Unsigned (development build: Windows SmartScreen will warn) |
+          "@
+          Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value $summary

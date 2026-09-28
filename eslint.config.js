@@ -65,6 +65,11 @@ export default tseslint.config(
     rules: { "no-restricted-syntax": "off" },
   },
   {
+    files: ["scripts/**/*.mjs"],
+    extends: [js.configs.recommended],
+    languageOptions: { ecmaVersion: 2023, globals: globals.node },
+  },
+  {
     files: ["**/*.test.{ts,tsx}", "src/test/**", "src/core/database/node-driver.ts", "vite.config.ts"],
     languageOptions: { globals: globals.node },
     rules: { "no-restricted-imports": "off" },
