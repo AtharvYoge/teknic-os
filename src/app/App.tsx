@@ -6,6 +6,8 @@ import { CompanyPage } from "@/modules/company/ui/CompanyPage";
 import { CustomerFormPage } from "@/modules/customers/ui/CustomerFormPage";
 import { CustomersPage } from "@/modules/customers/ui/CustomersPage";
 import { DashboardPage } from "@/modules/dashboard/ui/DashboardPage";
+import { ProductFormPage } from "@/modules/products/ui/ProductFormPage";
+import { ProductsPage } from "@/modules/products/ui/ProductsPage";
 import { SettingsPage } from "@/modules/settings/ui/SettingsPage";
 import { AppContextProvider, useServices } from "./app-context";
 import type { BootstrappedApp } from "./bootstrap";
@@ -57,6 +59,9 @@ export function App({ app }: { app: BootstrappedApp }) {
             <Route path="customers" element={<CustomersPage />} />
             <Route path="customers/new" element={<CustomerFormPage />} />
             <Route path="customers/:customerId" element={<CustomerFormPage />} />
+            <Route path="products" element={<ProductsPage />} />
+            <Route path="products/new" element={<ProductFormPage />} />
+            <Route path="products/:productId" element={<ProductFormPage />} />
             {PLANNED_ITEMS.map((item) => (
               <Route key={item.id} path={item.path.slice(1)} element={<PlannedModulePage id={item.id} icon={item.icon} />} />
             ))}

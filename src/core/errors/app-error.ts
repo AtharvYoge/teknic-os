@@ -26,7 +26,9 @@ export type ErrorCode =
   | "MIGRATION_FAILED"
   | "CUSTOMER_NOT_FOUND"
   | "CUSTOMER_DUPLICATE_GSTIN"
-  | "CUSTOMER_DUPLICATE_PAN";
+  | "CUSTOMER_DUPLICATE_PAN"
+  | "PRODUCT_NOT_FOUND"
+  | "PRODUCT_DUPLICATE_NAME";
 
 export type ErrorMessageKey = `errors.${keyof typeof en.errors}`;
 

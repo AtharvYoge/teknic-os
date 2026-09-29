@@ -133,7 +133,7 @@ src/
     company/              Current company profile + issuer snapshot (the copy a finalized document stores)
     audit/                Audit writer used inside the caller's transaction (viewer UI still planned)
     customers/            Customer master (canonical name, aliases, billing/shipping, contact). Snapshot helper, no document version yet
-    products/  (planned)  Master data
+    products/             Machine/product master (canonical name, aliases, HSN, GST rate, approved price + history). Snapshot helper, no document version yet
     documents/ (planned)  Shared document core: versions, lines, totals, workflow, numbering, relationships
     evidence/  (planned)  Imported historical documents as unverified evidence + review/approval
     vault/, search/, ai/  (planned)

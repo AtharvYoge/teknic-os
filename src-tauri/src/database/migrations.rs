@@ -31,6 +31,7 @@ pub static MIGRATIONS: &[Migration] = &[
     migration!(1, "app_settings", "0001_app_settings.sql"),
     migration!(2, "company_profile", "0002_company_profile.sql"),
     migration!(3, "customers", "0003_customers.sql"),
+    migration!(4, "products", "0004_products.sql"),
 ];
 
 const CREATE_MIGRATIONS_TABLE: &str = "
@@ -538,5 +539,99 @@ mod tests {
                 &[serde_json::json!(customer)],
             )
             .is_err());
+    }
+
+    #[test]
+    fn the_webview_can_save_a_product_and_the_schema_rejects_a_bad_row() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("teknic.db");
+        {
+            let mut connection = open_connection(&path).unwrap();
+            migrate(&mut connection, MIGRATIONS).unwrap();
+        }
+        let database = crate::database::Database::open(&path).unwrap();
+        let product = "01ARZ3NDEKTSV4RRFFQ69G5FC0";
+        database
+            .execute(
+                "INSERT INTO products (
+                    id, canonical_name, name_normalized, hsn_sac, default_gst_rate_bp, unit, current_price_paise
+                 ) VALUES (?1, 'NC Cutter', 'nc cutter', '0000', 1800, 'NOS', 85000000)",
+                &[serde_json::json!(product)],
+            )
+            .unwrap();
+        database
+            .execute(
+                "INSERT INTO product_aliases (id, product_id, alias, alias_normalized)
+                 VALUES ('01ARZ3NDEKTSV4RRFFQ69G5FC1', ?1, 'NC Cutting Machine', 'nc cutting machine')",
+                &[serde_json::json!(product)],
+            )
+            .unwrap();
+        database
+            .execute(
+                "INSERT INTO product_prices (id, product_id, price_paise, effective_at)
+                 VALUES ('01ARZ3NDEKTSV4RRFFQ69G5FC2', ?1, 85000000, '2030-01-01T00:00:00.000Z')",
+                &[serde_json::json!(product)],
+            )
+            .unwrap();
+
+        assert!(database
+            .execute(
+                "INSERT INTO product_prices (id, product_id, price_paise, effective_at)
+                 VALUES ('01ARZ3NDEKTSV4RRFFQ69G5FC3', '01ARZ3NDEKTSV4RRFFQ69G5FC9', 1, '2030-01-01T00:00:00.000Z')",
+                &[],
+            )
+            .is_err());
+        assert!(database
+            .execute(
+                "UPDATE products SET is_active = 2 WHERE id = ?1",
+                &[serde_json::json!(product)],
+            )
+            .is_err());
+        assert!(database
+            .execute(
+                "UPDATE products SET unit = 'BOX' WHERE id = ?1",
+                &[serde_json::json!(product)],
+            )
+            .is_err());
+        assert!(database
+            .execute(
+                "UPDATE products SET default_gst_rate_bp = 1700 WHERE id = ?1",
+                &[serde_json::json!(product)],
+            )
+            .is_err());
+        assert!(database
+            .execute(
+                "UPDATE products SET current_price_paise = -1 WHERE id = ?1",
+                &[serde_json::json!(product)],
+            )
+            .is_err());
+        assert!(database
+            .execute(
+                "INSERT INTO products (id, canonical_name, name_normalized)
+                 VALUES ('01ARZ3NDEKTSV4RRFFQ69G5FC4', 'nc Cutter', 'nc cutter')",
+                &[],
+            )
+            .is_err());
+        assert!(database
+            .execute(
+                "INSERT INTO product_aliases (id, product_id, alias, alias_normalized)
+                 VALUES ('01ARZ3NDEKTSV4RRFFQ69G5FC5', ?1, 'nc cutting machine', 'nc cutting machine')",
+                &[serde_json::json!(product)],
+            )
+            .is_err());
+        database
+            .execute(
+                "INSERT INTO products (id, canonical_name, name_normalized)
+                 VALUES ('01ARZ3NDEKTSV4RRFFQ69G5FC6', 'Sample Machine', 'sample machine')",
+                &[],
+            )
+            .unwrap();
+        database
+            .execute(
+                "INSERT INTO product_aliases (id, product_id, alias, alias_normalized)
+                 VALUES ('01ARZ3NDEKTSV4RRFFQ69G5FC7', '01ARZ3NDEKTSV4RRFFQ69G5FC6', 'NC Cutting Machine', 'nc cutting machine')",
+                &[],
+            )
+            .unwrap();
     }
 }

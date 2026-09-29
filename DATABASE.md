@@ -10,7 +10,8 @@ users; see `ARCHITECTURE.md` §7). Accessed by the application only through `Sql
 | `0001_app_settings.sql` | `app_settings` | 0 ✅ |
 | `0002_company_profile.sql` | current company profile + append-only `audit_logs` | 1 ✅ |
 | `0003_customers.sql` | customer master: identity, addresses, contact, aliases | 1 ✅ |
-| `0004_…` onward | users, products, documents … (design below) | 1+ |
+| `0004_products.sql` | product master: identity, aliases, current price, price history | 1 ✅ |
+| `0005_…` onward | users, documents … (design below) | 1+ |
 
 Migrations live in `src-tauri/migrations/` and are applied by the Rust host at startup. `schema_migrations` is created
 by the runner itself.
@@ -140,13 +141,15 @@ The live customer. A finalized document will store a `CustomerSnapshot` (schemaV
 | `customer_contacts` | `customer_id`, `contact_name`, `phone`, `email` | At most one row. Absent when all three are blank. |
 | `customer_aliases` | `customer_id`, `alias`, `alias_normalized` | `UNIQUE (customer_id, alias_normalized)`. |
 
-### 6.4 Products (Phase 2)
+### 6.4 Products — implemented (`0004_products.sql`)
+
+The live catalog. A finalized document will store a `ProductSnapshot` (schemaVersion 1, `toProductSnapshot`) and will not read these tables. That snapshot holds the name, HSN/SAC, unit, default GST rate and the approved price used for that document. Later changes to the live price do not change it. Products are deactivated, not deleted. An alias is unique per product, not globally. HSN/SAC is not unique. `current_price_paise` is the authoritative approved price. `product_prices` is append-only history written in the same transaction as a price change. There is no `approved_by` until users exist. GST rates are basis points: 0, 500, 1200, 1800, 2800.
 
 | Table | Key columns | Notes |
 |---|---|---|
-| `products` | `id`, `canonical_name`, `description`, `technical_description`, `hsn_sac`, `default_gst_rate_bp`, `unit`, `is_active` | |
-| `product_aliases` | `product_id`, `alias`, `alias_normalized` | User-managed, not hard-coded. |
-| `product_prices` | `product_id`, `price_paise`, `effective_from`, `effective_to`, `status` (`APPROVED`/`SUPERSEDED`), `approved_by`, `approved_at`, `label` | **Authoritative.** At most one open `APPROVED` price per product+label. |
+| `products` | `id`, `canonical_name`, `name_normalized`, `description`, `technical_notes`, `hsn_sac`, `default_gst_rate_bp`, `unit`, `current_price_paise`, `is_active` | Unique `name_normalized`. Price and GST rate are optional. |
+| `product_aliases` | `product_id`, `alias`, `alias_normalized` | `UNIQUE (product_id, alias_normalized)`. |
+| `product_prices` | `product_id`, `price_paise`, `effective_at`, `reason` | History only. Not edited from the screen. |
 
 ### 6.5 Documents (Phases 4–7)
 
