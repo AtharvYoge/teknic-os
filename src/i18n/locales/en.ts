@@ -427,6 +427,14 @@ export const en = {
     customerDuplicatePan: "A customer with this PAN already exists: {{name}}.",
     productNotFound: "This machine could not be found.",
     productDuplicateName: "A machine with this name already exists: {{name}}.",
+    invalidQuantity: "Enter a quantity of zero or more, with up to 3 decimal places.",
+    invalidUnitPrice: "Enter a unit price of zero or more.",
+    invalidDiscount: "This discount is not allowed on the line.",
+    invalidTaxRate: "Choose a supported GST rate.",
+    invalidTaxContext: "The tax type does not match the company and customer states.",
+    invalidAdvance: "Advances cannot exceed the grand total.",
+    negativeAmount: "This calculation would produce a negative amount.",
+    roundingError: "This amount is too large to calculate exactly.",
   },
 };
 

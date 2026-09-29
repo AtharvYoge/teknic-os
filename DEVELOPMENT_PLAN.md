@@ -9,9 +9,9 @@ Each phase ends with: **implement → test → run → verify → document**. We
 |---|---|---|---|
 | 0 | Architecture + repository setup | Docs; Tauri + React + strict TS; SQLite bridge; migration runner; i18n; shell UI; tests green; app launches | ✅ Done |
 | 0.1 | Foundation corrections (B1–B10) | SQLite hardening; Rust-owned SQL migrations with integrity check + pre-migration backup; unit-of-work transactions with watchdogs; row mapping; type-aware lint; error boundary; central formatting; shared data root; Windows CI | ✅ Done locally — Windows CI run pending first push |
-| 1 | Business core, first document workflow | Company profile first, then customers, products, calculation, quotation, PDF | ⏳ In progress — company profile, customer master and product master done |
+| 1 | Business core, first document workflow | Company profile first, then customers, products, calculation, quotation, PDF | ⏳ In progress — company, customers, products and the calculation engine done |
 | 2 | Customer / product master | CRUD with validation; aliases; approved prices with history; name resolution service with ambiguity reporting; paginated lists | |
-| 3 | Calculation engine | Money (paise), rounding, GST regimes, charges, advances/balance, HSN tax summary, amount in words (Indian system); synthetic reference fixture passes | |
+| 3 | Calculation engine | Money (paise), rounding, GST regimes, advances/balance; synthetic reference fixture passes | ✅ Done locally — pure engine in `src/core/money`; charges, HSN summary and amount in words wait for documents |
 | 4 | Quotation | Document core (documents → versions → lines), document types as data, workflow, FY numbering with continuation, draft editor, finalize protection | |
 | 5 | Proforma Invoice | Advances, conversion Quotation → PI, relationships | |
 | 6 | Tax Invoice | Conversion PI → Invoice, correction workflow, place of supply | |
@@ -73,9 +73,11 @@ Company profile (step 1), the customer master (step 2) and the machine/product m
 Customers use migration `0003_customers`. Products use migration `0004_products`: canonical name, per-product
 aliases, optional HSN/SAC, a default GST rate in basis points, and an approved price in paise. Changing that
 price writes `product_prices` and the audit row in the same transaction. `toCustomerSnapshot` and
-`toProductSnapshot` exist for a future document; no document version is written yet. Still to do before this
-phase is finished: users and the Owner/Staff permission map, the calculation engine, the quotation workflow
-and the PDF proof of concept. No company, customer or product data is seeded.
+`toProductSnapshot` exist for a future document; no document version is written yet. The financial engine in
+`src/core/money` calculates lines, GST (CGST+SGST or IGST), an explicit rounding adjustment, and advances.
+UI, AI, PDF and repositories must use that result instead of calculating totals themselves. Still to do before
+this phase is finished: users and the Owner/Staff permission map, the quotation workflow and the PDF proof of
+concept. No company, customer or product data is seeded.
 
 Spikes scheduled before the phases that depend on them: PDF proof of concept (Typst vs WebView2, before Phase 7);
 trigram tokenizer with Marathi search tests (before Phase 9).

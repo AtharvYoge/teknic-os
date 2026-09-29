@@ -124,8 +124,8 @@ src/
     format/               The only number/money/date formatting (Western digits, Indian grouping, IST)
     platform/             Tauri bridge (isTauri, startup status, host error schema). The only module that knows IPC.
     logging/              Logger facade, file sink, global error/rejection handlers
-    money/     (planned)  Money arithmetic, rounding, amount in words
-    tax/       (planned)  GST rule abstraction (CGST+SGST / IGST), configurable rates
+    money/                Financial calculation engine (paise, milli-units, GST, advances). Pure; no I/O
+    tax/       (planned)  Place-of-supply rules beyond the intra/inter split already in money/
     permissions/(planned) Owner/Staff permission map (code, not tables)
   modules/
     settings/             app_settings: typed, validated settings (language today)
@@ -308,10 +308,17 @@ Nothing company-specific (names, GSTIN, prices, bank details) is in source. Test
 
 ## 9. Planned subsystems (design, not yet built)
 
-### 9.1 Calculation engine (Phase 3)
-Pure functions over integer paise with `bigint` intermediates. Outputs every derived value (taxable, CGST/SGST/IGST,
-round-off, grand total, advances, balance, HSN tax summary, amount in words). Reference fixture: synthetic
-SYN-PI-0001 (`DEVELOPMENT_PLAN.md`).
+### 9.1 Calculation engine — implemented (`src/core/money`)
+
+Pure functions over integer paise with `bigint` intermediates. Quantity is milli-units (3 decimal places). Rates are
+basis points. Gross, a percentage discount, and line GST each round half-up to the nearest paise. Document totals
+are exact sums of those line amounts, so a quotation, PI, invoice and PDF that print `DocumentCalculationResult`
+cannot drift. CGST and SGST are one line tax split in half, with an odd paise on SGST. IGST is the whole rate when
+the company and customer GST state codes differ. A percentage discount is taken from the gross line. A rounding
+adjustment is added only when the caller passes `roundingAdjustmentPaise`; the engine never invents one. Advances
+are a list of paise amounts subtracted from the grand total. Reference fixture: synthetic SYN-PI-0001
+(`DEVELOPMENT_PLAN.md`). Amount in words and an HSN tax summary are not a second calculator: they can be derived
+later from this result. No document tables are written here.
 
 ### 9.2 Document model (decision 8)
 One model for every financial document: `documents` → `document_versions` → `document_version_lines`

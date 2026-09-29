@@ -425,5 +425,13 @@ export const mr: TranslationResources = {
     customerDuplicatePan: "या PAN चा ग्राहक आधीच आहे: {{name}}.",
     productNotFound: "ही मशीन सापडली नाही.",
     productDuplicateName: "या नावाची मशीन आधीच आहे: {{name}}.",
+    invalidQuantity: "शून्य किंवा त्याहून जास्त प्रमाण टाका, दशांश जास्तीत जास्त 3.",
+    invalidUnitPrice: "शून्य किंवा त्याहून जास्त एकक किंमत टाका.",
+    invalidDiscount: "या ओळीवर ही सूट लागू करता येत नाही.",
+    invalidTaxRate: "समर्थित GST दर निवडा.",
+    invalidTaxContext: "कराचा प्रकार कंपनी आणि ग्राहकाच्या राज्यांशी जुळत नाही.",
+    invalidAdvance: "आगाऊ रक्कम एकूण रकमेपेक्षा जास्त असू शकत नाही.",
+    negativeAmount: "या गणनेतून ऋण रक्कम येईल.",
+    roundingError: "ही रक्कम अचूक मोजण्यासाठी खूप मोठी आहे.",
   },
 };
