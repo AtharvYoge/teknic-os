@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { HashRouter, Navigate, Route, Routes } from "react-router";
 import { toAppError, type AppError } from "@/core/errors";
 import { CompanyPage } from "@/modules/company/ui/CompanyPage";
+import { CopilotPage } from "@/modules/copilot/ui/CopilotPage";
 import { CustomerFormPage } from "@/modules/customers/ui/CustomerFormPage";
 import { CustomersPage } from "@/modules/customers/ui/CustomersPage";
 import { DashboardPage } from "@/modules/dashboard/ui/DashboardPage";
@@ -67,6 +68,7 @@ export function App({ app }: { app: BootstrappedApp }) {
             <Route path="documents" element={<DocumentsPage />} />
             <Route path="documents/new/:documentType" element={<DocumentPage />} />
             <Route path="documents/:documentId" element={<DocumentPage />} />
+            <Route path="copilot" element={<CopilotPage />} />
             {PLANNED_ITEMS.map((item) => (
               <Route key={item.id} path={item.path.slice(1)} element={<PlannedModulePage id={item.id} icon={item.icon} />} />
             ))}

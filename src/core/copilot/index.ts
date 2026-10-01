@@ -1,0 +1,15 @@
+export { confirmationFromUser } from "./confirmation";
+export type { CopilotGateway } from "./context";
+export { CopilotError } from "./errors";
+export { executeTool } from "./executor";
+export { isAllowedTool } from "./permissions";
+export { systemPrompt } from "./prompts/system";
+export type { AIProvider, CompletionRequest } from "./providers/provider";
+export { failingProvider, scriptedProvider } from "./providers/scripted";
+export { tauriAiProvider } from "./providers/tauri";
+export { resolveByName } from "./resolver";
+export { emptySession, runTurn } from "./session";
+export type { CopilotSession } from "./session";
+export { toolDefinitions } from "./tools";
+export { TOOL_SCHEMAS, type ToolName } from "./toolSchemas";
+export type { ConfirmationCard, ConversationMessage, PreviewCard, ToolCall } from "./types";

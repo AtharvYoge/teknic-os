@@ -387,13 +387,16 @@ Backups include the database (online backup API), generated PDFs and required me
 of every backup, a restore verification, and a copy to a second location (USB or network). Pre-migration backups
 already exist (§5.5).
 
-### 9.11 AI Copilot (Phase 10)
+### 9.11 AI Copilot
 ```
-text ─► Rust host ─► AI provider ─► CopilotCommand (zod-validated) ─► Resolver (master data + aliases)
-      ─► Application service ─► Calculation engine ─► updated draft ─► live preview
+text ─► copilot (tools, confirmation) ─► existing service ─► repository ─► SQLite
+                ▲
+                └── Rust host calls the configured provider. The API key stays in the OS credential store.
 ```
-The model returns commands; it cannot write the DB or produce totals. When AI is unavailable every workflow remains
-available manually.
+The model chooses a tool. Zod validates the arguments. The existing services decide what is true, and the financial
+engine is the only place totals are calculated. Finalize, cancel and draft deletion wait for an explicit confirmation
+in the application; the model cannot set that flag. When the provider is missing, every screen still works on its own.
+Historical invoices and retrieval are not part of this foundation.
 
 ---
 

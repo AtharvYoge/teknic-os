@@ -18,7 +18,7 @@ Each phase ends with: **implement → test → run → verify → document**. We
 | 7 | PDF template engine | Engine chosen by the Typst vs WebView2 proof of concept; bundled Devanagari fonts; reference PI layout reproduced; preview = PDF; generated files stored in vault | ✅ Done locally — embedded Typst, bundled Noto fonts, files under `generated/` |
 | 8 | Document Vault + historical evidence | Folder scan, hashing, dedupe, text extraction, OCR adapter, classification, evidence model with field confidence, explicit approval, review UI | |
 | 9 | Search | Tokenizer chosen by trigram prototype + Marathi search tests; exact / keyword / structured filters; source-linked results | |
-| 10 | AI Copilot | Provider calls in the Rust host (keys never in the webview), command schema, resolver, confirmations, live preview, cited answers, graceful offline | |
+| 10 | AI Copilot | Provider calls in the Rust host (keys never in the webview), command schema, resolver, confirmations, live preview, cited answers, graceful offline | ✅ Foundation done locally — tools, confirmation and the provider host. No historical ingestion and no retrieval |
 | 11 | English / Marathi completion | Full UI coverage, Marathi/mixed command tests, document language options | |
 | 12 | Backup + audit viewer + polish | Backups of DB + PDFs + metadata with integrity and restore verification, second location (USB/network), retention & status, audit viewer, performance pass | |
 

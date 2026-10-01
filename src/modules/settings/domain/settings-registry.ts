@@ -16,6 +16,8 @@ function define<S extends z.ZodType>(schema: S, defaultValue: z.infer<S>): Setti
  */
 export const settingsRegistry = {
   "ui.language": define(z.enum(SUPPORTED_LANGUAGES), DEFAULT_LANGUAGE),
+  "ai.baseUrl": define(z.string().trim().max(200), ""),
+  "ai.model": define(z.string().trim().max(80), ""),
 } as const;
 
 export type SettingKey = keyof typeof settingsRegistry;

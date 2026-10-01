@@ -8,6 +8,7 @@ import { createSettingsService, type SettingsService } from "@/modules/settings"
 
 /** Composition root: the only place where concrete services are wired together. */
 export interface AppServices {
+  db: SqlDatabase;
   settings: SettingsService;
   company: CompanyService;
   customers: CustomerService;
@@ -18,6 +19,7 @@ export interface AppServices {
 /** `pdfRenderer` is the Rust host's Typst renderer in the app; tests use a fake or none. */
 export function createServices(db: SqlDatabase, pdfRenderer?: PdfRenderer): AppServices {
   return {
+    db,
     settings: createSettingsService(db),
     company: createCompanyService(db),
     customers: createCustomerService(db),

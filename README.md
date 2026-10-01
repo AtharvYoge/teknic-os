@@ -99,6 +99,8 @@ Every dependency must earn its place.
 | `thiserror`, `log` | Error types and logging |
 | `typst`, `typst-pdf`, `typst-layout` 0.15.1 | Deterministic document PDFs inside the app, with no system fonts and no clock |
 | `base64` | Decode the logo stored on the finalized issuer snapshot into the PDF |
+| `ureq` | One blocking HTTPS call from the Rust host to the configured AI provider. The API key stays in this process |
+| `keyring` | OS credential store for the AI provider key (`com.teknic.os` / `ai-provider`). The webview never receives it |
 | dev: `tempfile` | Isolated folders in Rust tests |
 
 Tauri npm packages and Rust crates must share the same major.minor version (`tauri` 2.11 ↔ `@tauri-apps/api`

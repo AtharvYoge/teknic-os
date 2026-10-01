@@ -35,7 +35,7 @@ export const NAVIGATION: readonly NavSection[] = [
     id: "sectionWork",
     items: [
       { id: "dashboard", path: "/", icon: LayoutDashboard, planned: false },
-      { id: "copilot", path: "/copilot", icon: MessageSquareText, planned: true },
+      { id: "copilot", path: "/copilot", icon: MessageSquareText, planned: false },
       { id: "documents", path: "/documents", icon: FileText, planned: false },
     ],
   },

@@ -1,6 +1,7 @@
 //! TEKNIC OS desktop host: a thin platform layer (database connection, migrations, filesystem,
 //! logging). Business rules live in the TypeScript application, not here.
 
+mod ai;
 mod commands;
 mod database;
 mod error;
@@ -85,6 +86,10 @@ pub fn run() {
             commands::db::db_reset_session,
             commands::pdf::render_document_pdf,
             commands::pdf::open_generated_pdf,
+            commands::ai::ai_credential_status,
+            commands::ai::ai_credential_set,
+            commands::ai::ai_credential_clear,
+            commands::ai::ai_complete,
         ])
         .run(tauri::generate_context!())
         .expect("failed to start TEKNIC OS");
