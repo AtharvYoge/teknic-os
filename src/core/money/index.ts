@@ -8,6 +8,9 @@ export type {
   LineInput,
 } from "./calculate";
 export { calculationError } from "./errors";
+export { summarizeByHsn } from "./hsn-summary";
+export type { HsnSummaryRow } from "./hsn-summary";
+export { parsePercentBasisPoints, parseRupeesToPaise } from "./parse";
 export { parseQuantityMilli } from "./quantity";
 export { divideRoundHalfUp } from "./rounding";
 export { SUPPORTED_GST_RATES_BP, assertTaxContext, isSupportedGstRate, resolveTaxContext } from "./tax-context";

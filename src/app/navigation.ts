@@ -2,12 +2,10 @@ import {
   Archive,
   Building2,
   DatabaseBackup,
-  FileClock,
   FileText,
   LayoutDashboard,
   MessageSquareText,
   Package,
-  Receipt,
   ScrollText,
   Search,
   Settings,
@@ -38,9 +36,7 @@ export const NAVIGATION: readonly NavSection[] = [
     items: [
       { id: "dashboard", path: "/", icon: LayoutDashboard, planned: false },
       { id: "copilot", path: "/copilot", icon: MessageSquareText, planned: true },
-      { id: "quotations", path: "/quotations", icon: FileText, planned: true },
-      { id: "proforma", path: "/proforma", icon: FileClock, planned: true },
-      { id: "invoices", path: "/invoices", icon: Receipt, planned: true },
+      { id: "documents", path: "/documents", icon: FileText, planned: false },
     ],
   },
   {

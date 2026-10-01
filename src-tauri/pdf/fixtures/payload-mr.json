@@ -1,0 +1,69 @@
+{
+  "language": "mr",
+  "documentId": "01ARZ3NDEKTSV4RRFFQ69G5FD1",
+  "finalizedAt": "2030-04-01T04:30:00.000Z",
+  "title": "टॅक्स इनव्हॉइस",
+  "number": "INV/2030-31/001",
+  "date": "01/04/2030",
+  "cancelled": "रद्द",
+  "issuer": {
+    "name": "Sample Industries",
+    "tradeName": null,
+    "tagline": null,
+    "lines": ["Plot 1", "Pune - 411000", "Maharashtra (27)"],
+    "hasLogo": false
+  },
+  "billTo": { "heading": "बिल प्राप्तकर्ता", "name": "Sample Customer", "lines": ["Plot 2", "Pune - 411000", "Maharashtra (27)"] },
+  "shipTo": { "heading": "माल पाठवण्याचा पत्ता", "name": "Sample Customer", "lines": ["Plot 2", "Pune - 411000", "Maharashtra (27)"] },
+  "meta": [
+    { "label": "क्र.", "value": "INV/2030-31/001" },
+    { "label": "तारीख", "value": "01/04/2030" },
+    { "label": "पुरवठ्याचे ठिकाण", "value": "महाराष्ट्र (27)" }
+  ],
+  "columns": {
+    "no": "अ.क्र.",
+    "description": "वर्णन",
+    "hsn": "HSN/SAC",
+    "quantity": "प्रमाण",
+    "unit": "एकक",
+    "rate": "दर",
+    "discount": "सूट",
+    "taxable": "करपात्र मूल्य",
+    "gst": "GST",
+    "amount": "रक्कम"
+  },
+  "lines": [
+    {
+      "no": "1",
+      "name": "NC Cutter",
+      "description": "",
+      "hsn": "0000",
+      "quantity": "1",
+      "unit": "नग",
+      "rate": "₹8,50,000.00",
+      "discount": "",
+      "taxable": "₹8,50,000.00",
+      "gst": "18%",
+      "amount": "₹10,03,000.00"
+    }
+  ],
+  "totals": [
+    { "label": "एकूण", "value": "₹8,50,000.00", "strong": false },
+    { "label": "करपात्र मूल्य", "value": "₹8,50,000.00", "strong": false },
+    { "label": "CGST", "value": "₹76,500.00", "strong": false },
+    { "label": "SGST", "value": "₹76,500.00", "strong": false },
+    { "label": "एकूण रक्कम", "value": "₹10,03,000.00", "strong": true }
+  ],
+  "amountInWords": { "label": "देय रक्कम (अक्षरी)", "value": "दहा लाख तीन हजार रुपये फक्त" },
+  "taxSummary": {
+    "title": "HSN/SAC नुसार कर सारांश",
+    "headers": ["HSN/SAC", "करपात्र मूल्य", "दर", "CGST", "SGST", "कर रक्कम"],
+    "rows": [["0000", "₹8,50,000.00", "18%", "₹76,500.00", "₹76,500.00", "₹1,53,000.00"]],
+    "words": { "label": "कर रक्कम (अक्षरी)", "value": "एक लाख त्रेपन्न हजार रुपये फक्त" }
+  },
+  "advances": null,
+  "sections": [{ "title": "अटी व शर्ती", "text": "1. नमुना अट." }],
+  "bank": null,
+  "signatory": { "forCompany": "Sample Industries करिता", "name": null, "designation": null, "label": "अधिकृत स्वाक्षरी" },
+  "footer": "चूक-भूल देणे-घेणे."
+}

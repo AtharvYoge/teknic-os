@@ -32,6 +32,7 @@ pub static MIGRATIONS: &[Migration] = &[
     migration!(2, "company_profile", "0002_company_profile.sql"),
     migration!(3, "customers", "0003_customers.sql"),
     migration!(4, "products", "0004_products.sql"),
+    migration!(5, "documents", "0005_documents.sql"),
 ];
 
 const CREATE_MIGRATIONS_TABLE: &str = "
@@ -539,6 +540,215 @@ mod tests {
                 &[serde_json::json!(customer)],
             )
             .is_err());
+    }
+
+    fn migrated_file() -> (tempfile::TempDir, std::path::PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("teknic.db");
+        let mut connection = open_connection(&path).unwrap();
+        migrate(&mut connection, MIGRATIONS).unwrap();
+        (dir, path)
+    }
+
+    /// The same statements the webview's document repository uses to hand out a number.
+    fn allocate(database: &crate::database::Database, fiscal_year: &str) -> i64 {
+        let key = [
+            serde_json::json!("TAX_INVOICE"),
+            serde_json::json!(fiscal_year),
+        ];
+        database.execute("BEGIN IMMEDIATE", &[]).unwrap();
+        database
+            .execute(
+                "INSERT INTO document_sequences (document_type, fiscal_year, next_sequence) VALUES (?, ?, 1)
+                 ON CONFLICT (document_type, fiscal_year) DO NOTHING",
+                &key,
+            )
+            .unwrap();
+        let rows = database
+            .select(
+                "SELECT next_sequence FROM document_sequences WHERE document_type = ? AND fiscal_year = ?",
+                &key,
+            )
+            .unwrap();
+        let next = rows[0]["next_sequence"].as_i64().unwrap();
+        let changed = database
+            .execute(
+                "UPDATE document_sequences SET next_sequence = next_sequence + 1
+                 WHERE document_type = ? AND fiscal_year = ? AND next_sequence = ?",
+                &[key[0].clone(), key[1].clone(), serde_json::json!(next)],
+            )
+            .unwrap();
+        assert_eq!(changed.changes, 1);
+        database.execute("COMMIT", &[]).unwrap();
+        next
+    }
+
+    #[test]
+    fn two_connections_never_receive_the_same_document_number() {
+        let (_dir, path) = migrated_file();
+        let workers: Vec<_> = (0..2)
+            .map(|_| {
+                let path = path.clone();
+                std::thread::spawn(move || {
+                    let database = crate::database::Database::open(&path).unwrap();
+                    (0..25)
+                        .map(|_| allocate(&database, "2030-31"))
+                        .collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        let mut numbers: Vec<i64> = workers
+            .into_iter()
+            .flat_map(|worker| worker.join().unwrap())
+            .collect();
+        numbers.sort_unstable();
+        assert_eq!(numbers, (1..=50).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn the_webview_cannot_change_a_finalized_document() {
+        let (_dir, path) = migrated_file();
+        let database = crate::database::Database::open(&path).unwrap();
+        let run = |sql: &str| database.execute(sql, &[]);
+        run("INSERT INTO customers (id, name, name_normalized) VALUES ('01ARZ3NDEKTSV4RRFFQ69G5FE0', 'Sample Customer', 'sample customer')").unwrap();
+        run("INSERT INTO documents (id, document_type, customer_id) VALUES ('01ARZ3NDEKTSV4RRFFQ69G5FE1', 'QUOTATION', '01ARZ3NDEKTSV4RRFFQ69G5FE0')").unwrap();
+        run("INSERT INTO document_versions (id, document_id, version_no, document_date) VALUES ('01ARZ3NDEKTSV4RRFFQ69G5FE2', '01ARZ3NDEKTSV4RRFFQ69G5FE1', 1, '2030-04-01')").unwrap();
+        run("UPDATE documents SET current_version_id = '01ARZ3NDEKTSV4RRFFQ69G5FE2' WHERE id = '01ARZ3NDEKTSV4RRFFQ69G5FE1'").unwrap();
+        run("INSERT INTO document_lines (id, version_id, line_no, product_name, unit_price_paise, quantity_milli, discount_kind, gst_rate_bp,
+               gross_paise, line_discount_paise, taxable_paise, cgst_paise, sgst_paise, igst_paise, tax_paise, line_total_paise)
+             VALUES ('01ARZ3NDEKTSV4RRFFQ69G5FE3', '01ARZ3NDEKTSV4RRFFQ69G5FE2', 1, 'NC Cutter', 85000000, 1000, 'NONE', 1800,
+               85000000, 0, 85000000, 0, 0, 15300000, 15300000, 100300000)").unwrap();
+
+        // Totals that do not add up are refused.
+        assert!(run("UPDATE document_versions SET subtotal_paise = 1, discount_paise = 0, taxable_paise = 2, cgst_paise = 0,
+                       sgst_paise = 0, igst_paise = 0, total_tax_paise = 0, grand_total_paise = 2, total_advance_paise = 0,
+                       balance_due_paise = 2 WHERE id = '01ARZ3NDEKTSV4RRFFQ69G5FE2'").is_err());
+        // A version cannot be sealed without its snapshots.
+        assert!(run(
+            "UPDATE document_versions SET is_final = 1 WHERE id = '01ARZ3NDEKTSV4RRFFQ69G5FE2'"
+        )
+        .is_err());
+
+        run("UPDATE document_versions SET issuer_snapshot = '{}', customer_snapshot = '{}', customer_name = 'Sample Customer',
+               company_state_code = '27', place_of_supply_state_code = '29', tax_type = 'INTER', subtotal_paise = 85000000,
+               discount_paise = 0, taxable_paise = 85000000, cgst_paise = 0, sgst_paise = 0, igst_paise = 15300000,
+               total_tax_paise = 15300000, grand_total_paise = 100300000, total_advance_paise = 0, balance_due_paise = 100300000,
+               finalized_at = '2030-04-01T04:30:00.000Z', is_final = 1 WHERE id = '01ARZ3NDEKTSV4RRFFQ69G5FE2'").unwrap();
+        run("UPDATE documents SET status = 'FINALIZED', fiscal_year = '2030-31', sequence_number = 1, display_number = 'QTN/2030-31/001'
+             WHERE id = '01ARZ3NDEKTSV4RRFFQ69G5FE1'").unwrap();
+
+        assert!(run("UPDATE document_versions SET notes = 'changed' WHERE id = '01ARZ3NDEKTSV4RRFFQ69G5FE2'").is_err());
+        assert!(run("UPDATE document_lines SET unit_price_paise = 1").is_err());
+        assert!(run("DELETE FROM document_lines").is_err());
+        assert!(run("INSERT INTO document_advances (id, version_id, sort_order, received_on, amount_paise)
+                     VALUES ('01ARZ3NDEKTSV4RRFFQ69G5FE4', '01ARZ3NDEKTSV4RRFFQ69G5FE2', 1, '2030-04-01', 100)").is_err());
+        assert!(run("UPDATE documents SET display_number = 'QTN/2030-31/999' WHERE id = '01ARZ3NDEKTSV4RRFFQ69G5FE1'").is_err());
+        assert!(run("DELETE FROM documents WHERE id = '01ARZ3NDEKTSV4RRFFQ69G5FE1'").is_err());
+
+        run("UPDATE documents SET status = 'CANCELLED', cancelled_at = '2030-04-02T00:00:00.000Z', cancellation_reason = 'Synthetic'
+             WHERE id = '01ARZ3NDEKTSV4RRFFQ69G5FE1'").unwrap();
+        assert!(run("UPDATE documents SET status = 'FINALIZED', cancelled_at = NULL, cancellation_reason = NULL
+                     WHERE id = '01ARZ3NDEKTSV4RRFFQ69G5FE1'").is_err());
+        assert!(run("DELETE FROM documents WHERE id = '01ARZ3NDEKTSV4RRFFQ69G5FE1'").is_err());
+
+        assert_eq!(allocate(&database, "2030-31"), 1);
+        assert!(run("UPDATE document_sequences SET next_sequence = 1").is_err());
+    }
+
+    fn migrated_database() -> (tempfile::TempDir, std::path::PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("teknic.db");
+        {
+            let mut connection = open_connection(&path).unwrap();
+            migrate(&mut connection, MIGRATIONS).unwrap();
+        }
+        (dir, path)
+    }
+
+    #[test]
+    fn the_webview_cannot_change_or_delete_a_finalized_document() {
+        let (_dir, path) = migrated_database();
+        let database = crate::database::Database::open(&path).unwrap();
+        let run = |sql: &str| database.execute(sql, &[]);
+        run("INSERT INTO customers (id, name, name_normalized) VALUES ('01ARZ3NDEKTSV4RRFFQ69G5FE0', 'Sample Customer', 'sample customer')").unwrap();
+        run("INSERT INTO documents (id, document_type, customer_id) VALUES ('01ARZ3NDEKTSV4RRFFQ69G5FE1', 'QUOTATION', '01ARZ3NDEKTSV4RRFFQ69G5FE0')").unwrap();
+        run("INSERT INTO document_versions (id, document_id, version_no, document_date) VALUES ('01ARZ3NDEKTSV4RRFFQ69G5FE2', '01ARZ3NDEKTSV4RRFFQ69G5FE1', 1, '2030-04-01')").unwrap();
+        run("UPDATE documents SET current_version_id = '01ARZ3NDEKTSV4RRFFQ69G5FE2' WHERE id = '01ARZ3NDEKTSV4RRFFQ69G5FE1'").unwrap();
+        run("INSERT INTO document_lines (
+               id, version_id, line_no, product_name, unit_price_paise, quantity_milli, discount_kind, gst_rate_bp,
+               gross_paise, line_discount_paise, taxable_paise, cgst_paise, sgst_paise, igst_paise, tax_paise, line_total_paise
+             ) VALUES ('01ARZ3NDEKTSV4RRFFQ69G5FE3', '01ARZ3NDEKTSV4RRFFQ69G5FE2', 1, 'NC Cutter', 85000000, 1000, 'NONE', 1800,
+               85000000, 0, 85000000, 0, 0, 15300000, 15300000, 100300000)").unwrap();
+        // Totals that do not add up are refused.
+        assert!(run("UPDATE document_versions SET subtotal_paise = 1, discount_paise = 0, taxable_paise = 2, cgst_paise = 0,
+               sgst_paise = 0, igst_paise = 0, total_tax_paise = 0, grand_total_paise = 2, total_advance_paise = 0,
+               balance_due_paise = 2 WHERE id = '01ARZ3NDEKTSV4RRFFQ69G5FE2'").is_err());
+        run("UPDATE document_versions SET
+               issuer_snapshot = '{}', customer_snapshot = '{}', customer_name = 'Sample Customer', company_state_code = '27',
+               place_of_supply_state_code = '29', tax_type = 'INTER', subtotal_paise = 85000000, discount_paise = 0,
+               taxable_paise = 85000000, cgst_paise = 0, sgst_paise = 0, igst_paise = 15300000, total_tax_paise = 15300000,
+               grand_total_paise = 100300000, total_advance_paise = 0, balance_due_paise = 100300000,
+               finalized_at = '2030-04-01T04:30:00.000Z', is_final = 1
+             WHERE id = '01ARZ3NDEKTSV4RRFFQ69G5FE2'").unwrap();
+        run("UPDATE documents SET status = 'FINALIZED', fiscal_year = '2030-31', sequence_number = 1, display_number = 'QTN/2030-31/001'
+             WHERE id = '01ARZ3NDEKTSV4RRFFQ69G5FE1'").unwrap();
+
+        assert!(run("UPDATE document_versions SET notes = 'changed' WHERE id = '01ARZ3NDEKTSV4RRFFQ69G5FE2'").is_err());
+        assert!(run("UPDATE document_lines SET unit_price_paise = 1").is_err());
+        assert!(run("DELETE FROM document_lines").is_err());
+        assert!(run("INSERT INTO document_advances (id, version_id, sort_order, received_on, amount_paise)
+                     VALUES ('01ARZ3NDEKTSV4RRFFQ69G5FE4', '01ARZ3NDEKTSV4RRFFQ69G5FE2', 1, '2030-04-01', 1)").is_err());
+        assert!(run("UPDATE documents SET display_number = 'QTN/2030-31/002'").is_err());
+        assert!(run("DELETE FROM documents").is_err());
+        run("UPDATE documents SET status = 'CANCELLED', cancelled_at = '2030-04-02T00:00:00.000Z', cancellation_reason = 'Synthetic'").unwrap();
+        assert!(run("UPDATE documents SET status = 'FINALIZED', cancelled_at = NULL, cancellation_reason = NULL").is_err());
+        assert!(run("DELETE FROM documents").is_err());
+    }
+
+    #[test]
+    fn two_connections_never_allocate_the_same_document_number() {
+        let (_dir, path) = migrated_database();
+        let allocate = |database: &crate::database::Database| -> i64 {
+            database.execute("BEGIN IMMEDIATE", &[]).unwrap();
+            database
+                .execute(
+                    "INSERT INTO document_sequences (document_type, fiscal_year, next_sequence) VALUES ('TAX_INVOICE', '2030-31', 1)
+                     ON CONFLICT (document_type, fiscal_year) DO NOTHING",
+                    &[],
+                )
+                .unwrap();
+            let rows = database
+                .select(
+                    "SELECT next_sequence FROM document_sequences WHERE document_type = 'TAX_INVOICE' AND fiscal_year = '2030-31'",
+                    &[],
+                )
+                .unwrap();
+            let next = rows[0]["next_sequence"].as_i64().unwrap();
+            database
+                .execute(
+                    "UPDATE document_sequences SET next_sequence = next_sequence + 1
+                     WHERE document_type = 'TAX_INVOICE' AND fiscal_year = '2030-31'",
+                    &[],
+                )
+                .unwrap();
+            database.execute("COMMIT", &[]).unwrap();
+            next
+        };
+        let workers: Vec<_> = (0..2)
+            .map(|_| {
+                let path = path.clone();
+                std::thread::spawn(move || {
+                    let database = crate::database::Database::open(&path).unwrap();
+                    (0..25).map(|_| allocate(&database)).collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        let mut numbers: Vec<i64> = workers
+            .into_iter()
+            .flat_map(|worker| worker.join().unwrap())
+            .collect();
+        numbers.sort_unstable();
+        assert_eq!(numbers, (1..=50).collect::<Vec<i64>>());
     }
 
     #[test]

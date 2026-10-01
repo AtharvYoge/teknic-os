@@ -1,0 +1,232 @@
+// @vitest-environment jsdom
+import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { I18nextProvider } from "react-i18next";
+import { describe, expect, it } from "vitest";
+import { App } from "@/app/App";
+import { createServices, type RuntimeInfo } from "@/app/services";
+import { gstinChecksum } from "@/core/india";
+import { createI18n } from "@/i18n";
+import { emptyCompanyInput } from "@/modules/company";
+import { emptyCustomerInput } from "@/modules/customers";
+import { emptyProductInput } from "@/modules/products";
+import { createMigratedDatabase } from "@/test/database";
+import type { PdfRenderRequest, PdfRenderer } from "../application/pdf";
+
+const runtime: RuntimeInfo = {
+  appVersion: "0.1.0",
+  schemaVersion: 5,
+  paths: {
+    root: "C:\\TeknicOS",
+    data: "C:\\TeknicOS\\data",
+    databaseFile: "C:\\TeknicOS\\data\\teknic.db",
+    documents: "C:\\TeknicOS\\documents",
+    originals: "C:\\TeknicOS\\originals",
+    generated: "C:\\TeknicOS\\generated",
+    backups: "C:\\TeknicOS\\backups",
+    logs: "C:\\TeknicOS\\logs",
+    rootSource: "default",
+  },
+};
+
+function gstin(parts: readonly string[]): string {
+  const body = parts.join("");
+  return body + gstinChecksum(body);
+}
+
+/** Waits until the summary row `label` shows `value` (amounts come from the engine via preview). */
+async function expectSummary(label: string, value: string) {
+  await waitFor(() => {
+    const term = screen.getAllByText(label, { selector: "dt" })[0];
+    expect(term?.nextElementSibling?.textContent).toBe(value);
+  });
+}
+
+async function renderDocuments(hash = "#/documents") {
+  window.location.hash = hash;
+  const rendered: PdfRenderRequest[] = [];
+  const renderer: PdfRenderer = {
+    render: (request) => {
+      rendered.push(request);
+      return Promise.resolve(`C:\\TeknicOS\\generated\\${request.fileName}`);
+    },
+    open: () => Promise.resolve(),
+  };
+  const services = createServices(createMigratedDatabase(), renderer);
+  await services.company.save({
+    ...emptyCompanyInput(),
+    legalName: "Sample Industries",
+    gstin: gstin(["27", "SAMPL", "0000", "A", "1Z"]),
+    stateCode: "27",
+    terms: "Synthetic terms",
+  });
+  const customer = await services.customers.create({
+    ...emptyCustomerInput(),
+    name: "Sample Customer",
+    gstin: gstin(["29", "XYZZZ", "0000", "B", "1Z"]),
+  });
+  const product = await services.products.create({
+    ...emptyProductInput(),
+    name: "NC Cutter",
+    hsnSac: "0000",
+    gstRate: "1800",
+    unit: "NOS",
+    price: "8,50,000",
+  });
+  const i18n = await createI18n("en");
+  render(
+    <I18nextProvider i18n={i18n}>
+      <App app={{ services, runtime }} />
+    </I18nextProvider>,
+  );
+  return { services, rendered, customer, product };
+}
+
+describe("Document screens", () => {
+  it(
+    "creates, finalizes, prints, converts and cancels documents without changing issued history",
+    async () => {
+      const { services, rendered, customer, product } = await renderDocuments();
+      const user = userEvent.setup();
+      expect(await screen.findByRole("heading", { level: 1, name: "Documents" })).toBeInTheDocument();
+      expect(await screen.findByText("No documents yet.")).toBeInTheDocument();
+
+      await user.click(screen.getByRole("link", { name: "New quotation" }));
+      expect(await screen.findByRole("heading", { level: 1, name: "New quotation" })).toBeInTheDocument();
+      expect(screen.getByRole("textbox", { name: "Terms and conditions" })).toHaveValue("Synthetic terms");
+
+      await user.type(screen.getByRole("searchbox", { name: "Search customers" }), "Sample");
+      await user.click(await screen.findByRole("button", { name: "Choose Sample Customer" }));
+      expect(await screen.findByText("Sample Customer")).toBeInTheDocument();
+
+      await user.type(screen.getByRole("searchbox", { name: "Search machines by name, alias or HSN/SAC" }), "NC");
+      await user.click(await screen.findByRole("button", { name: "Add NC Cutter" }));
+      expect(await screen.findByText("Approved price ₹8,50,000.00")).toBeInTheDocument();
+      await expectSummary("Grand total", "₹10,03,000.00");
+      expect(screen.getByText("Inter-state: IGST")).toBeInTheDocument();
+
+      const quantity = screen.getByLabelText("Quantity");
+      await user.clear(quantity);
+      await user.type(quantity, "2");
+      const price = screen.getByLabelText("Unit price");
+      await user.clear(price);
+      await user.type(price, "8,20,000");
+      expect(await screen.findByText("Differs from the approved price ₹8,50,000.00. The machine master is not changed.")).toBeInTheDocument();
+      await user.selectOptions(screen.getByLabelText("Discount"), "PERCENT");
+      await user.type(screen.getByLabelText("Discount value"), "10");
+      await expectSummary("Discount", "₹1,64,000.00");
+      await expectSummary("Taxable value", "₹14,76,000.00");
+      await expectSummary("IGST", "₹2,65,680.00");
+      await expectSummary("Grand total", "₹17,41,680.00");
+
+      await user.click(screen.getByRole("button", { name: "Add advance" }));
+      await user.type(screen.getByLabelText("Amount"), "5,00,000");
+      await expectSummary("Balance due", "₹12,41,680.00");
+      expect(screen.getByText("Rupees Seventeen Lakh Forty One Thousand Six Hundred Eighty Only")).toBeInTheDocument();
+
+      await user.click(screen.getByRole("button", { name: "Save draft" }));
+      expect(await screen.findByRole("status")).toHaveTextContent("Draft saved");
+
+      await user.click(screen.getByRole("link", { name: "Back to documents" }));
+      await user.click(await screen.findByRole("link", { name: "Draft" }));
+      const notes = await screen.findByRole("textbox", { name: "Notes" });
+      await user.type(notes, "Synthetic note");
+      await user.click(screen.getByRole("button", { name: "Finalize" }));
+      expect(screen.getByText("Finalize this document? It gets its number, and nothing on it can be changed afterwards.")).toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: "Confirm finalization" }));
+      const finalized = await screen.findByRole("status");
+      expect(finalized).toHaveTextContent(/Finalized as QTN\/\d{4}-\d{2}\/001/);
+      await expectSummary("Grand total", "₹17,41,680.00");
+      await expectSummary("Balance due", "₹12,41,680.00");
+      expect(screen.queryByRole("button", { name: "Save draft" })).not.toBeInTheDocument();
+
+      await user.click(screen.getByRole("button", { name: "Generate PDF" }));
+      expect(await screen.findByText(/PDF saved: C:\\TeknicOS\\generated\\QTN_\d{4}-\d{2}_001\.pdf/)).toBeInTheDocument();
+      expect(rendered[0]?.data).toContain("₹17,41,680.00");
+      expect(rendered[0]?.data).toContain("Rupees Seventeen Lakh Forty One Thousand Six Hundred Eighty Only");
+
+      const [quote] = await services.documents.search({ query: "QTN", type: null, status: null, dateFrom: "", dateTo: "" });
+      if (!quote) throw new Error("quotation missing");
+      const before = await services.documents.get(quote.id);
+      await services.company.save({ ...emptyCompanyInput(), legalName: "Renamed Industries", stateCode: "27", gstin: gstin(["27", "SAMPL", "0000", "A", "1Z"]) });
+      await services.customers.update(customer.id, { ...emptyCustomerInput(), name: "Renamed Customer", gstin: gstin(["29", "XYZZZ", "0000", "B", "1Z"]) });
+      await services.products.update(product.id, { ...emptyProductInput(), name: "NC Cutter", gstRate: "1800", price: "9,00,000" });
+
+      await user.click(screen.getByRole("link", { name: "Back to documents" }));
+      await user.click(await screen.findByRole("link", { name: before.displayNumber ?? "" }));
+      expect(await screen.findByText("Sample Customer")).toBeInTheDocument();
+      expect(screen.getByText("₹8,20,000.00")).toBeInTheDocument();
+      await expectSummary("Grand total", "₹17,41,680.00");
+      expect((await services.documents.get(quote.id)).version).toEqual(before.version);
+
+      await user.click(screen.getByRole("button", { name: "Convert to Proforma Invoice" }));
+      expect(await screen.findByLabelText("Quantity to convert")).toHaveValue("2");
+      await user.click(screen.getByRole("button", { name: "Create Proforma Invoice" }));
+      expect(await screen.findByRole("heading", { level: 1, name: "Proforma Invoice" })).toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: "Finalize" }));
+      await user.click(screen.getByRole("button", { name: "Confirm finalization" }));
+      expect(await screen.findByRole("status")).toHaveTextContent(/Finalized as PI\/\d{4}-\d{2}\/001/);
+      expect(screen.getByText("Renamed Customer")).toBeInTheDocument();
+      expect(screen.getByRole("link", { name: /Converted from QTN\// })).toBeInTheDocument();
+      expect((await services.documents.get(quote.id)).version).toEqual(before.version);
+
+      await user.click(screen.getByRole("button", { name: "Convert to Tax Invoice" }));
+      await screen.findByLabelText("Quantity to convert");
+      await user.click(screen.getByRole("button", { name: "Create Tax Invoice" }));
+      expect(await screen.findByRole("heading", { level: 1, name: "Tax Invoice" })).toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: "Finalize" }));
+      await user.click(screen.getByRole("button", { name: "Confirm finalization" }));
+      expect(await screen.findByRole("status")).toHaveTextContent(/Finalized as INV\/\d{4}-\d{2}\/001/);
+
+      await user.click(screen.getByRole("button", { name: "Cancel document" }));
+      await user.type(screen.getByRole("textbox", { name: "Reason for cancelling" }), "Synthetic cancellation");
+      await user.click(screen.getByRole("button", { name: "Confirm cancellation" }));
+      expect(await screen.findByText("Cancelled: Synthetic cancellation")).toBeInTheDocument();
+
+      await user.click(screen.getByRole("link", { name: "Back to documents" }));
+      await user.selectOptions(await screen.findByLabelText("Status"), "CANCELLED");
+      const table = await screen.findByRole("table");
+      expect(await within(table).findByRole("link", { name: /INV\// })).toBeInTheDocument();
+      expect(within(table).queryByRole("link", { name: /QTN\// })).not.toBeInTheDocument();
+
+      await user.click(within(table).getByRole("link", { name: /INV\// }));
+      await user.click(await screen.findByRole("radio", { name: "मराठी" }));
+      expect(await screen.findByRole("heading", { level: 1, name: /टॅक्स इनव्हॉइस INV\// })).toBeInTheDocument();
+      expect(screen.getByText("स्थिती: रद्द")).toBeInTheDocument();
+      expect(screen.getByText("Renamed Customer")).toBeInTheDocument();
+    },
+    60_000,
+  );
+
+  it("shows why a draft cannot be finalized and gives it no number", async () => {
+    const { services } = await renderDocuments("#/documents/new/TAX_INVOICE");
+    const user = userEvent.setup();
+    expect(await screen.findByRole("heading", { level: 1, name: "New tax invoice" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Save draft" }));
+    expect(await screen.findByRole("status")).toHaveTextContent("Draft saved");
+    await user.click(screen.getByRole("button", { name: "Finalize" }));
+    await user.click(screen.getByRole("button", { name: "Confirm finalization" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Choose a customer.");
+    expect(alert).toHaveTextContent("Add at least one item.");
+    const [draft] = await services.documents.search({ query: "", type: null, status: null, dateFrom: "", dateTo: "" });
+    expect(draft?.status).toBe("DRAFT");
+    expect(draft?.displayNumber).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Delete draft" }));
+    await user.click(screen.getByRole("button", { name: "Confirm delete" }));
+    expect(await screen.findByText("No documents yet.")).toBeInTheDocument();
+  });
+
+  it("keeps numbering configurable in settings", async () => {
+    await renderDocuments("#/settings");
+    const user = userEvent.setup();
+    const prefix = await screen.findByLabelText("Prefix", { selector: "input[id$='QUOTATION-prefix']" });
+    await user.clear(prefix);
+    await user.type(prefix, "TQ");
+    const row = prefix.closest("div");
+    if (!row) throw new Error("row missing");
+    await user.click(within(row).getByRole("button", { name: "Save numbering" }));
+    expect(await within(row).findByText(/TQ\/\d{4}-\d{2}\/001/)).toBeInTheDocument();
+  });
+});

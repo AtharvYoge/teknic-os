@@ -36,7 +36,12 @@ export type ErrorCode =
   | "INVALID_TAX_CONTEXT"
   | "INVALID_ADVANCE"
   | "NEGATIVE_AMOUNT"
-  | "ROUNDING_ERROR";
+  | "ROUNDING_ERROR"
+  | "DOCUMENT_NOT_FOUND"
+  | "DOCUMENT_NOT_EDITABLE"
+  | "DOCUMENT_CANNOT_BE_CANCELLED"
+  | "DOCUMENT_CONVERSION_INVALID"
+  | "PDF_FAILED";
 
 export type ErrorMessageKey = `errors.${keyof typeof en.errors}`;
 

@@ -5,6 +5,7 @@ import { useLanguage } from "@/app/use-language";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { Panel } from "@/components/ui/Panel";
 import { LANGUAGE_NATIVE_NAMES, SUPPORTED_LANGUAGES } from "@/i18n";
+import { NumberingPanel } from "@/modules/documents/ui/NumberingPanel";
 
 function Field({ label, value, mono = false }: { label: string; value: string; mono?: boolean }) {
   return (
@@ -49,6 +50,8 @@ export function SettingsPage() {
           ))}
         </fieldset>
       </Panel>
+
+      <NumberingPanel />
 
       <Panel title={t("settings.storageTitle")} description={t("settings.storageDescription")}>
         <dl>

@@ -1,0 +1,539 @@
+import { z } from "zod";
+import { describe, expect, it } from "vitest";
+import { column, selectRows, type SqlDatabase } from "@/core/database";
+import { gstinChecksum } from "@/core/india";
+import { createUlid } from "@/core/ids";
+import { calculateDocument } from "@/core/money";
+import { recordAudit } from "@/modules/audit";
+import { createCompanyService, emptyCompanyInput } from "@/modules/company";
+import { createCustomerService, emptyCustomerInput } from "@/modules/customers";
+import { createProductService, emptyProductInput } from "@/modules/products";
+import { createMigratedDatabase } from "@/test/database";
+import { createDocumentRepository } from "../data/document-repository";
+import { emptySearch, type DocumentDraftInput, type DraftLineInput } from "../domain/model";
+import { DocumentValidationError } from "../domain/validation";
+import { createDocumentService } from "./document-service";
+
+function gstin(parts: readonly string[]): string {
+  const body = parts.join("");
+  return body + gstinChecksum(body);
+}
+
+const COMPANY_GSTIN = gstin(["27", "SAMPL", "0000", "A", "1Z"]);
+const CUSTOMER_GSTIN_MH = gstin(["27", "XYZZZ", "0000", "B", "1Z"]);
+const CUSTOMER_GSTIN_KA = gstin(["29", "XYZZZ", "0000", "B", "1Z"]);
+
+const auditRow = z.object({ action: column.text(), entity_id: column.text(), new_value: column.text().nullable() });
+
+interface Setup {
+  db: SqlDatabase;
+  instant: { value: string };
+  documents: ReturnType<typeof createDocumentService>;
+  companyId: string;
+  interCustomerId: string;
+  intraCustomerId: string;
+  productId: string;
+  services: {
+    company: ReturnType<typeof createCompanyService>;
+    customers: ReturnType<typeof createCustomerService>;
+    products: ReturnType<typeof createProductService>;
+  };
+}
+
+async function setup(): Promise<Setup> {
+  const db = createMigratedDatabase();
+  const instant = { value: "2030-04-01T04:30:00.000Z" };
+  const company = createCompanyService(db);
+  const customers = createCustomerService(db);
+  const products = createProductService(db);
+  const profile = await company.save({
+    ...emptyCompanyInput(),
+    legalName: "Sample Industries",
+    gstin: COMPANY_GSTIN,
+    stateCode: "27",
+    signatoryName: "Sample Signatory",
+    terms: "Synthetic terms",
+    jurisdiction: "Pune",
+  });
+  const inter = await customers.create({ ...emptyCustomerInput(), name: "Sample Customer", gstin: CUSTOMER_GSTIN_KA });
+  const intra = await customers.create({ ...emptyCustomerInput(), name: "ABC Engineering Pvt Ltd", gstin: CUSTOMER_GSTIN_MH });
+  const product = await products.create({
+    ...emptyProductInput(),
+    name: "NC Cutter",
+    hsnSac: "0000",
+    gstRate: "1800",
+    unit: "NOS",
+    price: "8,50,000",
+  });
+  const documents = createDocumentService(db, { clock: { ulid: createUlid, now: () => instant.value } });
+  return {
+    db,
+    instant,
+    documents,
+    companyId: profile.id,
+    interCustomerId: inter.id,
+    intraCustomerId: intra.id,
+    productId: product.id,
+    services: { company, customers, products },
+  };
+}
+
+async function draftFor(s: Setup, customerId: string, lines: DraftLineInput[], extra: Partial<DocumentDraftInput> = {}) {
+  const base = await s.documents.newDraft("QUOTATION");
+  return { ...base, customerId, lines, ...extra };
+}
+
+async function cutterLine(s: Setup, overrides: Partial<DraftLineInput> = {}): Promise<DraftLineInput> {
+  return { ...(await s.documents.lineFromProduct(s.productId)), ...overrides };
+}
+
+async function actions(db: SqlDatabase, entityId?: string): Promise<string[]> {
+  const rows = await selectRows(db, auditRow, "SELECT action, entity_id, new_value FROM audit_logs WHERE entity_type = 'document' ORDER BY rowid");
+  return rows.filter((row) => entityId === undefined || row.entity_id === entityId).map((row) => row.action);
+}
+
+async function count(db: SqlDatabase, table: string): Promise<number> {
+  const rows = await selectRows(db, z.object({ n: column.integer() }), `SELECT count(*) AS n FROM ${table}`);
+  return rows[0]?.n ?? 0;
+}
+
+describe("document schema", () => {
+  it("rejects a bad status, a duplicate number, and any change to a finalized version", async () => {
+    const s = await setup();
+    const draft = await s.documents.createDraft("QUOTATION", await draftFor(s, s.interCustomerId, [await cutterLine(s)]));
+    await expect(s.db.execute("UPDATE documents SET status = 'OPEN' WHERE id = ?", [draft.id])).rejects.toMatchObject({
+      code: "DB_CHECK_VIOLATION",
+    });
+    await expect(
+      s.db.execute("INSERT INTO document_lines (id, version_id, line_no, product_name, unit_price_paise, quantity_milli, discount_kind, gst_rate_bp) VALUES (?, ?, 1, 'X', 1, 1, 'NONE', 1800)", [
+        createUlid(),
+        createUlid(),
+      ]),
+    ).rejects.toMatchObject({ code: "DB_FOREIGN_KEY_VIOLATION" });
+
+    const finalized = await s.documents.finalize(draft.id);
+    const versionId = finalized.version.id;
+    await expect(s.db.execute("UPDATE document_versions SET notes = 'changed' WHERE id = ?", [versionId])).rejects.toMatchObject({
+      code: "DB_FAILURE",
+    });
+    await expect(s.db.execute("UPDATE document_lines SET unit_price_paise = 1 WHERE version_id = ?", [versionId])).rejects.toMatchObject({
+      code: "DB_FAILURE",
+    });
+    await expect(s.db.execute("DELETE FROM document_lines WHERE version_id = ?", [versionId])).rejects.toMatchObject({ code: "DB_FAILURE" });
+    await expect(s.db.execute("DELETE FROM documents WHERE id = ?", [draft.id])).rejects.toMatchObject({ code: "DB_FAILURE" });
+    await expect(s.db.execute("UPDATE documents SET display_number = 'X' WHERE id = ?", [draft.id])).rejects.toMatchObject({
+      code: "DB_FAILURE",
+    });
+    await expect(
+      s.db.execute(
+        "UPDATE document_sequences SET next_sequence = 1 WHERE document_type = 'QUOTATION'",
+      ),
+    ).rejects.toMatchObject({ code: "DB_FAILURE" });
+
+    const other = await s.documents.createDraft("QUOTATION", await draftFor(s, s.interCustomerId, [await cutterLine(s)]));
+    await expect(
+      s.db.execute(
+        "UPDATE documents SET status = 'FINALIZED', fiscal_year = ?, sequence_number = ?, display_number = 'QTN/other' WHERE id = ?",
+        [finalized.fiscalYear, finalized.sequenceNumber, other.id],
+      ),
+    ).rejects.toMatchObject({ code: "DB_UNIQUE_VIOLATION" });
+  });
+});
+
+describe("document lifecycle", () => {
+  it("creates, edits, finalizes and then refuses to change a quotation", async () => {
+    const s = await setup();
+    const input = await draftFor(s, s.interCustomerId, [await cutterLine(s)]);
+    expect(input.terms).toBe("Synthetic terms");
+    expect(input.documentDate).toBe("2030-04-01");
+
+    const draft = await s.documents.createDraft("QUOTATION", input);
+    expect(draft.status).toBe("DRAFT");
+    expect(draft.displayNumber).toBeNull();
+    expect(draft.version.totals?.grandTotalPaise).toBe(100_300_000);
+    expect(draft.version.taxType).toBe("INTER");
+
+    const edited = await s.documents.updateDraft(draft.id, {
+      ...input,
+      lines: [await cutterLine(s, { quantity: "2", unitPrice: "8,20,000", discountKind: "PERCENT", discountValue: "10" })],
+      advances: [{ receivedOn: "2030-04-02", amount: "2,00,000", reference: "Synthetic advance" }],
+      terms: "Edited synthetic terms",
+    });
+    const expected = calculateDocument({
+      lines: [{ quantityMilli: 2000, unitPricePaise: 82_000_000, discount: { kind: "percent", basisPoints: 1000 }, gstRateBp: 1800 }],
+      taxContext: { companyStateCode: "27", customerStateCode: "29", taxType: "INTER" },
+      advancesPaise: [20_000_000],
+    });
+    expect(edited.version.totals?.grandTotalPaise).toBe(expected.grandTotalPaise);
+    expect(edited.version.totals?.balanceDuePaise).toBe(expected.balanceDuePaise);
+    expect(edited.version.lines[0]?.amounts?.taxablePaise).toBe(expected.lines[0]?.taxablePaise);
+    expect(edited.version.terms).toBe("Edited synthetic terms");
+
+    const finalized = await s.documents.finalize(draft.id);
+    expect(finalized.status).toBe("FINALIZED");
+    expect(finalized.displayNumber).toBe("QTN/2030-31/001");
+    expect(finalized.version.isFinal).toBe(true);
+    expect(finalized.version.issuerSnapshot?.legalName).toBe("Sample Industries");
+    expect(finalized.version.customerSnapshot?.name).toBe("Sample Customer");
+    expect(finalized.version.totals?.grandTotalPaise).toBe(expected.grandTotalPaise);
+
+    await expect(s.documents.updateDraft(draft.id, input)).rejects.toMatchObject({ code: "DOCUMENT_NOT_EDITABLE" });
+    await expect(s.documents.finalize(draft.id)).rejects.toMatchObject({ code: "DOCUMENT_NOT_EDITABLE" });
+    await expect(s.documents.deleteDraft(draft.id)).rejects.toMatchObject({ code: "DOCUMENT_NOT_EDITABLE" });
+
+    const cancelled = await s.documents.cancel(draft.id, "Synthetic reason");
+    expect(cancelled.status).toBe("CANCELLED");
+    expect(cancelled.displayNumber).toBe("QTN/2030-31/001");
+    expect(cancelled.version.totals).toEqual(finalized.version.totals);
+    await expect(s.documents.cancel(draft.id, "again")).rejects.toMatchObject({ code: "DOCUMENT_CANNOT_BE_CANCELLED" });
+    await expect(s.documents.updateDraft(draft.id, input)).rejects.toMatchObject({ code: "DOCUMENT_NOT_EDITABLE" });
+    expect((await s.documents.search({ ...emptySearch(), status: "CANCELLED" })).map((row) => row.id)).toEqual([draft.id]);
+
+    expect(await actions(s.db, draft.id)).toEqual([
+      "document.created",
+      "document.lines_changed",
+      "document.terms_changed",
+      "document.advances_changed",
+      "document.updated",
+      "document.price_changed",
+      "document.number_allocated",
+      "document.finalized",
+      "document.cancelled",
+    ]);
+  });
+
+  it("deletes an unnumbered draft, and refuses to finalize without a customer or items", async () => {
+    const s = await setup();
+    const empty = await s.documents.createDraft("QUOTATION", await s.documents.newDraft("QUOTATION"));
+    await expect(s.documents.finalize(empty.id)).rejects.toSatisfy(
+      (error) =>
+        error instanceof DocumentValidationError &&
+        error.fields.some((field) => field.code === "customerRequired") &&
+        error.fields.some((field) => field.code === "noLines"),
+    );
+    expect(await count(s.db, "document_sequences")).toBe(0);
+    await s.documents.deleteDraft(empty.id);
+    await expect(s.documents.get(empty.id)).rejects.toMatchObject({ code: "DOCUMENT_NOT_FOUND" });
+    expect(await count(s.db, "document_versions")).toBe(0);
+    expect(await actions(s.db, empty.id)).toEqual(["document.created", "document.draft_deleted"]);
+  });
+
+  it("writes nothing for invalid input, and rolls back a finalization whose audit fails", async () => {
+    const s = await setup();
+    await expect(
+      s.documents.createDraft("QUOTATION", await draftFor(s, s.interCustomerId, [await cutterLine(s, { quantity: "-1" })])),
+    ).rejects.toBeInstanceOf(DocumentValidationError);
+    await expect(
+      s.documents.createDraft(
+        "QUOTATION",
+        await draftFor(s, s.interCustomerId, [await cutterLine(s, { discountKind: "FIXED", discountValue: "9,00,000" })]),
+      ),
+    ).rejects.toSatisfy((error) => error instanceof DocumentValidationError && error.fields[0]?.path === "lines.0.discount");
+    expect(await count(s.db, "documents")).toBe(0);
+    expect(await count(s.db, "document_lines")).toBe(0);
+
+    const failing = createDocumentService(s.db, {
+      clock: { ulid: createUlid, now: () => s.instant.value },
+      audit: async (tx, record) => {
+        if (record.action === "document.finalized") throw new Error("audit failed");
+        await recordAudit(tx, record);
+      },
+    });
+    const draft = await failing.createDraft("TAX_INVOICE", await draftFor(s, s.interCustomerId, [await cutterLine(s)]));
+    await expect(failing.finalize(draft.id)).rejects.toThrow("audit failed");
+    const after = await s.documents.get(draft.id);
+    expect(after.status).toBe("DRAFT");
+    expect(after.displayNumber).toBeNull();
+    expect(after.version.isFinal).toBe(false);
+    expect(await count(s.db, "document_sequences")).toBe(0);
+    expect((await s.documents.finalize(draft.id)).displayNumber).toBe("INV/2030-31/001");
+  });
+});
+
+describe("tax context", () => {
+  it("uses CGST + SGST inside the state, IGST across states, and an explicit place of supply", async () => {
+    const s = await setup();
+    const intra = await s.documents.createDraft("TAX_INVOICE", await draftFor(s, s.intraCustomerId, [await cutterLine(s)]));
+    expect(intra.version.taxType).toBe("INTRA");
+    expect(intra.version.totals).toMatchObject({ cgstPaise: 7_650_000, sgstPaise: 7_650_000, igstPaise: 0, grandTotalPaise: 100_300_000 });
+
+    const inter = await s.documents.createDraft("TAX_INVOICE", await draftFor(s, s.interCustomerId, [await cutterLine(s)]));
+    expect(inter.version.totals).toMatchObject({ cgstPaise: 0, sgstPaise: 0, igstPaise: 15_300_000 });
+
+    const overridden = await s.documents.updateDraft(inter.id, {
+      ...(await draftFor(s, s.interCustomerId, [await cutterLine(s)])),
+      placeOfSupplyStateCode: "27",
+    });
+    expect(overridden.version.taxType).toBe("INTRA");
+    expect(await actions(s.db, inter.id)).toContain("document.tax_changed");
+    const finalized = await s.documents.finalize(inter.id);
+    expect(finalized.version.placeOfSupplyStateCode).toBe("27");
+    expect(finalized.version.totals?.cgstPaise).toBe(7_650_000);
+  });
+});
+
+describe("snapshots", () => {
+  it("keeps the finalized document and its PDF payload when the company, customer and product change", async () => {
+    const s = await setup();
+    const draft = await s.documents.createDraft("PROFORMA_INVOICE", await draftFor(s, s.interCustomerId, [await cutterLine(s)]));
+    const finalized = await s.documents.finalize(draft.id);
+    const payload = await s.documents.pdfPayload(draft.id, "en");
+
+    await s.services.company.save({ ...emptyCompanyInput(), legalName: "Renamed Industries", gstin: COMPANY_GSTIN, stateCode: "27", terms: "New terms" });
+    await s.services.customers.update(s.interCustomerId, { ...emptyCustomerInput(), name: "Renamed Customer" });
+    await s.services.products.update(s.productId, { ...emptyProductInput(), name: "Renamed Cutter", gstRate: "2800", price: "9,00,000" });
+
+    const reopened = await s.documents.get(draft.id);
+    expect(reopened.version).toEqual(finalized.version);
+    expect(reopened.version.issuerSnapshot?.legalName).toBe("Sample Industries");
+    expect(reopened.version.customerSnapshot?.gstin).toBe(CUSTOMER_GSTIN_KA);
+    expect(reopened.version.lines[0]?.productName).toBe("NC Cutter");
+    expect(reopened.version.lines[0]?.unitPricePaise).toBe(85_000_000);
+    expect(reopened.version.terms).toBe("Synthetic terms");
+    expect(await s.documents.pdfPayload(draft.id, "en")).toEqual(payload);
+  });
+
+  it("captures the company and customer again at finalization, but keeps the line price chosen on the draft", async () => {
+    const s = await setup();
+    const draft = await s.documents.createDraft("QUOTATION", await draftFor(s, s.interCustomerId, [await cutterLine(s)]));
+    await s.services.company.save({ ...emptyCompanyInput(), legalName: "Updated Industries", gstin: COMPANY_GSTIN, stateCode: "27" });
+    await s.services.products.update(s.productId, { ...emptyProductInput(), name: "NC Cutter", gstRate: "1800", price: "9,00,000" });
+    const finalized = await s.documents.finalize(draft.id);
+    expect(finalized.version.issuerSnapshot?.legalName).toBe("Updated Industries");
+    expect(finalized.version.lines[0]?.unitPricePaise).toBe(85_000_000);
+    expect(finalized.version.terms).toBe("Synthetic terms");
+  });
+});
+
+describe("numbering", () => {
+  it("numbers each type separately, restarts in a new fiscal year, and never repeats under concurrency", async () => {
+    const s = await setup();
+    const make = async (type: "QUOTATION" | "PROFORMA_INVOICE", date = "2030-04-01") =>
+      s.documents.createDraft(type, await draftFor(s, s.interCustomerId, [await cutterLine(s)], { documentDate: date }));
+
+    const drafts = await Promise.all([make("QUOTATION"), make("QUOTATION"), make("QUOTATION"), make("QUOTATION"), make("QUOTATION")]);
+    const finalized = await Promise.all(drafts.map((draft) => s.documents.finalize(draft.id)));
+    expect(finalized.map((document) => document.displayNumber).sort()).toEqual([
+      "QTN/2030-31/001",
+      "QTN/2030-31/002",
+      "QTN/2030-31/003",
+      "QTN/2030-31/004",
+      "QTN/2030-31/005",
+    ]);
+
+    expect((await s.documents.finalize((await make("PROFORMA_INVOICE")).id)).displayNumber).toBe("PI/2030-31/001");
+    expect((await s.documents.finalize((await make("QUOTATION", "2031-03-31")).id)).displayNumber).toBe("QTN/2030-31/006");
+    expect((await s.documents.finalize((await make("QUOTATION", "2031-04-01")).id)).displayNumber).toBe("QTN/2031-32/001");
+
+    await s.documents.updateNumbering({ documentType: "QUOTATION", prefix: "tq", sequenceDigits: 4, nextSequence: 45 });
+    expect((await s.documents.finalize((await make("QUOTATION")).id)).displayNumber).toBe("TQ/2030-31/0045");
+    await expect(
+      s.documents.updateNumbering({ documentType: "QUOTATION", prefix: "TQ", sequenceDigits: 4, nextSequence: 10 }),
+    ).rejects.toSatisfy((error) => error instanceof DocumentValidationError && error.fields[0]?.code === "sequenceBackwards");
+    const rows = await s.documents.numbering();
+    expect(rows.find((row) => row.series.documentType === "QUOTATION")?.nextDisplayNumber).toBe("TQ/2030-31/0046");
+  });
+
+  it("allocates a gap-free sequence from the repository in one transaction", async () => {
+    const db = createMigratedDatabase();
+    const numbers = await Promise.all(
+      Array.from({ length: 20 }, () =>
+        db.transaction((tx) => createDocumentRepository(tx).allocateSequence("TAX_INVOICE", "2030-31"), { label: "test.allocate" }),
+      ),
+    );
+    expect([...numbers].sort((a, b) => a - b)).toEqual(Array.from({ length: 20 }, (_, index) => index + 1));
+  });
+});
+
+describe("conversion", () => {
+  it("converts quotation → PI → invoice as new documents and leaves each source unchanged", async () => {
+    const s = await setup();
+    const quote = await s.documents.finalize(
+      (
+        await s.documents.createDraft(
+          "QUOTATION",
+          await draftFor(s, s.interCustomerId, [await cutterLine(s, { unitPrice: "8,20,000" })], {
+            advances: [{ receivedOn: "2030-04-01", amount: "1,50,000", reference: "Synthetic" }],
+            customerReference: "PO-SYN-1",
+          }),
+        )
+      ).id,
+    );
+    const line = quote.version.lines[0];
+    if (!line) throw new Error("missing line");
+
+    const pi = await s.documents.convert(quote.id, [{ sourceLineId: line.id, quantityMilli: 1000 }]);
+    expect(pi.type).toBe("PROFORMA_INVOICE");
+    expect(pi.status).toBe("DRAFT");
+    expect(pi.id).not.toBe(quote.id);
+    expect(pi.sources.map((source) => source.id)).toEqual([quote.id]);
+    expect(pi.version.lines[0]).toMatchObject({ sourceLineId: line.id, unitPricePaise: 82_000_000, productName: "NC Cutter" });
+    expect(pi.version.customerReference).toBe("PO-SYN-1");
+    expect(pi.version.advances).toHaveLength(1);
+    const finalPi = await s.documents.finalize(pi.id);
+    expect(finalPi.displayNumber).toBe("PI/2030-31/001");
+
+    const quoteAfter = await s.documents.get(quote.id);
+    expect(quoteAfter.version).toEqual(quote.version);
+    expect(quoteAfter.status).toBe("FINALIZED");
+    expect(quoteAfter.targets.map((target) => target.id)).toEqual([pi.id]);
+
+    const piLine = finalPi.version.lines[0];
+    if (!piLine) throw new Error("missing line");
+    const invoice = await s.documents.finalize((await s.documents.convert(finalPi.id, [{ sourceLineId: piLine.id, quantityMilli: 1000 }])).id);
+    expect(invoice.type).toBe("TAX_INVOICE");
+    expect(invoice.displayNumber).toBe("INV/2030-31/001");
+    expect((await s.documents.get(finalPi.id)).version).toEqual(finalPi.version);
+    await expect(s.documents.convert(invoice.id, [{ sourceLineId: piLine.id, quantityMilli: 1 }])).rejects.toMatchObject({
+      code: "DOCUMENT_CONVERSION_INVALID",
+    });
+    expect(await actions(s.db, quote.id)).toContain("document.converted");
+  });
+
+  it("tracks partial conversions and refuses to convert more than the source quantity", async () => {
+    const s = await setup();
+    const quote = await s.documents.finalize(
+      (await s.documents.createDraft("QUOTATION", await draftFor(s, s.interCustomerId, [await cutterLine(s, { quantity: "10" })]))).id,
+    );
+    const line = quote.version.lines[0];
+    if (!line) throw new Error("missing line");
+
+    await expect(s.documents.convert(quote.id, [{ sourceLineId: line.id, quantityMilli: 11_000 }])).rejects.toSatisfy(
+      (error) => error instanceof DocumentValidationError && error.fields[0]?.code === "overConverted",
+    );
+    const first = await s.documents.convert(quote.id, [{ sourceLineId: line.id, quantityMilli: 4000 }]);
+    expect(first.version.advances).toEqual([]);
+    const second = await s.documents.convert(quote.id, [{ sourceLineId: line.id, quantityMilli: 7000 }]);
+    await s.documents.finalize(first.id);
+    await expect(s.documents.finalize(second.id)).rejects.toSatisfy(
+      (error) => error instanceof DocumentValidationError && error.fields[0]?.code === "overConverted",
+    );
+    expect((await s.documents.convertibleLines(quote.id))[0]).toMatchObject({ convertedMilli: 4000, remainingMilli: 6000 });
+
+    await s.documents.cancel(first.id, "Synthetic reason");
+    expect((await s.documents.convertibleLines(quote.id))[0]).toMatchObject({ convertedMilli: 0, remainingMilli: 10_000 });
+    expect((await s.documents.finalize(second.id)).status).toBe("FINALIZED");
+    await expect(s.documents.convert(quote.id, [{ sourceLineId: line.id, quantityMilli: 4000 }])).rejects.toBeInstanceOf(
+      DocumentValidationError,
+    );
+  });
+
+  it("refuses to convert a draft", async () => {
+    const s = await setup();
+    const draft = await s.documents.createDraft("QUOTATION", await draftFor(s, s.interCustomerId, [await cutterLine(s)]));
+    await expect(s.documents.convert(draft.id, [{ sourceLineId: createUlid(), quantityMilli: 1000 }])).rejects.toMatchObject({
+      code: "DOCUMENT_CONVERSION_INVALID",
+    });
+  });
+});
+
+describe("search", () => {
+  it("finds by number, customer, GSTIN, type, status and date range", async () => {
+    const s = await setup();
+    const quote = await s.documents.finalize(
+      (await s.documents.createDraft("QUOTATION", await draftFor(s, s.interCustomerId, [await cutterLine(s)], { documentDate: "2030-05-10" }))).id,
+    );
+    const draft = await s.documents.createDraft("TAX_INVOICE", await draftFor(s, s.intraCustomerId, [await cutterLine(s)], { documentDate: "2030-06-01" }));
+
+    const ids = async (filters: Partial<Parameters<typeof s.documents.search>[0]>) =>
+      (await s.documents.search({ ...emptySearch(), ...filters })).map((row) => row.id);
+    expect(await ids({})).toEqual([draft.id, quote.id]);
+    expect(await ids({ query: "qtn/2030" })).toEqual([quote.id]);
+    expect(await ids({ query: "abc engineering" })).toEqual([draft.id]);
+    expect(await ids({ query: CUSTOMER_GSTIN_KA.toLowerCase() })).toEqual([quote.id]);
+    expect(await ids({ type: "TAX_INVOICE" })).toEqual([draft.id]);
+    expect(await ids({ status: "FINALIZED" })).toEqual([quote.id]);
+    expect(await ids({ dateFrom: "2030-05-01", dateTo: "2030-05-31" })).toEqual([quote.id]);
+    expect(await ids({ query: "%" })).toEqual([]);
+  });
+});
+
+/** The Typst template reads these fixtures in Rust tests; the payload built here must have the same shape. */
+const pdfFixtures = import.meta.glob<unknown>("/src-tauri/pdf/fixtures/*.json", { eager: true, import: "default" });
+
+function shape(value: unknown): unknown {
+  if (Array.isArray(value)) return value.length === 0 ? [] : [shape(value[0])];
+  if (value !== null && typeof value === "object") {
+    return Object.fromEntries(
+      Object.entries(value)
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([key, item]) => [key, shape(item)]),
+    );
+  }
+  return value === null ? "nullable" : typeof value;
+}
+
+function compatible(actual: unknown, expected: unknown): boolean {
+  if (actual === "nullable" || expected === "nullable") return true;
+  if (Array.isArray(actual) && Array.isArray(expected)) {
+    return actual.length === 0 || expected.length === 0 || compatible(actual[0], expected[0]);
+  }
+  if (actual !== null && typeof actual === "object" && expected !== null && typeof expected === "object") {
+    const a = Object.keys(actual);
+    const e = Object.keys(expected);
+    return (
+      JSON.stringify(a) === JSON.stringify(e) &&
+      a.every((key) => compatible((actual as Record<string, unknown>)[key], (expected as Record<string, unknown>)[key]))
+    );
+  }
+  return actual === expected;
+}
+
+describe("PDF payload", () => {
+  it("has the shape the Typst template and its Rust fixtures expect", async () => {
+    const s = await setup();
+    const document = await s.documents.finalize(
+      (
+        await s.documents.createDraft(
+          "PROFORMA_INVOICE",
+          await draftFor(s, s.interCustomerId, [await cutterLine(s)], {
+            advances: [{ receivedOn: "2030-04-01", amount: "1,50,000", reference: "Synthetic" }],
+          }),
+        )
+      ).id,
+    );
+    const payload = await s.documents.pdfPayload(document.id, "en");
+    const fixtures = Object.values(pdfFixtures);
+    expect(fixtures).toHaveLength(2);
+    for (const fixture of fixtures) expect(compatible(shape(payload), shape(fixture))).toBe(true);
+  });
+
+  it("prints the stored totals and amount in words in English and Marathi", async () => {
+    const s = await setup();
+    const document = await s.documents.finalize(
+      (
+        await s.documents.createDraft(
+          "PROFORMA_INVOICE",
+          await draftFor(s, s.interCustomerId, [await cutterLine(s)], {
+            advances: [
+              { receivedOn: "2030-04-01", amount: "1,50,000", reference: "Synthetic 1" },
+              { receivedOn: "2030-04-05", amount: "2,50,000", reference: "Synthetic 2" },
+            ],
+          }),
+        )
+      ).id,
+    );
+    const en = await s.documents.pdfPayload(document.id, "en");
+    expect(en.title).toBe("PROFORMA INVOICE");
+    expect(en.number).toBe("PI/2030-31/001");
+    expect(en.totals).toEqual(
+      expect.arrayContaining([
+        { label: "IGST", value: "₹1,53,000.00", strong: false },
+        { label: "Grand total", value: "₹10,03,000.00", strong: true },
+        { label: "Balance payable", value: "₹6,03,000.00", strong: true },
+      ]),
+    );
+    expect(en.amountInWords.value).toBe("Rupees Ten Lakh Three Thousand Only");
+    expect(en.taxSummary.words.value).toBe("Rupees One Lakh Fifty Three Thousand Only");
+    expect(en.signatory.forCompany).toBe("For Sample Industries");
+
+    const mr = await s.documents.pdfPayload(document.id, "mr");
+    expect(mr.title).toBe("प्रोफॉर्मा इनव्हॉइस");
+    expect(mr.amountInWords.value).toBe("दहा लाख तीन हजार रुपये फक्त");
+    expect(mr.billTo.name).toBe("Sample Customer");
+    expect(mr.totals.find((row) => row.strong)?.value).toBe("₹10,03,000.00");
+
+    const draft = await s.documents.createDraft("QUOTATION", await draftFor(s, s.interCustomerId, [await cutterLine(s)]));
+    await expect(s.documents.pdfPayload(draft.id, "en")).rejects.toMatchObject({ code: "DOCUMENT_NOT_EDITABLE" });
+  });
+});

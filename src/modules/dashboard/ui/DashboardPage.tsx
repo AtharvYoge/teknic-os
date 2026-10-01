@@ -7,9 +7,9 @@ import { PageHeader } from "@/components/ui/PageHeader";
 import { Panel } from "@/components/ui/Panel";
 
 const QUICK_ACTIONS = [
-  { key: "newQuotation", to: "/quotations", icon: FileText },
-  { key: "newProforma", to: "/proforma", icon: FileClock },
-  { key: "newInvoice", to: "/invoices", icon: Receipt },
+  { key: "newQuotation", to: "/documents/new/QUOTATION", icon: FileText },
+  { key: "newProforma", to: "/documents/new/PROFORMA_INVOICE", icon: FileClock },
+  { key: "newInvoice", to: "/documents/new/TAX_INVOICE", icon: Receipt },
 ] as const;
 
 export function DashboardPage() {

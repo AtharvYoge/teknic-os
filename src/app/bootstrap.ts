@@ -3,7 +3,7 @@ import { createSqlDatabase, createTauriDriver, resetDatabaseSession, toDatabaseE
 import { AppError } from "@/core/errors";
 import { logger, setLogSink } from "@/core/logging";
 import { fileLogSink } from "@/core/logging/file-sink";
-import { getAppVersion, getStartupStatus, isTauri } from "@/core/platform";
+import { getAppVersion, getStartupStatus, isTauri, tauriPdfRenderer } from "@/core/platform";
 import { createServices, type AppServices, type RuntimeInfo } from "./services";
 
 export interface BootstrappedApp {
@@ -39,7 +39,7 @@ export async function bootstrap(i18nInstance: i18n): Promise<BootstrappedApp> {
   } catch (error) {
     throw toDatabaseError(error);
   }
-  const services = createServices(createSqlDatabase(createTauriDriver()));
+  const services = createServices(createSqlDatabase(createTauriDriver()), tauriPdfRenderer);
   await i18nInstance.changeLanguage(await services.settings.get("ui.language"));
 
   return { services, runtime: { appVersion, schemaVersion: status.schemaVersion, paths: status.paths } };

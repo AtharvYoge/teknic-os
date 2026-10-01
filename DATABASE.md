@@ -11,7 +11,8 @@ users; see `ARCHITECTURE.md` §7). Accessed by the application only through `Sql
 | `0002_company_profile.sql` | current company profile + append-only `audit_logs` | 1 ✅ |
 | `0003_customers.sql` | customer master: identity, addresses, contact, aliases | 1 ✅ |
 | `0004_products.sql` | product master: identity, aliases, current price, price history | 1 ✅ |
-| `0005_…` onward | users, documents … (design below) | 1+ |
+| `0005_documents.sql` | documents, versions, lines, advances, relations, numbering | 1 ✅ |
+| `0006_…` onward | users, vault, evidence … (design below) | 1+ |
 
 Migrations live in `src-tauri/migrations/` and are applied by the Rust host at startup. `schema_migrations` is created
 by the runner itself.
@@ -151,23 +152,39 @@ The live catalog. A finalized document will store a `ProductSnapshot` (schemaVer
 | `product_aliases` | `product_id`, `alias`, `alias_normalized` | `UNIQUE (product_id, alias_normalized)`. |
 | `product_prices` | `product_id`, `price_paise`, `effective_at`, `reason` | History only. Not edited from the screen. |
 
-### 6.5 Documents (Phases 4–7)
+### 6.5 Documents — implemented (`0005_documents.sql`)
 
-One model for every document type (decision 8). No per-type item tables.
+One model for Quotation, Proforma Invoice and Tax Invoice (decision 8). No per-type tables. The type is a column;
+another type later is a new value, not a new model. Lifecycle: `DRAFT` → `FINALIZED` → `CANCELLED`.
+
+A draft is one working version edited in place (saved explicitly, not per keystroke). It has no number.
+Finalizing, in one `BEGIN IMMEDIATE` transaction: validate, capture the issuer and customer snapshots again, run the
+calculation engine, allocate the number, write the engine's line and document amounts, set `is_final`, audit.
+A finalized version never reads `companies`, `customers` or `products`; `customer_id`/`product_id` stay only as
+references. Product details and the price used are copied onto each line when it is added (the price is not
+refreshed at finalization). A correction is a new document: finalized documents are not edited, and not deleted.
+An unnumbered draft may be deleted (audited).
 
 | Table | Key columns | Notes |
 |---|---|---|
-| `document_types` | `code` (`QUOTATION`/`PROFORMA_INVOICE`/`TAX_INVOICE`), `label_key`, `workflow`, `template_id`, flags (e.g. `allows_advances`) | Configuration as data. |
-| `number_series` | `document_type`, `fiscal_year`, `prefix`, `format`, `next_sequence` | One row per type per fiscal year. `next_sequence` can start at any value to continue existing manual numbering (decision 10). |
-| `documents` | `id`, `document_type`, `status`, `fiscal_year`, `sequence_number`, `display_number` (all nullable until allocated), `document_date`, `customer_id`, `company_id`, `current_version_id`, `language` | `UNIQUE(document_type, fiscal_year, sequence_number)`, `UNIQUE(document_type, display_number)`. |
-| `document_versions` | `id`, `document_id`, `version_no`, header fields (PO no/date, dispatch, e-way bill, place of supply, payment terms, validity), totals (`*_paise`), `issuer_snapshot` (JSON of the company details printed), `buyer_snapshot`, `created_by`, `reason` | Immutable once finalized: what was printed. |
-| `document_version_lines` | `version_id`, `line_no`, `product_id` (nullable), `description`, `technical_description`, `hsn_sac`, `quantity_milli`, `unit`, `rate_paise`, `discount_bp`/`discount_paise`, `gst_rate_bp`, `taxable_paise`, `tax_paise` | Descriptions are **copied** from the master. |
-| `document_version_charges` | `version_id`, `kind` (`PACKING_FORWARDING`, `INSTALLATION`, `FREIGHT`, …), `amount_paise` (nullable), `text` ("In your scope"), `taxable` | |
-| `document_relationships` | `from_document_id`, `to_document_id`, `kind` (`CONVERTED_TO`, `REFERENCES`) | Quotation → PI → Invoice. Conversion creates a new document + version. |
-| `payments` / `payment_allocations` | amounts in paise, `received_on`, `mode`, `reference`; allocation to documents | Advances on a PI carry over to the invoice. |
+| `document_number_series` | `document_type`, `prefix`, `sequence_digits` | Typed format per type: `PREFIX/2026-27/001`. Seeded `QTN`, `PI`, `INV` (configuration, editable in Settings). |
+| `document_sequences` | `document_type`, `fiscal_year`, `next_sequence` | Incremented only inside the finalize transaction. Can be set higher to continue a manual series (decision 10); a trigger forbids moving it back. |
+| `documents` | `id`, `document_type`, `status`, `customer_id`, `fiscal_year`, `sequence_number`, `display_number`, `current_version_id`, `cancelled_at`, `cancellation_reason` | Number columns empty exactly while `DRAFT`. `UNIQUE(document_type, fiscal_year, sequence_number)` and `UNIQUE(document_type, display_number)`. |
+| `document_versions` | dates (`document_date`, `valid_until`, `due_date`), `payment_terms`, `customer_reference` (+ date), `internal_reference`, `place_of_supply_state_code`, `company_state_code`, `tax_type`, `customer_name`/`customer_gstin` (search copies), `issuer_snapshot`, `customer_snapshot` (JSON), `terms`, `declaration`, `notes`, `jurisdiction`, totals `*_paise`, `rounding_adjustment_paise`, `is_final`, `finalized_at` | CHECKs keep the totals consistent (taxable = subtotal − discount, tax = CGST + SGST + IGST, grand = taxable + tax + round-off, balance = grand − advances). A final version must have its snapshots and totals. |
+| `document_lines` | `line_no`, `product_id`, `source_line_id`, `product_name`, `description`, `hsn_sac`, `unit`, `gst_rate_bp`, `approved_price_paise`, `unit_price_paise`, `quantity_milli`, discount (`NONE`/`PERCENT` bp/`FIXED` paise), engine amounts | `unit_price_paise` may differ from `approved_price_paise` (document override, audited); the product master is not changed. |
+| `document_advances` | `sort_order`, `received_on`, `amount_paise`, `reference` | Several per document. Commercial tracking only, not a ledger. The engine rejects advances above the grand total. |
+| `document_relations` | `source_document_id`, `target_document_id`, `kind` (`CONVERTED_TO`) | Quotation → PI → Invoice. The types are read from `documents`. |
 
-Finalized-version protection: triggers raise on `UPDATE`/`DELETE` of lines/charges/versions of a finalized version,
-in addition to service-layer checks.
+Conversion creates a new draft document of the next type and never changes the source. Each copied line keeps
+`source_line_id`; finalized, non-cancelled documents may not take more than a source line's quantity in total
+(checked when converting and again when finalizing). Cancelling a converted document releases its quantity.
+
+Protection: triggers reject `UPDATE`/`DELETE` of a finalized version and any insert, update or delete of its lines
+and advances; a finalized document can only become `CANCELLED`, and neither a finalized nor a cancelled document
+can be deleted. These are in addition to the service checks.
+
+Not built yet (not required by anything established in the repository): extra charges (packing, freight),
+dispatch and e-way bill fields, reverse charge, e-invoicing/IRN, payments ledger.
 
 ### 6.6 Vault, evidence, search (Phases 8–9)
 

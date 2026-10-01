@@ -1,0 +1,263 @@
+import type { GstStateCode } from "@/core/india";
+import type { Discount, TaxType } from "@/core/money";
+import type { DOCUMENT_TYPES, IssuerSnapshot } from "@/modules/company";
+import type { CustomerSnapshot } from "@/modules/customers";
+
+/**
+ * One document model for Quotation, Proforma Invoice and Tax Invoice.
+ *
+ * A draft is editable. Finalizing seals its version: the issuer and customer snapshots are captured
+ * again at that moment, the calculation engine's result is stored, and a number is allocated.
+ * A finalized version never reads companies, customers or products again.
+ *
+ * Line product details (name, HSN/SAC, unit, GST rate, approved price) are copied from a
+ * ProductSnapshot when the line is added. `unitPricePaise` is the price the document uses;
+ * it may differ from `approvedPricePaise` (a document-level override). The product master is not
+ * changed by a document.
+ */
+
+/** The same three types the company profile keeps default terms for. */
+export type DocumentType = (typeof DOCUMENT_TYPES)[number];
+
+export const DOCUMENT_STATUSES = ["DRAFT", "FINALIZED", "CANCELLED"] as const;
+export type DocumentStatus = (typeof DOCUMENT_STATUSES)[number];
+
+export const DISCOUNT_KINDS = ["NONE", "PERCENT", "FIXED"] as const;
+export type DiscountKind = (typeof DISCOUNT_KINDS)[number];
+
+export const MAX_LINES = 500;
+export const MAX_ADVANCES = 50;
+
+export interface DraftLineInput {
+  productId: string | null;
+  /** Set when the line was copied from a finalized source document during conversion. */
+  sourceLineId: string | null;
+  productName: string;
+  description: string | null;
+  hsnSac: string | null;
+  unit: string | null;
+  approvedPricePaise: number | null;
+  gstRateBp: number | null;
+  /** Decimal text, up to 3 places ("1", "0.5"). */
+  quantity: string;
+  /** Rupees as typed. */
+  unitPrice: string;
+  discountKind: DiscountKind;
+  /** Percent for PERCENT, rupees for FIXED, ignored for NONE. */
+  discountValue: string;
+}
+
+export interface DraftAdvanceInput {
+  receivedOn: string;
+  amount: string;
+  reference: string;
+}
+
+export interface DocumentDraftInput {
+  customerId: string | null;
+  documentDate: string;
+  validUntil: string;
+  dueDate: string;
+  paymentTerms: string;
+  customerReference: string;
+  customerReferenceDate: string;
+  internalReference: string;
+  /** "" means the customer's GST state. */
+  placeOfSupplyStateCode: string;
+  terms: string;
+  declaration: string;
+  notes: string;
+  jurisdiction: string;
+  /** Explicit round-off in rupees, may be negative. "" is none. */
+  roundingAdjustment: string;
+  lines: readonly DraftLineInput[];
+  advances: readonly DraftAdvanceInput[];
+}
+
+export interface NormalizedLine {
+  productId: string | null;
+  sourceLineId: string | null;
+  productName: string;
+  description: string | null;
+  hsnSac: string | null;
+  unit: string | null;
+  approvedPricePaise: number | null;
+  gstRateBp: number;
+  quantityMilli: number;
+  unitPricePaise: number;
+  discount: Discount;
+}
+
+export interface NormalizedAdvance {
+  receivedOn: string;
+  amountPaise: number;
+  reference: string | null;
+}
+
+export interface NormalizedDraft {
+  customerId: string | null;
+  documentDate: string;
+  validUntil: string | null;
+  dueDate: string | null;
+  paymentTerms: string | null;
+  customerReference: string | null;
+  customerReferenceDate: string | null;
+  internalReference: string | null;
+  placeOfSupplyStateCode: GstStateCode | null;
+  terms: string | null;
+  declaration: string | null;
+  notes: string | null;
+  jurisdiction: string | null;
+  roundingAdjustmentPaise: number;
+  lines: readonly NormalizedLine[];
+  advances: readonly NormalizedAdvance[];
+}
+
+export interface LineAmounts {
+  grossPaise: number;
+  discountPaise: number;
+  taxablePaise: number;
+  cgstPaise: number;
+  sgstPaise: number;
+  igstPaise: number;
+  taxPaise: number;
+  lineTotalPaise: number;
+}
+
+export interface DocumentLine extends NormalizedLine {
+  id: string;
+  lineNo: number;
+  /** Engine result for this line. Null on a draft that cannot be calculated yet. */
+  amounts: LineAmounts | null;
+}
+
+export interface DocumentAdvance extends NormalizedAdvance {
+  id: string;
+  sortOrder: number;
+}
+
+export interface DocumentTotals {
+  subtotalPaise: number;
+  discountPaise: number;
+  taxablePaise: number;
+  cgstPaise: number;
+  sgstPaise: number;
+  igstPaise: number;
+  totalTaxPaise: number;
+  roundingAdjustmentPaise: number;
+  grandTotalPaise: number;
+  totalAdvancePaise: number;
+  balanceDuePaise: number;
+}
+
+export interface DocumentVersion {
+  id: string;
+  versionNo: number;
+  isFinal: boolean;
+  documentDate: string;
+  validUntil: string | null;
+  dueDate: string | null;
+  paymentTerms: string | null;
+  customerReference: string | null;
+  customerReferenceDate: string | null;
+  internalReference: string | null;
+  placeOfSupplyStateCode: GstStateCode | null;
+  companyStateCode: GstStateCode | null;
+  taxType: TaxType | null;
+  customerName: string | null;
+  customerGstin: string | null;
+  issuerSnapshot: IssuerSnapshot | null;
+  customerSnapshot: CustomerSnapshot | null;
+  terms: string | null;
+  declaration: string | null;
+  notes: string | null;
+  jurisdiction: string | null;
+  roundingAdjustmentPaise: number;
+  totals: DocumentTotals | null;
+  finalizedAt: string | null;
+  lines: readonly DocumentLine[];
+  advances: readonly DocumentAdvance[];
+}
+
+export interface RelatedDocument {
+  id: string;
+  type: DocumentType;
+  status: DocumentStatus;
+  displayNumber: string | null;
+}
+
+export interface CommercialDocument {
+  id: string;
+  type: DocumentType;
+  status: DocumentStatus;
+  customerId: string | null;
+  fiscalYear: string | null;
+  sequenceNumber: number | null;
+  displayNumber: string | null;
+  cancelledAt: string | null;
+  cancellationReason: string | null;
+  createdAt: string;
+  updatedAt: string;
+  version: DocumentVersion;
+  /** Documents this one was converted from. */
+  sources: readonly RelatedDocument[];
+  /** Documents converted from this one. */
+  targets: readonly RelatedDocument[];
+}
+
+export interface DocumentListItem {
+  id: string;
+  type: DocumentType;
+  status: DocumentStatus;
+  displayNumber: string | null;
+  documentDate: string;
+  customerName: string | null;
+  customerGstin: string | null;
+  grandTotalPaise: number | null;
+}
+
+export interface DocumentSearch {
+  query: string;
+  type: DocumentType | null;
+  status: DocumentStatus | null;
+  /** Inclusive calendar dates, "" for no bound. */
+  dateFrom: string;
+  dateTo: string;
+}
+
+/** A finalized source line and how much of it is still available to convert. */
+export interface ConvertibleLine {
+  line: DocumentLine;
+  convertedMilli: number;
+  remainingMilli: number;
+}
+
+export interface ConversionSelection {
+  sourceLineId: string;
+  quantityMilli: number;
+}
+
+export function emptySearch(): DocumentSearch {
+  return { query: "", type: null, status: null, dateFrom: "", dateTo: "" };
+}
+
+export function emptyDraftInput(documentDate: string): DocumentDraftInput {
+  return {
+    customerId: null,
+    documentDate,
+    validUntil: "",
+    dueDate: "",
+    paymentTerms: "",
+    customerReference: "",
+    customerReferenceDate: "",
+    internalReference: "",
+    placeOfSupplyStateCode: "",
+    terms: "",
+    declaration: "",
+    notes: "",
+    jurisdiction: "",
+    roundingAdjustment: "",
+    lines: [],
+    advances: [],
+  };
+}

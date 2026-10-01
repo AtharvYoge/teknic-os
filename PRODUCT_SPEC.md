@@ -32,9 +32,9 @@ The AI is optional. Every document can be created and edited manually with the s
 | 2 | AI Copilot | Conversation on the left, live document preview on the right. Structured commands only. |
 | 3 | Customers | Master with GSTIN, addresses, contacts, aliases. Fuzzy resolution that shows the chosen customer when ambiguous. |
 | 4 | Machines / Products | Canonical name, aliases, description, technical description, HSN/SAC, GST rate, unit, **approved price**, price history, active flag. |
-| 5 | Quotations | Draft → Review → Approved → Finalized. |
-| 6 | Proforma Invoices | Draft → Review → Approved → Finalized. Advances recorded against the PI. |
-| 7 | Tax Invoices | Draft → Review → Finalized. Immutable after finalization; corrections by explicit workflow. |
+| 5 | Quotations | `DRAFT` → `FINALIZED` → `CANCELLED`. Review and Approved are not separate statuses. |
+| 6 | Proforma Invoices | Same lifecycle. Advances recorded against the document. Quotation converts into a PI. |
+| 7 | Tax Invoices | Same lifecycle. Immutable after finalization. A correction is a new document. A PI converts into a tax invoice. |
 | 8 | Document History | Versions and relationships (Quotation → PI → Invoice → Payment). |
 | 9 | Document Vault | All generated and imported documents: search, filter, preview, open original, extracted data, related documents. |
 | 10 | Search | Exact ("PI-0001"), keyword, structured ("quotations above 10 lakh"), semantic (later in V1). |
@@ -58,8 +58,8 @@ e-invoicing/IRN integration, accounting ledger export. The architecture must not
    (overridable per document, audited). Rates come from the product / configuration, not from the AI.
 4. **Numbering.** Configurable prefix, padding and reset rule per document type. Numbers are allocated
    atomically; duplicates are impossible.
-5. **Immutability.** Finalized documents cannot be silently edited. A change creates a revision (quotation/PI) or
-   requires an explicit correction (invoice).
+5. **Immutability.** A finalized document cannot be edited or deleted. Cancelling it keeps its number. A correction
+   is a new document. An unnumbered draft can be deleted.
 6. **Import safety.** Imported originals are never deleted, moved, renamed or overwritten. Source path and SHA-256
    hash are always kept. Low-confidence extracted values are flagged and never treated as authoritative.
 7. **Confirmation only when it matters.** Confirm: delete, finalize, change approved price, change document number,

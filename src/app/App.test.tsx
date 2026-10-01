@@ -61,9 +61,7 @@ describe("App shell", () => {
     expect(labels).toEqual([
       "Dashboard",
       "Teknic AI",
-      "Quotations",
-      "Proforma Invoices",
-      "Tax Invoices",
+      "Documents",
       "Customers",
       "Machines & Products",
       "Document Vault",
@@ -95,8 +93,8 @@ describe("App shell", () => {
   });
 
   it("shows an honest placeholder for areas that are not built yet", async () => {
-    await renderApp("/quotations");
-    expect(screen.getByRole("heading", { level: 1, name: "Quotations" })).toBeInTheDocument();
+    await renderApp("/vault");
+    expect(screen.getByRole("heading", { level: 1, name: "Document Vault" })).toBeInTheDocument();
     expect(screen.getByText("This area is being built")).toBeInTheDocument();
   });
 });

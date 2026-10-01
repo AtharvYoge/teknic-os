@@ -2,6 +2,7 @@ import type { SqlDatabase } from "@/core/database";
 import type { AppPaths } from "@/core/platform";
 import { createCompanyService, type CompanyService } from "@/modules/company";
 import { createCustomerService, type CustomerService } from "@/modules/customers";
+import { createDocumentService, type DocumentService, type PdfRenderer } from "@/modules/documents";
 import { createProductService, type ProductService } from "@/modules/products";
 import { createSettingsService, type SettingsService } from "@/modules/settings";
 
@@ -11,14 +12,17 @@ export interface AppServices {
   company: CompanyService;
   customers: CustomerService;
   products: ProductService;
+  documents: DocumentService;
 }
 
-export function createServices(db: SqlDatabase): AppServices {
+/** `pdfRenderer` is the Rust host's Typst renderer in the app; tests use a fake or none. */
+export function createServices(db: SqlDatabase, pdfRenderer?: PdfRenderer): AppServices {
   return {
     settings: createSettingsService(db),
     company: createCompanyService(db),
     customers: createCustomerService(db),
     products: createProductService(db),
+    documents: createDocumentService(db, {}, pdfRenderer),
   };
 }
 

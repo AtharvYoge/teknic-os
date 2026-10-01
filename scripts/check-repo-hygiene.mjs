@@ -32,7 +32,7 @@ const SUSPICIOUS_TEXT = [
 ];
 
 // Generated or binary files that cannot carry hand-written data.
-const SKIP_CONTENT = /(^|\/)(pnpm-lock\.yaml|Cargo\.lock)$|\.(png|ico|icns|jpg|jpeg|gif|webp|woff2?)$/i;
+const SKIP_CONTENT = /(^|\/)(pnpm-lock\.yaml|Cargo\.lock)$|\.(png|ico|icns|jpg|jpeg|gif|webp|woff2?|ttf|otf)$/i;
 
 const files = execFileSync("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard"], {
   encoding: "utf8",

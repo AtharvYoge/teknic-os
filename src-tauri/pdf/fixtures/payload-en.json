@@ -1,0 +1,88 @@
+{
+  "language": "en",
+  "documentId": "01ARZ3NDEKTSV4RRFFQ69G5FD0",
+  "finalizedAt": "2030-04-01T04:30:00.000Z",
+  "title": "PROFORMA INVOICE",
+  "number": "PI/2030-31/001",
+  "date": "01/04/2030",
+  "cancelled": null,
+  "issuer": {
+    "name": "Sample Industries",
+    "tradeName": null,
+    "tagline": "Synthetic tagline",
+    "lines": ["Plot 1, Synthetic Estate", "Pune - 411000", "Maharashtra (27)", "Email: accounts@example.com"],
+    "hasLogo": false
+  },
+  "billTo": { "heading": "Bill to", "name": "Sample Customer", "lines": ["Plot 2", "Bengaluru - 560000", "Karnataka (29)"] },
+  "shipTo": { "heading": "Ship to", "name": "Sample Customer", "lines": ["Plot 2", "Bengaluru - 560000", "Karnataka (29)"] },
+  "meta": [
+    { "label": "No.", "value": "PI/2030-31/001" },
+    { "label": "Date", "value": "01/04/2030" },
+    { "label": "Place of supply", "value": "Karnataka (29)" }
+  ],
+  "columns": {
+    "no": "Sr.",
+    "description": "Description",
+    "hsn": "HSN/SAC",
+    "quantity": "Qty",
+    "unit": "Unit",
+    "rate": "Rate",
+    "discount": "Discount",
+    "taxable": "Taxable value",
+    "gst": "GST",
+    "amount": "Amount"
+  },
+  "lines": [
+    {
+      "no": "1",
+      "name": "NC Cutter",
+      "description": "Synthetic machine description",
+      "hsn": "0000",
+      "quantity": "1",
+      "unit": "Nos",
+      "rate": "₹8,50,000.00",
+      "discount": "",
+      "taxable": "₹8,50,000.00",
+      "gst": "18%",
+      "amount": "₹10,03,000.00"
+    }
+  ],
+  "totals": [
+    { "label": "Total", "value": "₹8,50,000.00", "strong": false },
+    { "label": "Taxable value", "value": "₹8,50,000.00", "strong": false },
+    { "label": "IGST", "value": "₹1,53,000.00", "strong": false },
+    { "label": "Grand total", "value": "₹10,03,000.00", "strong": true },
+    { "label": "Advance received", "value": "₹4,00,000.00", "strong": false },
+    { "label": "Balance payable", "value": "₹6,03,000.00", "strong": true }
+  ],
+  "amountInWords": { "label": "Amount chargeable (in words)", "value": "Rupees Ten Lakh Three Thousand Only" },
+  "taxSummary": {
+    "title": "Tax summary by HSN/SAC",
+    "headers": ["HSN/SAC", "Taxable value", "Rate", "IGST", "Tax amount"],
+    "rows": [["0000", "₹8,50,000.00", "18%", "₹1,53,000.00", "₹1,53,000.00"]],
+    "words": { "label": "Tax amount (in words)", "value": "Rupees One Lakh Fifty Three Thousand Only" }
+  },
+  "advances": {
+    "title": "Advances",
+    "headers": ["Date", "Reference", "Amount"],
+    "rows": [
+      ["01/04/2030", "Synthetic 1", "₹1,50,000.00"],
+      ["05/04/2030", "Synthetic 2", "₹2,50,000.00"]
+    ]
+  },
+  "sections": [
+    { "title": "Terms and conditions", "text": "1. Synthetic term one.\n2. Synthetic term two." },
+    { "title": "Jurisdiction", "text": "Pune" }
+  ],
+  "bank": {
+    "title": "Bank details",
+    "rows": [
+      { "label": "Bank", "value": "Sample Bank, Pune" },
+      { "label": "Account name", "value": "Sample Industries" },
+      { "label": "Account number", "value": "000000000000" },
+      { "label": "IFSC", "value": "SYNTHETIC" }
+    ]
+  },
+  "signatory": { "forCompany": "For Sample Industries", "name": "Sample Signatory", "designation": "Director", "label": "Authorised signatory" },
+  "footer": "E. & O.E."
+}

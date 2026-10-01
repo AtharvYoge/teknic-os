@@ -9,13 +9,13 @@ Each phase ends with: **implement → test → run → verify → document**. We
 |---|---|---|---|
 | 0 | Architecture + repository setup | Docs; Tauri + React + strict TS; SQLite bridge; migration runner; i18n; shell UI; tests green; app launches | ✅ Done |
 | 0.1 | Foundation corrections (B1–B10) | SQLite hardening; Rust-owned SQL migrations with integrity check + pre-migration backup; unit-of-work transactions with watchdogs; row mapping; type-aware lint; error boundary; central formatting; shared data root; Windows CI | ✅ Done locally — Windows CI run pending first push |
-| 1 | Business core, first document workflow | Company profile first, then customers, products, calculation, quotation, PDF | ⏳ In progress — company, customers, products and the calculation engine done |
+| 1 | Business core, first document workflow | Company profile first, then customers, products, calculation, quotation, PDF | ⏳ In progress — company, customers, products, calculation, documents and PDF done locally; users and permissions remain |
 | 2 | Customer / product master | CRUD with validation; aliases; approved prices with history; name resolution service with ambiguity reporting; paginated lists | |
-| 3 | Calculation engine | Money (paise), rounding, GST regimes, advances/balance; synthetic reference fixture passes | ✅ Done locally — pure engine in `src/core/money`; charges, HSN summary and amount in words wait for documents |
-| 4 | Quotation | Document core (documents → versions → lines), document types as data, workflow, FY numbering with continuation, draft editor, finalize protection | |
-| 5 | Proforma Invoice | Advances, conversion Quotation → PI, relationships | |
-| 6 | Tax Invoice | Conversion PI → Invoice, correction workflow, place of supply | |
-| 7 | PDF template engine | Engine chosen by the Typst vs WebView2 proof of concept; bundled Devanagari fonts; reference PI layout reproduced; preview = PDF; generated files stored in vault | |
+| 3 | Calculation engine | Money (paise), rounding, GST regimes, advances/balance; synthetic reference fixture passes | ✅ Done locally — `src/core/money`, HSN summary, amount in words |
+| 4 | Quotation | Document core (documents → versions → lines), document types as data, workflow, FY numbering with continuation, draft editor, finalize protection | ✅ Done locally with phases 5–7 as one document model (`0005_documents.sql`) |
+| 5 | Proforma Invoice | Advances, conversion Quotation → PI, relationships | ✅ Done locally — advances, Quotation → PI, partial quantities |
+| 6 | Tax Invoice | Conversion PI → Invoice, correction workflow, place of supply | ✅ Done locally — PI → invoice, cancel (a correction is a new document), place of supply |
+| 7 | PDF template engine | Engine chosen by the Typst vs WebView2 proof of concept; bundled Devanagari fonts; reference PI layout reproduced; preview = PDF; generated files stored in vault | ✅ Done locally — embedded Typst, bundled Noto fonts, files under `generated/` |
 | 8 | Document Vault + historical evidence | Folder scan, hashing, dedupe, text extraction, OCR adapter, classification, evidence model with field confidence, explicit approval, review UI | |
 | 9 | Search | Tokenizer chosen by trigram prototype + Marathi search tests; exact / keyword / structured filters; source-linked results | |
 | 10 | AI Copilot | Provider calls in the Rust host (keys never in the webview), command schema, resolver, confirmations, live preview, cited answers, graceful offline | |
@@ -69,18 +69,19 @@ the manual checklist (two Windows users see the same data; language persists; re
 
 ## Phase 1 — in progress
 
-Company profile (step 1), the customer master (step 2) and the machine/product master (step 3) are in place.
-Customers use migration `0003_customers`. Products use migration `0004_products`: canonical name, per-product
-aliases, optional HSN/SAC, a default GST rate in basis points, and an approved price in paise. Changing that
-price writes `product_prices` and the audit row in the same transaction. `toCustomerSnapshot` and
-`toProductSnapshot` exist for a future document; no document version is written yet. The financial engine in
-`src/core/money` calculates lines, GST (CGST+SGST or IGST), an explicit rounding adjustment, and advances.
-UI, AI, PDF and repositories must use that result instead of calculating totals themselves. Still to do before
-this phase is finished: users and the Owner/Staff permission map, the quotation workflow and the PDF proof of
-concept. No company, customer or product data is seeded.
+Company profile, the customer master, the machine/product master, the calculation engine, and the document
+system are in place. Customers use migration `0003_customers`. Products use migration `0004_products`.
+Documents use migration `0005_documents`: one model for Quotation, Proforma Invoice and Tax Invoice
+(`DATABASE.md` §6.5, `ARCHITECTURE.md` §9.2–9.3, §9.7). A draft is edited in place and has no number.
+Finalizing captures the issuer and customer again, runs `calculateDocument()`, and allocates the fiscal-year
+number in the same transaction. Lifecycle is `DRAFT` → `FINALIZED` → `CANCELLED`. A finalized document is not
+edited; cancelling it keeps the number. Quotation → PI → Tax Invoice copies lines and allows a partial quantity.
+PDFs are rendered by embedded Typst from the stored finalized version only, after that transaction commits, into
+`generated/`. Still to do before this phase is finished: users and the Owner/Staff permission map. No company,
+customer or product data is seeded.
 
-Spikes scheduled before the phases that depend on them: PDF proof of concept (Typst vs WebView2, before Phase 7);
-trigram tokenizer with Marathi search tests (before Phase 9).
+The PDF engine is Typst (decision 14), not a WebView2 print spike. The trigram tokenizer spike remains before
+Phase 9.
 
 ## Reference fixture (for Phase 3+)
 

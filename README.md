@@ -72,7 +72,7 @@ and sync tools can corrupt a live database. Use those locations for backups only
 
 ```
 src/            React + TypeScript application (domain, services, UI) — see ARCHITECTURE.md §4
-src-tauri/      Rust desktop host (SQLite connection + hardening, migrations, filesystem, logging)
+src-tauri/      Rust desktop host (SQLite connection + hardening, migrations, filesystem, logging, Typst PDF)
   migrations/   Plain SQL schema migrations, applied at startup before the window opens
 ```
 
@@ -97,6 +97,8 @@ Every dependency must earn its place.
 | `rusqlite` (`bundled`, `backup`, `hooks`, `limits`) | SQLite with a known, bundled version; online backup API (pre-migration backups); authorizer and limits (webview connection hardening) |
 | `serde`, `serde_json` | IPC serialization |
 | `thiserror`, `log` | Error types and logging |
+| `typst`, `typst-pdf`, `typst-layout` 0.15.1 | Deterministic document PDFs inside the app, with no system fonts and no clock |
+| `base64` | Decode the logo stored on the finalized issuer snapshot into the PDF |
 | dev: `tempfile` | Isolated folders in Rust tests |
 
 Tauri npm packages and Rust crates must share the same major.minor version (`tauri` 2.11 ↔ `@tauri-apps/api`

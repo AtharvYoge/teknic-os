@@ -134,7 +134,7 @@ src/
     audit/                Audit writer used inside the caller's transaction (viewer UI still planned)
     customers/            Customer master (canonical name, aliases, billing/shipping, contact). Snapshot helper, no document version yet
     products/             Machine/product master (canonical name, aliases, HSN, GST rate, approved price + history). Snapshot helper, no document version yet
-    documents/ (planned)  Shared document core: versions, lines, totals, workflow, numbering, relationships
+    documents/            One document model (Quotation, PI, Tax Invoice): drafts, finalization, numbering, conversion, PDF payload
     evidence/  (planned)  Imported historical documents as unverified evidence + review/approval
     vault/, search/, ai/  (planned)
   i18n/                   i18next setup, typed resources (en, mr)
@@ -306,7 +306,7 @@ Nothing company-specific (names, GSTIN, prices, bank details) is in source. Test
 
 ---
 
-## 9. Planned subsystems (design, not yet built)
+## 9. Subsystems
 
 ### 9.1 Calculation engine — implemented (`src/core/money`)
 
@@ -317,28 +317,38 @@ cannot drift. CGST and SGST are one line tax split in half, with an odd paise on
 the company and customer GST state codes differ. A percentage discount is taken from the gross line. A rounding
 adjustment is added only when the caller passes `roundingAdjustmentPaise`; the engine never invents one. Advances
 are a list of paise amounts subtracted from the grand total. Reference fixture: synthetic SYN-PI-0001
-(`DEVELOPMENT_PLAN.md`). Amount in words and an HSN tax summary are not a second calculator: they can be derived
-later from this result. No document tables are written here.
+(`DEVELOPMENT_PLAN.md`). Amount in words (`core/format/amount-in-words`) and the HSN tax summary
+(`core/money/hsn-summary`) spell or sum this result; they do not calculate tax again. No document tables are
+written here.
 
-### 9.2 Document model (decision 8)
-One model for every financial document: `documents` → `document_versions` → `document_version_lines`
-(+ `document_version_charges`). There are **no** per-type item tables. The document type (Quotation, PI, Invoice) is
-data/configuration: number series, allowed workflow transitions, template, sections. Editing a finalized quotation/PI
-creates a new version; converting Quotation → PI → Invoice creates a **new document** whose first version copies the
-source lines, linked by `document_relationships`. Finalized versions are protected by the service layer and triggers.
+### 9.2 Document model (decision 8) — implemented (`DATABASE.md` §6.5)
+One model for every financial document: `documents` → `document_versions` → `document_lines`
+(+ `document_advances`, `document_relations`). There are **no** per-type tables; the type is a column, and the one
+editor and one PDF template adapt their sections to it. Lifecycle `DRAFT` → `FINALIZED` → `CANCELLED`. A finalized
+document is never edited; a correction is a new document. Converting Quotation → PI → Invoice creates a **new
+document** whose lines are copied with `source_line_id` (partial conversion, never above the source quantity).
+Totals come only from `calculateDocument()` (§9.1) and are stored on the version.
 
-### 9.3 Numbering (decision 10)
-Each numbered document stores `fiscal_year` (e.g. `2026-27`), `sequence_number` and the printed `display_number`.
-`number_series` per document type holds the prefix/format and per-fiscal-year next sequence; the series can **start
-from any number** to continue the existing manual numbering. Allocation happens inside the finalize transaction;
+Snapshots: the issuer (`toIssuerSnapshot`) and customer (`toCustomerSnapshot`) are captured again when the draft is
+finalized, so a draft finalized later prints the details current at finalization. Each line copies the product
+snapshot and the chosen price when it is added; that price is not refreshed. Terms are copied from the company
+defaults when the draft is created and stay editable until finalization. Place of supply is the customer's GST
+state unless the draft sets another state (audited); same state as the company → CGST + SGST, otherwise IGST.
+
+### 9.3 Numbering (decision 10) — implemented
+Each numbered document stores `fiscal_year` (e.g. `2026-27`, from the document's business date in India,
+`core/india/business-date.ts`, never the UTC date), `sequence_number` and the printed `display_number`.
+`document_number_series` holds the typed prefix and digits per type; `document_sequences` holds the next number per
+type and fiscal year and can be raised to continue manual numbering. Allocation happens only inside the finalize
+transaction (`BEGIN IMMEDIATE` serializes writers, including two app instances; tested with two connections).
 `UNIQUE(document_type, fiscal_year, sequence_number)` and `UNIQUE(document_type, display_number)` are the last line
-of defence.
+of defence. A cancelled document keeps its number; numbers are never reused.
 
 ### 9.4 Company profile and snapshots (decision 11)
 Typed tables (`companies`, `company_addresses`, `company_bank_accounts`, `company_contacts`,
 `company_document_defaults`) hold the profile **as it is today**. `toIssuerSnapshot()` returns a detached,
 versioned copy (`schemaVersion: 1`) of the details that would be printed, including the logo bytes. A finalized
-document version will store that JSON and render from it, never from the live tables.
+document version stores that JSON and the PDF renders from it, never from the live tables.
 
 ### 9.5 Audit (decision 12)
 `recordAudit(tx, …)` inserts into `audit_logs` inside the same transaction as the business change. Company saves
@@ -349,11 +359,18 @@ do this. No asynchronous events are a source of truth. `audit_logs` is append-on
 Two roles, **Owner** and **Staff**, stored on `users.role`. What each may do is a permission map in code
 (`core/permissions`), checked by services at financial authorization points (finalize, approve price, change tax…).
 
-### 9.7 Templates & PDF (decision 14)
-Not chosen yet. A proof of concept will compare **Typst** and **WebView2 printing** on: English, Marathi and
-mixed text with bundled Devanagari fonts, A4 layout, long tables with page breaks and repeated headers, amount in
-words, logo, signature image, output on Windows, and visual consistency between preview and PDF. PDF rendering will
-run outside any database transaction.
+### 9.7 Templates & PDF (decision 14) — Typst, implemented
+**Typst**, embedded as Rust crates (`typst`, `typst-pdf`, `typst-layout`), not WebView2 printing. The template
+(`src-tauri/pdf/document.typ`) and fonts (`src-tauri/fonts/`: Noto Sans and Noto Sans Devanagari, SIL OFL) are
+compiled into the binary. The Typst world has no file system, no system fonts and no clock; the PDF identifier and
+date come from the document id and `finalized_at`, so the same finalized version renders to the same bytes on any
+machine (tested). One template serves all three types; repeated table headers and page breaks are Typst's.
+
+Flow: the documents service builds a `PdfPayload` from the **stored finalized version only** (formatted strings:
+money via `core/format`, amount in words, HSN summary summed by `core/money`) → the `render_document_pdf` command
+lays it out and writes `generated/<number>.pdf` through a temporary file. This runs after the finalize transaction,
+never inside one. The template does no arithmetic and reads nothing live. `open_generated_pdf` opens only files
+under `generated/`.
 
 ### 9.8 Historical documents as evidence (decision 9)
 Imported documents never enter `documents`. They live in an evidence model (`evidence_documents`,

@@ -5,6 +5,7 @@ mod commands;
 mod database;
 mod error;
 mod filesystem;
+mod pdf;
 mod startup;
 mod time;
 
@@ -82,6 +83,8 @@ pub fn run() {
             commands::db::db_select,
             commands::db::db_execute,
             commands::db::db_reset_session,
+            commands::pdf::render_document_pdf,
+            commands::pdf::open_generated_pdf,
         ])
         .run(tauri::generate_context!())
         .expect("failed to start TEKNIC OS");
