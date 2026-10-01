@@ -218,6 +218,35 @@ describe("Document screens", () => {
     expect(await screen.findByText("No documents yet.")).toBeInTheDocument();
   });
 
+  it("shows the editor, validation, summary and list in Marathi with Western numerals", async () => {
+    await renderDocuments();
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("radio", { name: "मराठी" }));
+    expect(await screen.findByRole("heading", { level: 1, name: "दस्तऐवज" })).toBeInTheDocument();
+    expect(screen.getByText("अजून कोणताही दस्तऐवज नाही.")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "नवीन कोटेशन" })).toBeInTheDocument();
+
+    await user.click(screen.getByRole("link", { name: "नवीन कोटेशन" }));
+    expect(await screen.findByRole("heading", { level: 1, name: "नवीन कोटेशन" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "मसुदा जतन करा" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "मसुदा जतन करा" }));
+    expect(await screen.findByRole("status")).toHaveTextContent("मसुदा जतन झाला");
+    await user.click(screen.getByRole("button", { name: "अंतिम करा" }));
+    await user.click(screen.getByRole("button", { name: "अंतिम करणे निश्चित करा" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("ग्राहक निवडा.");
+    expect(alert).toHaveTextContent("किमान एक वस्तू जोडा.");
+
+    await user.type(screen.getByRole("searchbox", { name: "ग्राहक शोधा" }), "Sample");
+    await user.click(await screen.findByRole("button", { name: "निवडा Sample Customer" }));
+    expect(await screen.findByText("Sample Customer")).toBeInTheDocument();
+    await user.type(screen.getByRole("searchbox", { name: "नाव, इतर नाव किंवा HSN/SAC ने मशीन शोधा" }), "NC");
+    await user.click(await screen.findByRole("button", { name: "जोडा NC Cutter" }));
+    expect(await screen.findByText("मंजूर किंमत ₹8,50,000.00")).toBeInTheDocument();
+    await expectSummary("एकूण रक्कम", "₹10,03,000.00");
+    for (const node of screen.getAllByText("₹10,03,000.00")) expect(node.textContent).not.toMatch(/[०-९]/);
+  });
+
   it("keeps numbering configurable in settings", async () => {
     await renderDocuments("#/settings");
     const user = userEvent.setup();

@@ -285,7 +285,7 @@ pub fn checked_generated_path(generated: &Path, path: &Path) -> HostResult<PathB
 #[cfg(test)]
 mod tests {
     use super::*;
-    use typst::layout::{Frame, FrameItem};
+    use typst::layout::{Abs, Frame, FrameItem, Point};
 
     const ENGLISH: &str = include_str!("../../pdf/fixtures/payload-en.json");
     const MARATHI: &str = include_str!("../../pdf/fixtures/payload-mr.json");
@@ -357,6 +357,70 @@ mod tests {
         assert!(devanagari
             .iter()
             .all(|(_, family)| family == "Noto Sans Devanagari"));
+    }
+
+    #[test]
+    fn lays_out_a4_with_the_template_margins_and_a_repeated_header() {
+        let prepared = prepare(ENGLISH, None).unwrap();
+        let document = compile(&prepared).unwrap();
+        let page = &document.pages()[0];
+        assert_eq!(page.frame.size().x, Abs::mm(210.0));
+        assert_eq!(page.frame.size().y, Abs::mm(297.0));
+
+        let mut origins = Vec::new();
+        text_origins(&page.frame, Point::zero(), &mut origins);
+        let inset = Abs::mm(12.0);
+        for origin in &origins {
+            assert!(origin.x >= inset, "text left of the margin at {origin:?}");
+            assert!(
+                origin.x <= page.frame.size().x - inset,
+                "text right of the margin at {origin:?}"
+            );
+            assert!(origin.y >= inset, "text above the margin at {origin:?}");
+            assert!(
+                origin.y <= page.frame.size().y - Abs::mm(4.0),
+                "text below the page at {origin:?}"
+            );
+        }
+
+        let mut value: serde_json::Value = serde_json::from_str(ENGLISH).unwrap();
+        let line = value["lines"][0].clone();
+        value["lines"] = serde_json::Value::Array(
+            (0..40)
+                .map(|index| {
+                    let mut row = line.clone();
+                    row["no"] = serde_json::Value::String((index + 1).to_string());
+                    row["name"] = serde_json::Value::String(format!("NC Cutter {index}"));
+                    row
+                })
+                .collect(),
+        );
+        let long = serde_json::to_string(&value).unwrap();
+        let prepared = prepare(&long, None).unwrap();
+        let document = compile(&prepared).unwrap();
+        assert!(
+            document.pages().len() >= 2,
+            "a long line table should break onto another page"
+        );
+        for page in document.pages() {
+            let mut runs = Vec::new();
+            collect(&page.frame, &mut runs);
+            assert!(
+                joined(&runs).contains("HSN/SAC"),
+                "each page should repeat the line-table header"
+            );
+        }
+    }
+
+    fn text_origins(frame: &Frame, origin: Point, out: &mut Vec<Point>) {
+        for (pos, item) in frame.items() {
+            let at = Point::new(origin.x + pos.x, origin.y + pos.y);
+            match item {
+                FrameItem::Text(_) => out.push(at),
+                FrameItem::Group(group) => text_origins(&group.frame, at, out),
+                _ => {}
+            }
+        }
     }
 
     #[test]
