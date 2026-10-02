@@ -86,6 +86,8 @@ pub fn run() {
             commands::db::db_reset_session,
             commands::pdf::render_document_pdf,
             commands::pdf::open_generated_pdf,
+            commands::files::historical_list_files,
+            commands::files::historical_read_file,
             commands::ai::ai_credential_status,
             commands::ai::ai_credential_set,
             commands::ai::ai_credential_clear,

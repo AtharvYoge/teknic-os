@@ -1,4 +1,6 @@
 export { getAppVersion, invokeCommand, isTauri } from "./tauri";
+export { listHistoricalFiles, readHistoricalFile } from "./files";
+export type { ListedHistoricalFile } from "./files";
 export { tauriPdfRenderer } from "./pdf";
 export type { PdfRenderRequest } from "./pdf";
 export { aiCredentialClear, aiCredentialConfigured, aiCredentialSet, completeAi } from "./ai";

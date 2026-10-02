@@ -50,6 +50,20 @@ export interface DocumentListRow {
   grandTotalPaise: number | null;
 }
 
+/** A historical hit. `authoritative` is always false. */
+export interface HistoricalHit {
+  documentId: string;
+  filename: string;
+  evidenceStatus: string;
+  classification: string;
+  documentDate: string | null;
+  citation: string;
+  confidence: number | null;
+  field: string | null;
+  value: string | null;
+  authoritative: false;
+}
+
 export interface CompanyView {
   legalName: string;
   stateCode: string | null;

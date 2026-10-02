@@ -3,6 +3,7 @@ import type {
   ConversionView,
   DocumentListRow,
   DocumentView,
+  HistoricalHit,
   NameMatch,
   ProductPriceView,
 } from "./types";
@@ -65,5 +66,16 @@ export interface CopilotGateway {
   deleteDraft(documentId: string): Promise<void>;
   getCompanyProfile(): Promise<CompanyView | null>;
   searchDocuments(request: DocumentSearchRequest): Promise<readonly DocumentListRow[]>;
+  searchHistorical(request: {
+    query: string;
+    mode: "keyword" | "exact" | "structured";
+    type: "QUOTATION" | "PROFORMA_INVOICE" | "TAX_INVOICE" | "PURCHASE_ORDER" | "OTHER" | "UNKNOWN" | null;
+    dateFrom: string;
+    dateTo: string;
+  }): Promise<readonly HistoricalHit[]>;
+  getHistorical(documentId: string): Promise<HistoricalHit | null>;
+  findHistoricalPrices(query: string): Promise<readonly HistoricalHit[]>;
+  findCustomerHistory(query: string): Promise<readonly HistoricalHit[]>;
+  findProductHistory(query: string): Promise<readonly HistoricalHit[]>;
   note(tool: string, entityType: string, entityId: string): Promise<void>;
 }

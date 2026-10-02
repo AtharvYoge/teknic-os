@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { Link } from "react-router";
 import { useTranslation } from "react-i18next";
 import { useServices } from "@/app/app-context";
 import { useFormat } from "@/app/use-format";
@@ -104,6 +105,21 @@ export function CopilotPage({ provider }: { provider?: AIProvider }) {
   }
 
   const turns = session.messages.filter((message) => message.role === "user" || (message.role === "assistant" && message.content !== ""));
+  const sources = session.messages.flatMap((message) => {
+    if (message.role !== "tool") return [];
+    try {
+      const parsed: unknown = JSON.parse(message.content);
+      const rows = Array.isArray(parsed) ? parsed : [parsed];
+      return rows.flatMap((row) => {
+        if (!row || typeof row !== "object") return [];
+        const hit = row as { documentId?: unknown; citation?: unknown; authoritative?: unknown };
+        if (typeof hit.documentId !== "string" || hit.authoritative !== false) return [];
+        return [{ id: hit.documentId, citation: typeof hit.citation === "string" ? hit.citation : hit.documentId }];
+      });
+    } catch {
+      return [];
+    }
+  });
 
   return (
     <div className="mx-auto flex max-w-3xl flex-col gap-4">
@@ -133,6 +149,14 @@ export function CopilotPage({ provider }: { provider?: AIProvider }) {
           <p key={item.id} className="text-[13px] text-zinc-500">
             {item.done ? "✓ " : ""}
             {t(item.done ? (`copilot.activityDone.${item.labelKey.slice("copilot.activity.".length)}` as "copilot.activityDone.search_customers") : (item.labelKey as "copilot.activity.search_customers"))}
+          </p>
+        ))}
+        {sources.map((source) => (
+          <p key={source.id} className="text-[13px]">
+            <Link className="underline" to={`/vault/${source.id}`}>
+              {t("historical.openSource")}
+            </Link>
+            {source.citation ? ` · ${source.citation}` : ""}
           </p>
         ))}
         {busy && <p className="text-[13px] text-zinc-500">{t("copilot.thinking")}</p>}

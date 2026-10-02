@@ -1,0 +1,132 @@
+/** Evidence only. These values are never approved prices, customers or official documents. */
+
+export const HISTORICAL_CLASSIFICATIONS = [
+  "QUOTATION",
+  "PROFORMA_INVOICE",
+  "TAX_INVOICE",
+  "PURCHASE_ORDER",
+  "OTHER",
+  "UNKNOWN",
+] as const;
+export type HistoricalClassification = (typeof HISTORICAL_CLASSIFICATIONS)[number];
+
+export const EVIDENCE_STATUSES = ["IMPORTED", "REVIEW_REQUIRED", "VERIFIED", "REJECTED"] as const;
+export type EvidenceStatus = (typeof EVIDENCE_STATUSES)[number];
+
+export const FIELD_KEYS = [
+  "document_type",
+  "document_number",
+  "document_date",
+  "customer_name",
+  "customer_gstin",
+  "customer_address",
+  "product_name",
+  "hsn_sac",
+  "quantity",
+  "unit",
+  "unit_price",
+  "discount",
+  "tax_rate",
+  "cgst",
+  "sgst",
+  "igst",
+  "taxable_amount",
+  "grand_total",
+  "advance",
+  "balance",
+  "po_number",
+  "payment_terms",
+] as const;
+export type HistoricalFieldKey = (typeof FIELD_KEYS)[number];
+
+/** Below this, the field is flagged and the document needs review. 8000 = 80%. */
+export const LOW_CONFIDENCE = 8000;
+
+export interface ExtractedField {
+  key: HistoricalFieldKey;
+  value: string;
+  confidence: number;
+  page: number | null;
+  sourceSpan: string | null;
+}
+
+export interface HistoricalFileInfo {
+  path: string;
+  name: string;
+  size: number;
+  modifiedAt: string;
+}
+
+/** Reads the user's files. Implementations must not delete, rename or move them. */
+export interface HistoricalFileSource {
+  list(root: string): Promise<readonly HistoricalFileInfo[]>;
+  read(path: string): Promise<Uint8Array>;
+}
+
+export interface ImportItemResult {
+  path: string;
+  filename: string;
+  outcome: "IMPORTED" | "ALREADY_IMPORTED" | "CHANGED" | "FAILED" | "UNREADABLE";
+  errorCode: string | null;
+}
+
+export interface ImportProgress {
+  found: number;
+  done: number;
+  imported: number;
+  alreadyImported: number;
+  duplicates: number;
+  changed: number;
+  failed: number;
+  unreadable: number;
+  items: readonly ImportItemResult[];
+}
+
+export interface EvidenceFieldView {
+  id: string;
+  key: HistoricalFieldKey;
+  value: string;
+  confidence: number;
+  page: number | null;
+  fieldStatus: "AUTO" | "NEEDS_REVIEW" | "CONFIRMED" | "CORRECTED";
+}
+
+export interface EvidenceDocument {
+  id: string;
+  filename: string;
+  sourcePath: string;
+  sha256: string;
+  classification: HistoricalClassification;
+  classificationConfidence: number;
+  status: EvidenceStatus;
+  documentNumber: string | null;
+  documentDate: string | null;
+  previousDocumentId: string | null;
+  importedAt: string;
+  fields: readonly EvidenceFieldView[];
+  /** False for every historical row. Masters are a different store. */
+  authoritative: false;
+}
+
+export interface PriceObservation {
+  id: string;
+  documentId: string;
+  filename: string;
+  productLabel: string;
+  observedOn: string | null;
+  pricePaise: number;
+  confidence: number;
+  evidenceStatus: EvidenceStatus;
+  authoritative: false;
+}
+
+export interface HistoricalSearchQuery {
+  mode: "keyword" | "exact" | "structured";
+  query: string;
+  type: HistoricalClassification | null;
+  dateFrom: string;
+  dateTo: string;
+  gstin: string | null;
+  limit: number;
+  offset: number;
+}

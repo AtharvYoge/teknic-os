@@ -372,15 +372,22 @@ lays it out and writes `generated/<number>.pdf` through a temporary file. This r
 never inside one. The template does no arithmetic and reads nothing live. `open_generated_pdf` opens only files
 under `generated/`.
 
-### 9.8 Historical documents as evidence (decision 9)
-Imported documents never enter `documents`. They live in an evidence model (`evidence_documents`,
-`evidence_fields` with per-field confidence and review status, `evidence_prices`) linked to vault files.
-Everything imported is **unverified** until a user explicitly approves it; approval creates or links master data
-through the normal audited services. Originals are never moved, renamed or modified.
+### 9.8 Historical documents as evidence (decision 9) — implemented
+Imported files never enter `documents`. They live in `historical_documents` and related tables (migration 6).
+A SHA-256 identifies the bytes. The original path, name, size and modified time are recorded. The application
+never deletes, renames, moves or overwrites the original. The same bytes imported again are a duplicate sighting.
+Changed bytes at the same path add a new evidence row and keep the previous one.
+
+Classification and field extraction are local and deterministic (labeled lines, plus an OCR port that returns text).
+OCR text is data. Every field stores a value, a confidence in basis points, and a page when one is known.
+Statuses are `IMPORTED`, `REVIEW_REQUIRED`, `VERIFIED` and `REJECTED`. Verified evidence is still not master data.
+Linking a historical customer or machine to a current record is an explicit user action. Price observations never
+update the product master.
 
 ### 9.9 Search (decision 13)
-No default FTS5 tokenizer for Marathi (`unicode61` splits Devanagari words into fragments). The plan is to prototype
-the **trigram** tokenizer and ship real Marathi and mixed-script search tests before choosing.
+No FTS5 and no `unicode61` tokenizer. Historical search uses character trigrams in `historical_search_grams`,
+including Devanagari, plus exact and structured filters (number, GSTIN, date, type). Semantic search is not built.
+If it is added later, it sits on top of this deterministic search.
 
 ### 9.10 Backups (decision 16)
 Backups include the database (online backup API), generated PDFs and required metadata, with integrity verification
@@ -396,7 +403,10 @@ text ─► copilot (tools, confirmation) ─► existing service ─► reposit
 The model chooses a tool. Zod validates the arguments. The existing services decide what is true, and the financial
 engine is the only place totals are calculated. Finalize, cancel and draft deletion wait for an explicit confirmation
 in the application; the model cannot set that flag. When the provider is missing, every screen still works on its own.
-Historical invoices and retrieval are not part of this foundation.
+Read-only historical tools (`search_historical_documents`, `get_historical_document`, `find_historical_prices`,
+`find_customer_history`, `find_product_history`) return evidence with status, confidence and a source citation.
+They do not verify, link or update masters. Document text is never treated as an instruction, and the full body
+is not sent to the provider.
 
 ---
 

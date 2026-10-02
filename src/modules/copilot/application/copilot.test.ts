@@ -18,6 +18,7 @@ import { createI18n } from "@/i18n";
 import { createCompanyService, emptyCompanyInput } from "@/modules/company";
 import { createCustomerService, emptyCustomerInput } from "@/modules/customers";
 import { createDocumentService, type DocumentService } from "@/modules/documents";
+import { createHistoricalService } from "@/modules/historical/services/historical-service";
 import { createProductService, emptyProductInput } from "@/modules/products";
 import { createMigratedDatabase } from "@/test/database";
 import { createCopilotGateway, type CopilotServices } from "./gateway";
@@ -40,6 +41,7 @@ function office(): CopilotServices & { documents: DocumentService } {
     customers: createCustomerService(db),
     products: createProductService(db),
     documents: createDocumentService(db, { clock: { ulid: createUlid, now: () => NOW } }),
+    historical: createHistoricalService(db),
   };
 }
 

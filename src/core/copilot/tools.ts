@@ -23,6 +23,11 @@ const REQUIRED: Record<ToolName, readonly string[]> = {
   delete_document_draft: ["documentId"],
   get_company_profile: [],
   search_documents: ["query", "type", "status"],
+  search_historical_documents: ["query", "mode", "type", "dateFrom", "dateTo"],
+  get_historical_document: ["documentId"],
+  find_historical_prices: ["query"],
+  find_customer_history: ["query"],
+  find_product_history: ["query"],
 };
 
 function propertiesOf(name: ToolName): Record<string, unknown> {

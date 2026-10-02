@@ -198,6 +198,26 @@ async function run(name: ToolName, args: Record<string, unknown>, state: TurnSta
       const parsed = parseToolArguments(name, args);
       return { kind: "result", tool: name, value: await gateway.searchDocuments(parsed), preview: null };
     }
+    case "search_historical_documents": {
+      const parsed = parseToolArguments(name, args);
+      return { kind: "result", tool: name, value: await gateway.searchHistorical(parsed), preview: null };
+    }
+    case "get_historical_document": {
+      const parsed = parseToolArguments(name, args);
+      return { kind: "result", tool: name, value: await gateway.getHistorical(parsed.documentId), preview: null };
+    }
+    case "find_historical_prices": {
+      const parsed = parseToolArguments(name, args);
+      return { kind: "result", tool: name, value: await gateway.findHistoricalPrices(parsed.query), preview: null };
+    }
+    case "find_customer_history": {
+      const parsed = parseToolArguments(name, args);
+      return { kind: "result", tool: name, value: await gateway.findCustomerHistory(parsed.query), preview: null };
+    }
+    case "find_product_history": {
+      const parsed = parseToolArguments(name, args);
+      return { kind: "result", tool: name, value: await gateway.findProductHistory(parsed.query), preview: null };
+    }
   }
 }
 

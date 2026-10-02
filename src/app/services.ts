@@ -3,6 +3,7 @@ import type { AppPaths } from "@/core/platform";
 import { createCompanyService, type CompanyService } from "@/modules/company";
 import { createCustomerService, type CustomerService } from "@/modules/customers";
 import { createDocumentService, type DocumentService, type PdfRenderer } from "@/modules/documents";
+import { createHistoricalService, type HistoricalService } from "@/modules/historical/services/historical-service";
 import { createProductService, type ProductService } from "@/modules/products";
 import { createSettingsService, type SettingsService } from "@/modules/settings";
 
@@ -14,6 +15,7 @@ export interface AppServices {
   customers: CustomerService;
   products: ProductService;
   documents: DocumentService;
+  historical: HistoricalService;
 }
 
 /** `pdfRenderer` is the Rust host's Typst renderer in the app; tests use a fake or none. */
@@ -25,6 +27,7 @@ export function createServices(db: SqlDatabase, pdfRenderer?: PdfRenderer): AppS
     customers: createCustomerService(db),
     products: createProductService(db),
     documents: createDocumentService(db, {}, pdfRenderer),
+    historical: createHistoricalService(db),
   };
 }
 

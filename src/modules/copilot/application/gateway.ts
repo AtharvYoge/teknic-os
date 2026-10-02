@@ -1,6 +1,6 @@
 import type { SqlDatabase } from "@/core/database";
 import { AppError } from "@/core/errors";
-import { formatQuantity } from "@/core/format";
+import { formatMoney, formatQuantity } from "@/core/format";
 import { createUlid } from "@/core/ids";
 import { recordAudit } from "@/modules/audit";
 import type { CompanyService } from "@/modules/company";
@@ -11,6 +11,7 @@ import type { CompanyView, ConversionView, DocumentListRow, DocumentView, NameMa
 import type { DocumentService } from "@/modules/documents";
 import { DocumentValidationError, emptySearch, type CommercialDocument, type DocumentDraftInput } from "@/modules/documents";
 import { lineToInput, paiseToInput, versionToInput } from "@/modules/documents/domain/text";
+import type { HistoricalService } from "@/modules/historical/services/historical-service";
 import type { ProductService } from "@/modules/products";
 
 export interface CopilotServices {
@@ -19,6 +20,7 @@ export interface CopilotServices {
   customers: CustomerService;
   products: ProductService;
   documents: DocumentService;
+  historical: HistoricalService;
 }
 
 function failure(error: unknown): never {
@@ -86,7 +88,24 @@ function viewOf(document: CommercialDocument): DocumentView {
 
 /** The copilot's only door into TEKNIC OS. Every write goes through the existing services. */
 export function createCopilotGateway(services: CopilotServices): CopilotGateway {
-  const { db, company, customers, products, documents } = services;
+  const { db, company, customers, products, documents, historical } = services;
+
+  function hitFrom(document: Awaited<ReturnType<HistoricalService["get"]>>, fieldKey: string | null) {
+    if (!document) return null;
+    const field = fieldKey ? document.fields.find((item) => item.key === fieldKey) : document.fields[0];
+    return {
+      documentId: document.id,
+      filename: document.filename,
+      evidenceStatus: document.status,
+      classification: document.classification,
+      documentDate: document.documentDate,
+      citation: historical.citation(document, field?.page ?? 1),
+      confidence: field?.confidence ?? document.classificationConfidence,
+      field: field?.key ?? null,
+      value: field?.value ?? null,
+      authoritative: false as const,
+    };
+  }
 
   async function draft(id: string): Promise<CommercialDocument> {
     const document = await documents.get(id);
@@ -294,6 +313,69 @@ export function createCopilotGateway(services: CopilotServices): CopilotGateway 
         if (!profile) return null;
         return { legalName: profile.legalName, stateCode: profile.stateCode, hasGstin: profile.gstin !== null && profile.gstin !== "" };
       });
+    },
+
+    searchHistorical(request) {
+      return guard(async () => {
+        const rows = await historical.search({
+          mode: request.mode,
+          query: request.query,
+          type: request.type,
+          dateFrom: request.dateFrom,
+          dateTo: request.dateTo,
+          gstin: null,
+          limit: 20,
+          offset: 0,
+        });
+        return rows.flatMap((row) => {
+          const hit = hitFrom(row, null);
+          return hit ? [hit] : [];
+        });
+      });
+    },
+
+    getHistorical(documentId) {
+      return guard(async () => hitFrom(await historical.get(documentId), null));
+    },
+
+    findHistoricalPrices(query) {
+      return guard(async () => {
+        const rows = await historical.prices(query);
+        return rows.map((row) => ({
+          documentId: row.documentId,
+          filename: row.filename,
+          evidenceStatus: row.evidenceStatus,
+          classification: "UNKNOWN",
+          documentDate: row.observedOn,
+          citation: `Source: ${row.filename}`,
+          confidence: row.confidence,
+          field: "unit_price",
+          value: formatMoney(row.pricePaise),
+          authoritative: false as const,
+        }));
+      });
+    },
+
+    findCustomerHistory(query) {
+      return guard(() =>
+        historical
+          .search({ mode: "keyword", query, type: null, dateFrom: "", dateTo: "", gstin: null, limit: 20, offset: 0 })
+          .then((rows) => rows.flatMap((row) => {
+            const hit = hitFrom(row, "customer_name");
+            return hit ? [hit] : [];
+          })),
+      );
+    },
+
+    findProductHistory(query) {
+      return guard(() =>
+        historical
+          .search({ mode: "keyword", query, type: null, dateFrom: "", dateTo: "", gstin: null, limit: 20, offset: 0 })
+          .then((rows) => rows.flatMap((row) => {
+            const hit = hitFrom(row, "product_name");
+            return hit ? [hit] : [];
+          })),
+      );
     },
 
     searchDocuments(request: DocumentSearchRequest) {

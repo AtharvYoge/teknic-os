@@ -186,19 +186,23 @@ can be deleted. These are in addition to the service checks.
 Not built yet (not required by anything established in the repository): extra charges (packing, freight),
 dispatch and e-way bill fields, reverse charge, e-invoicing/IRN, payments ledger.
 
-### 6.6 Vault, evidence, search (Phases 8–9)
+### 6.6 Historical evidence (migration 6)
 
-Imported historical documents are **evidence**, never rows in `documents` (decision 9).
+Imported historical documents are **evidence**, never rows in `documents` (decision 9). Confidence is basis points
+(0–10000), the same scale as tax rates, so 9800 is 98%. There is no FTS table: Marathi search uses character
+trigrams in an ordinary table (decision 13).
 
 | Table | Key columns | Notes |
 |---|---|---|
-| `vault_files` | `id`, `sha256` (unique), `size_bytes`, `mime`, `stored_path`, `origin` (`GENERATED`/`IMPORTED`) | One row per unique file content. |
-| `vault_file_sources` | `vault_file_id`, `source_path`, `discovered_at` | Every place the same file was seen. Originals untouched. |
-| `import_jobs` / `import_items` | per-file stage (`DISCOVERED`→`HASHED`→`EXTRACTED`→`CLASSIFIED`→`IN_REVIEW`→`APPROVED`/`REJECTED`), error | Resumable, incremental, outside transactions except for state updates. |
-| `evidence_documents` | `id`, `vault_file_id`, `detected_type`, `detected_number`, `detected_date`, `review_status` (`UNVERIFIED`/`APPROVED`/`REJECTED`), `approved_by`, `approved_at` | Unverified until explicitly approved. |
-| `evidence_fields` | `evidence_document_id`, `field`, `value`, `confidence` (0–1000), `status` (`AUTO`/`NEEDS_REVIEW`/`CONFIRMED`/`CORRECTED`) | |
-| `evidence_prices` | `evidence_document_id`, `product_id`, `customer_id`, `price_paise`, `observed_on`, `confidence` | Price history shown as context; never an approved price. |
-| `search_index` | FTS5 virtual table (tokenizer to be chosen: trigram prototype, decision 13) | Marathi search tests decide the tokenizer. |
+| `historical_import_jobs` / `historical_import_items` | job counts, per-file outcome (`IMPORTED`/`ALREADY_IMPORTED`/`CHANGED`/`FAILED`/`UNREADABLE`), error code | One file failure does not fail the job. Hashing and OCR happen outside the transaction. |
+| `historical_documents` | `sha256` unique, original path, filename, size, modified time, classification, confidence, status (`IMPORTED`/`REVIEW_REQUIRED`/`VERIFIED`/`REJECTED`), `previous_document_id` | One evidence row per content. A changed file adds a row and keeps the old one. |
+| `historical_path_heads` / `historical_sightings` | path → current document; every path a hash was seen at | Originals are not moved. |
+| `historical_document_text` / `historical_document_bodies` | extractor (`text`/`pdf`/`ocr`), capped body | The body is for local search. Copilot tools do not select it. |
+| `historical_document_fields` | field key, value, confidence, page, source span, status (`AUTO`/`NEEDS_REVIEW`/`CONFIRMED`/`CORRECTED`) | Missing fields are absent. Low confidence stays flagged. |
+| `historical_document_links` | customer or product id | Written only when the user links. No automatic merge. |
+| `historical_price_observations` | product label, optional product id, observed date, `price_paise`, confidence, evidence status | Never writes `products`. |
+| `historical_extraction_runs` | extractor, OCR engine id, state | The OCR engine is a port. The default engine returns nothing. |
+| `historical_search_grams` | gram, document id | Character trigrams over Unicode code points, including Devanagari. |
 
 ### 6.7 Settings
 

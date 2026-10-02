@@ -76,6 +76,21 @@ export const searchDocumentsSchema = z
   })
   .strict();
 
+const historicalType = z.enum(["QUOTATION", "PROFORMA_INVOICE", "TAX_INVOICE", "PURCHASE_ORDER", "OTHER", "UNKNOWN"]).nullable();
+
+export const searchHistoricalDocumentsSchema = z
+  .object({
+    query: z.string().max(200),
+    mode: z.enum(["keyword", "exact", "structured"]),
+    type: historicalType,
+    dateFrom: z.string().max(10),
+    dateTo: z.string().max(10),
+  })
+  .strict();
+
+export const getHistoricalDocumentSchema = z.object({ documentId: id }).strict();
+export const historicalQuerySchema = z.object({ query: z.string().trim().min(1).max(200) }).strict();
+
 export const getCompanyProfileSchema = z.object({}).strict();
 
 export const TOOL_SCHEMAS = {
@@ -99,6 +114,11 @@ export const TOOL_SCHEMAS = {
   delete_document_draft: deleteDraftSchema,
   get_company_profile: getCompanyProfileSchema,
   search_documents: searchDocumentsSchema,
+  search_historical_documents: searchHistoricalDocumentsSchema,
+  get_historical_document: getHistoricalDocumentSchema,
+  find_historical_prices: historicalQuerySchema,
+  find_customer_history: historicalQuerySchema,
+  find_product_history: historicalQuerySchema,
 } as const;
 
 export type ToolName = keyof typeof TOOL_SCHEMAS;

@@ -7,6 +7,7 @@ import { CopilotPage } from "@/modules/copilot/ui/CopilotPage";
 import { CustomerFormPage } from "@/modules/customers/ui/CustomerFormPage";
 import { CustomersPage } from "@/modules/customers/ui/CustomersPage";
 import { DashboardPage } from "@/modules/dashboard/ui/DashboardPage";
+import { HistoricalDocumentPage, HistoricalImportPage } from "@/modules/historical/ui/HistoricalPages";
 import { DocumentPage } from "@/modules/documents/ui/DocumentPage";
 import { DocumentsPage } from "@/modules/documents/ui/DocumentsPage";
 import { ProductFormPage } from "@/modules/products/ui/ProductFormPage";
@@ -69,6 +70,8 @@ export function App({ app }: { app: BootstrappedApp }) {
             <Route path="documents/new/:documentType" element={<DocumentPage />} />
             <Route path="documents/:documentId" element={<DocumentPage />} />
             <Route path="copilot" element={<CopilotPage />} />
+            <Route path="vault" element={<HistoricalImportPage />} />
+            <Route path="vault/:documentId" element={<HistoricalDocumentPage />} />
             {PLANNED_ITEMS.map((item) => (
               <Route key={item.id} path={item.path.slice(1)} element={<PlannedModulePage id={item.id} icon={item.icon} />} />
             ))}
