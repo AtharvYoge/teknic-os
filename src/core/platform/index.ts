@@ -1,5 +1,7 @@
 export { getAppVersion, invokeCommand, isTauri } from "./tauri";
 export { listHistoricalFiles, readHistoricalFile } from "./files";
+export { recognizeHistoricalFile } from "./ocr";
+export type { HistoricalOcrPage } from "./ocr";
 export type { ListedHistoricalFile } from "./files";
 export { tauriPdfRenderer } from "./pdf";
 export type { PdfRenderRequest } from "./pdf";

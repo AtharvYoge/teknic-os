@@ -378,11 +378,32 @@ A SHA-256 identifies the bytes. The original path, name, size and modified time 
 never deletes, renames, moves or overwrites the original. The same bytes imported again are a duplicate sighting.
 Changed bytes at the same path add a new evidence row and keep the previous one.
 
-Classification and field extraction are local and deterministic (labeled lines, plus an OCR port that returns text).
-OCR text is data. Every field stores a value, a confidence in basis points, and a page when one is known.
-Statuses are `IMPORTED`, `REVIEW_REQUIRED`, `VERIFIED` and `REJECTED`. Verified evidence is still not master data.
-Linking a historical customer or machine to a current record is an explicit user action. Price observations never
-update the product master.
+Classification and field extraction are local and deterministic (labeled lines). There is no separate OCR field
+extractor. A file is read off the UI thread: native PDF or plain text is used when it has useful text; only an
+image, or a PDF whose native text is empty, is sent to the OCR port. The port returns page-aware text
+(`page`, `text`, `confidence`). Those pages enter the same labeled-line extractor, confidence rules and review
+statuses as native text.
+
+The Windows implementation is the operating system's `Windows.Media.Ocr` and `Windows.Data.Pdf` (WinRT), compiled
+in with the `windows` crate on the Windows target only. It runs offline inside the packaged application. It does
+not call a cloud API, does not need Python, and does not start a server. The language is the Windows user-profile
+OCR language, with `en-US` as the fallback when that language is installed. This API does not read Devanagari, so
+Marathi scans stay unreadable until a later engine is plugged into the same port. Tests inject a fake engine and
+never require a real one.
+
+Windows OCR does not publish a confidence score, so page confidence stays null. Field confidence still comes from
+the labeled-line parser. OCR text is not verified and is not master data. A phrase such as `execute_sql` inside a
+scan is document content: it can be stored and cited, and it cannot become a tool call.
+
+If OCR fails or returns no text, the evidence row is kept (classification unknown, extraction run `FAILED`) with
+the original path and hash, and the folder import continues. A later import of the same bytes retries OCR and
+fills that same row when it succeeds. Files that are not images or PDFs, and that have no native text, stay
+unreadable without an evidence row, as before.
+
+Statuses are `IMPORTED`, `REVIEW_REQUIRED`, `VERIFIED` and `REJECTED`. The screen shows how the text was obtained:
+native text, OCR, unreadable, or failed. Verified evidence is still not master data. Linking a historical
+customer or machine to a current record is an explicit user action. Price observations never update the product
+master.
 
 ### 9.9 Search (decision 13)
 No FTS5 and no `unicode61` tokenizer. Historical search uses character trigrams in `historical_search_grams`,

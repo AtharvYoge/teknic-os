@@ -6,6 +6,7 @@ mod commands;
 mod database;
 mod error;
 mod filesystem;
+mod ocr;
 mod pdf;
 mod startup;
 mod time;
@@ -74,6 +75,12 @@ pub fn run() {
         )
         .setup(|app| {
             let (report, database) = startup::start(prepare_storage(app));
+            let ocr_status = ocr::probe();
+            log::info!(
+                "OCR subsystem: {} available={}",
+                ocr_status.engine,
+                ocr_status.available
+            );
             app.manage(StartupState(report));
             app.manage(database);
             create_main_window(app)?;
@@ -88,6 +95,8 @@ pub fn run() {
             commands::pdf::open_generated_pdf,
             commands::files::historical_list_files,
             commands::files::historical_read_file,
+            commands::ocr::historical_ocr_status,
+            commands::ocr::historical_ocr,
             commands::ai::ai_credential_status,
             commands::ai::ai_credential_set,
             commands::ai::ai_credential_clear,

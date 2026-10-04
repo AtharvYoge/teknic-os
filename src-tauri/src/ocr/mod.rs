@@ -1,0 +1,273 @@
+//! Local OCR. The Windows build calls the operating system's OCR. Every other build reports
+//! that the engine is unavailable. Document text is never logged and never executed.
+
+use serde::Serialize;
+
+use crate::error::{HostError, HostResult};
+
+#[cfg(windows)]
+pub const ENGINE_WINDOWS: &str = "windows-media-ocr";
+pub const ENGINE_NONE: &str = "none";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OcrStatus {
+    pub engine: &'static str,
+    pub available: bool,
+}
+
+/// One page of OCR text. `confidence` is absent when the engine does not report one.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OcrPageDto {
+    pub page: u32,
+    pub text: String,
+    pub confidence: Option<i32>,
+}
+
+/// Asks the local engine whether it can run. Failure here means "unavailable", not a crash.
+pub fn probe() -> OcrStatus {
+    #[cfg(windows)]
+    {
+        let available = std::thread::spawn(windows::engine_available)
+            .join()
+            .unwrap_or(false);
+        OcrStatus {
+            engine: ENGINE_WINDOWS,
+            available,
+        }
+    }
+    #[cfg(not(windows))]
+    OcrStatus {
+        engine: ENGINE_NONE,
+        available: false,
+    }
+}
+
+/// Reads already-loaded bytes. The caller keeps this off the UI thread.
+pub fn recognize_bytes(bytes: &[u8]) -> HostResult<Vec<OcrPageDto>> {
+    #[cfg(windows)]
+    {
+        windows::recognize_bytes(bytes)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = bytes;
+        Err(HostError::unavailable("ocr_unavailable"))
+    }
+}
+
+#[cfg(windows)]
+mod windows {
+    use windows::{
+        core::HSTRING,
+        Data::Pdf::{PdfDocument, PdfPage, PdfPageRenderOptions},
+        Globalization::Language,
+        Graphics::Imaging::{BitmapAlphaMode, BitmapDecoder, BitmapPixelFormat, SoftwareBitmap},
+        Media::Ocr::OcrEngine,
+        Storage::Streams::{DataWriter, InMemoryRandomAccessStream},
+        Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED},
+    };
+
+    use super::OcrPageDto;
+    use crate::error::{HostError, HostResult};
+
+    const MAX_PAGES: u32 = 20;
+    const MAX_CHARS: usize = 200_000;
+    const RENDER_WIDTH: u32 = 1600;
+
+    pub fn engine_available() -> bool {
+        ensure_mta();
+        open_engine().is_ok()
+    }
+
+    pub fn recognize_bytes(bytes: &[u8]) -> HostResult<Vec<OcrPageDto>> {
+        ensure_mta();
+        let engine = open_engine()?;
+        if bytes.starts_with(b"%PDF") {
+            recognize_pdf(&engine, bytes)
+        } else {
+            let text = recognize_encoded(&engine, bytes)?;
+            Ok(vec![OcrPageDto {
+                page: 1,
+                text: cap(&text, MAX_CHARS),
+                confidence: None,
+            }])
+        }
+    }
+
+    fn ensure_mta() {
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        }
+    }
+
+    fn open_engine() -> HostResult<OcrEngine> {
+        if let Ok(engine) = OcrEngine::TryCreateFromUserProfileLanguages() {
+            return Ok(engine);
+        }
+        let tag = HSTRING::from("en-US");
+        let language = Language::CreateLanguage(&tag)
+            .map_err(|_| HostError::unavailable("ocr_unavailable"))?;
+        if !OcrEngine::IsLanguageSupported(&language).unwrap_or(false) {
+            return Err(HostError::unavailable("ocr_unavailable"));
+        }
+        OcrEngine::TryCreateFromLanguage(&language)
+            .map_err(|_| HostError::unavailable("ocr_unavailable"))
+    }
+
+    fn failed() -> HostError {
+        // A static code only. Decoder and OCR messages are not document text, and they are
+        // still kept out of the error returned to the webview.
+        HostError::invalid_argument("ocr_failed")
+    }
+
+    fn stream_from(bytes: &[u8]) -> HostResult<InMemoryRandomAccessStream> {
+        let stream = InMemoryRandomAccessStream::new().map_err(|_| failed())?;
+        let writer = DataWriter::CreateDataWriter(&stream).map_err(|_| failed())?;
+        writer.WriteBytes(bytes).map_err(|_| failed())?;
+        writer
+            .StoreAsync()
+            .map_err(|_| failed())?
+            .join()
+            .map_err(|_| failed())?;
+        writer.DetachStream().map_err(|_| failed())?;
+        stream.Seek(0).map_err(|_| failed())?;
+        Ok(stream)
+    }
+
+    fn recognize_encoded(engine: &OcrEngine, bytes: &[u8]) -> HostResult<String> {
+        let stream = stream_from(bytes)?;
+        let decoder = BitmapDecoder::CreateAsync(&stream)
+            .map_err(|_| failed())?
+            .join()
+            .map_err(|_| failed())?;
+        let bitmap = decoder
+            .GetSoftwareBitmapAsync()
+            .map_err(|_| failed())?
+            .join()
+            .map_err(|_| failed())?;
+        let prepared = SoftwareBitmap::ConvertWithAlpha(
+            &bitmap,
+            BitmapPixelFormat::Bgra8,
+            BitmapAlphaMode::Ignore,
+        )
+        .map_err(|_| failed())?;
+        let result = engine
+            .RecognizeAsync(&prepared)
+            .map_err(|_| failed())?
+            .join()
+            .map_err(|_| failed())?;
+        result
+            .Text()
+            .map(|text| text.to_string())
+            .map_err(|_| failed())
+    }
+
+    fn recognize_pdf(engine: &OcrEngine, bytes: &[u8]) -> HostResult<Vec<OcrPageDto>> {
+        let stream = stream_from(bytes)?;
+        let document = PdfDocument::LoadFromStreamAsync(&stream)
+            .map_err(|_| failed())?
+            .join()
+            .map_err(|_| failed())?;
+        let count = document.PageCount().map_err(|_| failed())?.min(MAX_PAGES);
+        let mut pages = Vec::new();
+        let mut used = 0usize;
+        for index in 0..count {
+            if used >= MAX_CHARS {
+                break;
+            }
+            let page = document.GetPage(index).map_err(|_| failed())?;
+            let text = cap(&recognize_pdf_page(engine, &page)?, MAX_CHARS - used);
+            used += text.len();
+            page.Close().ok();
+            pages.push(OcrPageDto {
+                page: index + 1,
+                text,
+                confidence: None,
+            });
+        }
+        Ok(pages)
+    }
+
+    fn recognize_pdf_page(engine: &OcrEngine, page: &PdfPage) -> HostResult<String> {
+        let output = InMemoryRandomAccessStream::new().map_err(|_| failed())?;
+        let options = PdfPageRenderOptions::new().map_err(|_| failed())?;
+        options
+            .SetDestinationWidth(RENDER_WIDTH)
+            .map_err(|_| failed())?;
+        page.RenderWithOptionsToStreamAsync(&output, &options)
+            .map_err(|_| failed())?
+            .join()
+            .map_err(|_| failed())?;
+        output.Seek(0).map_err(|_| failed())?;
+        let decoder = BitmapDecoder::CreateAsync(&output)
+            .map_err(|_| failed())?
+            .join()
+            .map_err(|_| failed())?;
+        let bitmap = decoder
+            .GetSoftwareBitmapAsync()
+            .map_err(|_| failed())?
+            .join()
+            .map_err(|_| failed())?;
+        let prepared = SoftwareBitmap::ConvertWithAlpha(
+            &bitmap,
+            BitmapPixelFormat::Bgra8,
+            BitmapAlphaMode::Ignore,
+        )
+        .map_err(|_| failed())?;
+        let result = engine
+            .RecognizeAsync(&prepared)
+            .map_err(|_| failed())?
+            .join()
+            .map_err(|_| failed())?;
+        result
+            .Text()
+            .map(|text| text.to_string())
+            .map_err(|_| failed())
+    }
+
+    fn cap(text: &str, remaining: usize) -> String {
+        if text.len() <= remaining {
+            return text.to_string();
+        }
+        let mut end = remaining;
+        while end > 0 && !text.is_char_boundary(end) {
+            end -= 1;
+        }
+        text[..end].to_string()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn probe_returns_a_status_without_panicking() {
+        let status = probe();
+        assert!(!status.engine.is_empty());
+        #[cfg(not(windows))]
+        {
+            assert_eq!(status.engine, ENGINE_NONE);
+            assert!(!status.available);
+        }
+        #[cfg(windows)]
+        assert_eq!(status.engine, ENGINE_WINDOWS);
+    }
+
+    #[test]
+    fn recognize_does_not_panic_on_empty_input() {
+        let result = recognize_bytes(b"");
+        #[cfg(not(windows))]
+        {
+            assert!(
+                matches!(result, Err(HostError::Unavailable { message }) if message == "ocr_unavailable")
+            );
+        }
+        #[cfg(windows)]
+        {
+            let _ = result;
+        }
+    }
+}

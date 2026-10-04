@@ -4,6 +4,7 @@ import type {
   EvidenceDocument,
   EvidenceFieldView,
   EvidenceStatus,
+  ExtractionMethod,
   HistoricalClassification,
   HistoricalFieldKey,
   PriceObservation,
@@ -37,6 +38,7 @@ const headRow = z.object({ document_id: column.text(), sha256: column.text() });
 function viewOf(
   row: z.infer<typeof documentRow>,
   fields: readonly EvidenceFieldView[],
+  extraction: ExtractionMethod,
 ): EvidenceDocument {
   return {
     id: row.id,
@@ -51,8 +53,34 @@ function viewOf(
     previousDocumentId: row.previous_document_id,
     importedAt: row.imported_at,
     fields,
+    extraction,
     authoritative: false,
   };
+}
+
+const extractionRow = z.object({
+  extractor: z.enum(["text", "pdf", "ocr"]).nullable(),
+  state: z.enum(["OK", "FAILED"]).nullable(),
+  error_code: column.text().nullable(),
+});
+
+async function extractionOf(tx: SqlExecutor, documentId: string): Promise<ExtractionMethod> {
+  const row = await selectOptional(
+    tx,
+    extractionRow,
+    `SELECT t.extractor AS extractor, r.state AS state, r.error_code AS error_code
+     FROM historical_documents d
+     LEFT JOIN historical_document_text t ON t.document_id = d.id
+     LEFT JOIN historical_extraction_runs r ON r.document_id = d.id
+     WHERE d.id = ?
+     ORDER BY r.finished_at DESC, r.id DESC
+     LIMIT 1`,
+    [documentId],
+  );
+  if (!row || row.extractor === null || row.state !== "OK") {
+    return row?.error_code === "ocr_failed" ? "failed" : "unreadable";
+  }
+  return row.extractor === "ocr" ? "ocr" : "native";
 }
 
 async function fieldsOf(tx: SqlExecutor, documentId: string): Promise<EvidenceFieldView[]> {
@@ -108,6 +136,8 @@ export async function insertEvidence(
     price: { id: string; label: string; observedOn: string | null; pricePaise: number; confidence: number; evidenceStatus: EvidenceStatus } | null;
     runId: string;
     ocrEngine: string | null;
+    runState: "OK" | "FAILED";
+    errorCode: string | null;
     jobId: string;
   },
 ): Promise<void> {
@@ -158,9 +188,10 @@ export async function insertEvidence(
     );
   }
   await tx.execute(
-    `INSERT INTO historical_extraction_runs (id, document_id, started_at, finished_at, extractor, ocr_engine, state)
-     VALUES (?, ?, ?, ?, ?, ?, 'OK')`,
-    [input.runId, input.id, input.importedAt, input.importedAt, input.extractor, input.ocrEngine],
+    `INSERT INTO historical_extraction_runs (
+       id, document_id, started_at, finished_at, extractor, ocr_engine, state, error_code
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    [input.runId, input.id, input.importedAt, input.importedAt, input.extractor, input.ocrEngine, input.runState, input.errorCode],
   );
   await tx.execute(
     `INSERT INTO historical_path_heads (source_path, document_id, sha256) VALUES (?, ?, ?)
@@ -193,6 +224,101 @@ export async function addSighting(
   );
 }
 
+const priorRow = z.object({
+  id: column.text(),
+  char_count: column.integer(),
+  state: z.enum(["OK", "FAILED"]).nullable(),
+});
+
+/** The evidence row for these bytes, and whether it already holds extracted text. */
+export async function findExtraction(tx: SqlExecutor, sha256: string): Promise<{ id: string; usable: boolean } | null> {
+  const row = await selectOptional(
+    tx,
+    priorRow,
+    `SELECT d.id AS id,
+            COALESCE((SELECT char_count FROM historical_document_text WHERE document_id = d.id), 0) AS char_count,
+            (SELECT state FROM historical_extraction_runs WHERE document_id = d.id ORDER BY finished_at DESC, id DESC LIMIT 1) AS state
+     FROM historical_documents d
+     WHERE d.sha256 = ?`,
+    [sha256],
+  );
+  if (!row) return null;
+  return { id: row.id, usable: row.state === "OK" && row.char_count > 0 };
+}
+
+/** Fills a previously unreadable row after a later OCR attempt succeeds. The id does not change. */
+export async function completeExtraction(
+  tx: SqlExecutor,
+  documentId: string,
+  input: {
+    classification: HistoricalClassification;
+    classificationConfidence: number;
+    status: EvidenceStatus;
+    documentNumber: string | null;
+    documentDate: string | null;
+    body: string;
+    extractor: "text" | "pdf" | "ocr";
+    fields: readonly { id: string; key: HistoricalFieldKey; value: string; confidence: number; page: number | null; sourceSpan: string | null; fieldStatus: "AUTO" | "NEEDS_REVIEW" }[];
+    grams: readonly string[];
+    price: { id: string; label: string; observedOn: string | null; pricePaise: number; confidence: number; evidenceStatus: EvidenceStatus } | null;
+    runId: string;
+    ocrEngine: string | null;
+    at: string;
+  },
+): Promise<void> {
+  await tx.execute(
+    `UPDATE historical_documents
+     SET classification = ?, classification_confidence = ?, status = ?, document_number = ?, document_date = ?
+     WHERE id = ?`,
+    [input.classification, input.classificationConfidence, input.status, input.documentNumber, input.documentDate, documentId],
+  );
+  await tx.execute("UPDATE historical_document_text SET extractor = ?, char_count = ? WHERE document_id = ?", [
+    input.extractor,
+    input.body.length,
+    documentId,
+  ]);
+  await tx.execute("UPDATE historical_document_bodies SET body = ? WHERE document_id = ?", [input.body, documentId]);
+  await tx.execute("DELETE FROM historical_document_fields WHERE document_id = ?", [documentId]);
+  await tx.execute("DELETE FROM historical_search_grams WHERE document_id = ?", [documentId]);
+  await tx.execute("DELETE FROM historical_price_observations WHERE document_id = ?", [documentId]);
+  for (const field of input.fields) {
+    await tx.execute(
+      `INSERT INTO historical_document_fields (id, document_id, field_key, value, confidence, page, source_span, field_status)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      [field.id, documentId, field.key, field.value, field.confidence, field.page, field.sourceSpan, field.fieldStatus],
+    );
+  }
+  for (const gram of input.grams) {
+    await tx.execute("INSERT OR IGNORE INTO historical_search_grams (gram, document_id) VALUES (?, ?)", [gram, documentId]);
+  }
+  if (input.price) {
+    await tx.execute(
+      `INSERT INTO historical_price_observations (
+         id, document_id, product_label, observed_on, price_paise, confidence, evidence_status
+       ) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      [input.price.id, documentId, input.price.label, input.price.observedOn, input.price.pricePaise, input.price.confidence, input.price.evidenceStatus],
+    );
+  }
+  await tx.execute(
+    `INSERT INTO historical_extraction_runs (
+       id, document_id, started_at, finished_at, extractor, ocr_engine, state, error_code
+     ) VALUES (?, ?, ?, ?, ?, ?, 'OK', NULL)`,
+    [input.runId, documentId, input.at, input.at, input.extractor, input.ocrEngine],
+  );
+}
+
+export async function addFailedRun(
+  tx: SqlExecutor,
+  input: { id: string; documentId: string; at: string; ocrEngine: string | null; errorCode: string },
+): Promise<void> {
+  await tx.execute(
+    `INSERT INTO historical_extraction_runs (
+       id, document_id, started_at, finished_at, extractor, ocr_engine, state, error_code
+     ) VALUES (?, ?, ?, ?, 'ocr', ?, 'FAILED', ?)`,
+    [input.id, input.documentId, input.at, input.at, input.ocrEngine, input.errorCode],
+  );
+}
+
 export async function getEvidence(tx: SqlExecutor, id: string): Promise<EvidenceDocument | null> {
   const row = await selectOptional(
     tx,
@@ -203,7 +329,7 @@ export async function getEvidence(tx: SqlExecutor, id: string): Promise<Evidence
     [id],
   );
   if (!row) return null;
-  return viewOf(row, await fieldsOf(tx, id));
+  return viewOf(row, await fieldsOf(tx, id), await extractionOf(tx, id));
 }
 
 export async function listEvidence(tx: SqlExecutor, limit: number, offset: number): Promise<EvidenceDocument[]> {
@@ -216,7 +342,7 @@ export async function listEvidence(tx: SqlExecutor, limit: number, offset: numbe
     [limit, offset],
   );
   const documents: EvidenceDocument[] = [];
-  for (const row of rows) documents.push(viewOf(row, await fieldsOf(tx, row.id)));
+  for (const row of rows) documents.push(viewOf(row, await fieldsOf(tx, row.id), await extractionOf(tx, row.id)));
   return documents;
 }
 

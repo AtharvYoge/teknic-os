@@ -91,6 +91,9 @@ export interface EvidenceFieldView {
   fieldStatus: "AUTO" | "NEEDS_REVIEW" | "CONFIRMED" | "CORRECTED";
 }
 
+/** How the text was obtained. Failed and unreadable are still evidence, not master data. */
+export type ExtractionMethod = "native" | "ocr" | "unreadable" | "failed";
+
 export interface EvidenceDocument {
   id: string;
   filename: string;
@@ -104,6 +107,7 @@ export interface EvidenceDocument {
   previousDocumentId: string | null;
   importedAt: string;
   fields: readonly EvidenceFieldView[];
+  extraction: ExtractionMethod;
   /** False for every historical row. Masters are a different store. */
   authoritative: false;
 }

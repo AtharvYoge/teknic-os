@@ -101,6 +101,7 @@ Every dependency must earn its place.
 | `base64` | Decode the logo stored on the finalized issuer snapshot into the PDF |
 | `ureq` | One blocking HTTPS call from the Rust host to the configured AI provider. The API key stays in this process |
 | `keyring` | OS credential store for the AI provider key (`com.teknic.os` / `ai-provider`). The webview never receives it |
+| `windows` 0.62 (Windows target only) | Local OCR through `Windows.Media.Ocr` and `Windows.Data.Pdf`. Offline, no Python, no cloud. Not linked on macOS |
 | dev: `tempfile` | Isolated folders in Rust tests |
 
 Tauri npm packages and Rust crates must share the same major.minor version (`tauri` 2.11 ↔ `@tauri-apps/api`

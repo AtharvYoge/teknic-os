@@ -194,12 +194,12 @@ jobs:
             }
           }
 
-          $first = @("Data root: $dataRoot (Default)", 'Starting TEKNIC OS', "`"schemaVersion`":$latest") +
+          $first = @("Data root: $dataRoot (Default)", 'Starting TEKNIC OS', "`"schemaVersion`":$latest", 'OCR subsystem:') +
             @($migrations | ForEach-Object { "Applied migration $($_.Version) ($($_.Name))" })
           Invoke-Launch 'first start (creates and migrates the database)' $first @('Startup failed')
           if (-not (Test-Path $database)) { throw "Database not created at $database" }
 
-          Invoke-Launch 'second start (already migrated)' @('Starting TEKNIC OS', "`"schemaVersion`":$latest", '"appliedMigrations":[]') @('Startup failed', 'Applied migration')
+          Invoke-Launch 'second start (already migrated)' @('Starting TEKNIC OS', "`"schemaVersion`":$latest", '"appliedMigrations":[]', 'OCR subsystem:') @('Startup failed', 'Applied migration')
 
           Write-Host '== Silent uninstall keeps company data'
           Start-Process -FilePath (Join-Path $installDir 'uninstall.exe') -ArgumentList '/S' -Wait

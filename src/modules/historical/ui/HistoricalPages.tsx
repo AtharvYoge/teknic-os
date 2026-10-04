@@ -9,7 +9,8 @@ import { Panel } from "@/components/ui/Panel";
 import { toAppError, type AppError } from "@/core/errors";
 import { createUlid } from "@/core/ids";
 import { isTauri, listHistoricalFiles, readHistoricalFile } from "@/core/platform";
-import { LOW_CONFIDENCE, type EvidenceDocument, type HistoricalClassification, type HistoricalFieldKey, type ImportProgress } from "../domain/model";
+import { LOW_CONFIDENCE, type EvidenceDocument, type ExtractionMethod, type HistoricalClassification, type HistoricalFieldKey, type ImportProgress } from "../domain/model";
+import { desktopOcrEngine } from "../ocr/desktop";
 
 function fieldKey(key: HistoricalFieldKey): "historical.fields.customer_name" {
   return `historical.fields.${key}` as "historical.fields.customer_name";
@@ -21,6 +22,13 @@ function statusKey(status: EvidenceDocument["status"]): "historical.statuses.IMP
 
 function kindKey(kind: HistoricalClassification): "historical.kinds.UNKNOWN" {
   return `historical.kinds.${kind}` as "historical.kinds.UNKNOWN";
+}
+
+function extractionKey(method: ExtractionMethod): "historical.extractionNative" | "historical.extractionOcr" | "historical.extractionUnreadable" | "historical.extractionFailed" {
+  if (method === "ocr") return "historical.extractionOcr";
+  if (method === "unreadable") return "historical.extractionUnreadable";
+  if (method === "failed") return "historical.extractionFailed";
+  return "historical.extractionNative";
 }
 
 /** Import center. Scanning runs through the service and yields between files. */
@@ -74,6 +82,7 @@ export function HistoricalImportPage() {
           read: (path) => readHistoricalFile(root, path),
         },
         {
+          ocr: desktopOcrEngine(root),
           onProgress: (progress) => {
             setReport({ ...progress, items: [...progress.items] });
           },
@@ -161,7 +170,7 @@ export function HistoricalImportPage() {
               <div>
                 <p className="font-medium text-zinc-900">{row.filename}</p>
                 <p className="text-zinc-500">
-                  {t(kindKey(row.classification))} · {t(statusKey(row.status))}
+                  {t(kindKey(row.classification))} · {t(statusKey(row.status))} · {t(extractionKey(row.extraction))}
                 </p>
               </div>
               <Link className="text-zinc-900 underline" to={`/vault/${row.id}`}>
@@ -265,6 +274,10 @@ export function HistoricalDocumentPage() {
           <div>
             <dt className="text-zinc-500">{t("historical.status")}</dt>
             <dd>{t(statusKey(document.status))}</dd>
+          </div>
+          <div>
+            <dt className="text-zinc-500">{t("historical.extraction")}</dt>
+            <dd>{t(extractionKey(document.extraction))}</dd>
           </div>
           <div>
             <dt className="text-zinc-500">{t("historical.classification")}</dt>

@@ -197,11 +197,11 @@ trigrams in an ordinary table (decision 13).
 | `historical_import_jobs` / `historical_import_items` | job counts, per-file outcome (`IMPORTED`/`ALREADY_IMPORTED`/`CHANGED`/`FAILED`/`UNREADABLE`), error code | One file failure does not fail the job. Hashing and OCR happen outside the transaction. |
 | `historical_documents` | `sha256` unique, original path, filename, size, modified time, classification, confidence, status (`IMPORTED`/`REVIEW_REQUIRED`/`VERIFIED`/`REJECTED`), `previous_document_id` | One evidence row per content. A changed file adds a row and keeps the old one. |
 | `historical_path_heads` / `historical_sightings` | path → current document; every path a hash was seen at | Originals are not moved. |
-| `historical_document_text` / `historical_document_bodies` | extractor (`text`/`pdf`/`ocr`), capped body | The body is for local search. Copilot tools do not select it. |
-| `historical_document_fields` | field key, value, confidence, page, source span, status (`AUTO`/`NEEDS_REVIEW`/`CONFIRMED`/`CORRECTED`) | Missing fields are absent. Low confidence stays flagged. |
+| `historical_document_text` / `historical_document_bodies` | extractor (`text`/`pdf`/`ocr`), capped body | The body is for local search. Copilot tools do not select it. `ocr` means the text came from the local engine after native extraction found nothing useful. |
+| `historical_document_fields` | field key, value, confidence, page, source span, status (`AUTO`/`NEEDS_REVIEW`/`CONFIRMED`/`CORRECTED`) | Missing fields are absent. Low confidence stays flagged. Page numbers come from the extractor, including OCR pages. OCR confidence is not stored here. |
 | `historical_document_links` | customer or product id | Written only when the user links. No automatic merge. |
 | `historical_price_observations` | product label, optional product id, observed date, `price_paise`, confidence, evidence status | Never writes `products`. |
-| `historical_extraction_runs` | extractor, OCR engine id, state | The OCR engine is a port. The default engine returns nothing. |
+| `historical_extraction_runs` | extractor, OCR engine id, state (`OK`/`FAILED`), `error_code` | A failed OCR keeps the evidence row and records `ocr_failed` or `unreadable`. A later success adds an `OK` run on the same document. There is no migration 7: this metadata already fits these columns. |
 | `historical_search_grams` | gram, document id | Character trigrams over Unicode code points, including Devanagari. |
 
 ### 6.7 Settings

@@ -54,7 +54,7 @@ function span(value: string): string {
  * Labeled lines only. A missing label is a missing field, not a guess.
  * OCR text is parsed as data; nothing here calls a tool or a master service.
  */
-export function extractFields(text: string): readonly ExtractedField[] {
+export function extractFields(text: string, page = 1): readonly ExtractedField[] {
   const found = new Map<HistoricalFieldKey, ExtractedField>();
   const ambiguous = new Set<HistoricalFieldKey>();
   for (const line of text.split(/\r?\n/)) {
@@ -78,11 +78,33 @@ export function extractFields(text: string): readonly ExtractedField[] {
         confidence = 4000;
       }
     }
-    found.set(key, { key, value, confidence, page: 1, sourceSpan: span(value) });
+    found.set(key, { key, value, confidence, page, sourceSpan: span(value) });
   }
   for (const key of ambiguous) {
     const field = found.get(key);
     if (field) found.set(key, { ...field, confidence: Math.min(field.confidence, 4500) });
+  }
+  return [...found.values()];
+}
+
+/**
+ * Runs the labeled-line extractor once per page and keeps that page number.
+ * A repeated label lowers confidence. It does not read OCR scores or masters.
+ */
+export function extractDocumentFields(pages: readonly { page: number; text: string }[]): readonly ExtractedField[] {
+  const found = new Map<HistoricalFieldKey, ExtractedField>();
+  for (const part of pages) {
+    for (const field of extractFields(part.text, part.page)) {
+      const previous = found.get(field.key);
+      if (!previous) {
+        found.set(field.key, field);
+        continue;
+      }
+      found.set(field.key, {
+        ...previous,
+        confidence: Math.min(previous.confidence, field.confidence, 4500),
+      });
+    }
   }
   return [...found.values()];
 }
