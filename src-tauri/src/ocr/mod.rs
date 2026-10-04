@@ -3,9 +3,7 @@
 
 use serde::Serialize;
 
-#[cfg(not(windows))]
-use crate::error::HostError;
-use crate::error::HostResult;
+use crate::error::{HostError, HostResult};
 
 #[cfg(windows)]
 pub const ENGINE_WINDOWS: &str = "windows-media-ocr";
@@ -51,7 +49,16 @@ pub fn probe() -> OcrStatus {
 pub fn recognize_bytes(bytes: &[u8]) -> HostResult<Vec<OcrPageDto>> {
     #[cfg(windows)]
     {
-        windows::recognize_bytes(bytes)
+        // An empty or unknown buffer makes the system decoder crash the process.
+        // Refuse it here. Real recognition runs on a thread that initialized COM.
+        if !windows::supported_input(bytes) {
+            return Err(HostError::invalid_argument("ocr_failed"));
+        }
+        let owned = bytes.to_vec();
+        match std::thread::spawn(move || windows::recognize_owned(&owned)).join() {
+            Ok(result) => result,
+            Err(_) => Err(HostError::unavailable("ocr_unavailable")),
+        }
     }
     #[cfg(not(windows))]
     {
@@ -80,12 +87,27 @@ mod windows {
     const RENDER_WIDTH: u32 = 1600;
 
     pub fn engine_available() -> bool {
-        ensure_mta();
-        open_engine().is_ok()
+        ensure_mta() && open_engine().is_ok()
     }
 
-    pub fn recognize_bytes(bytes: &[u8]) -> HostResult<Vec<OcrPageDto>> {
-        ensure_mta();
+    /// A PDF, or a bitmap the system decoder can open. Anything else is refused
+    /// before WinRT, because an empty stream has crashed the process.
+    pub fn supported_input(bytes: &[u8]) -> bool {
+        if bytes.len() < 8 {
+            return false;
+        }
+        bytes.starts_with(b"%PDF")
+            || bytes.starts_with(&[0x89, b'P', b'N', b'G'])
+            || bytes.starts_with(&[0xFF, 0xD8, 0xFF])
+            || bytes.starts_with(b"BM")
+            || bytes.starts_with(b"II*\0")
+            || bytes.starts_with(b"MM\0*")
+    }
+
+    pub fn recognize_owned(bytes: &[u8]) -> HostResult<Vec<OcrPageDto>> {
+        if !ensure_mta() {
+            return Err(HostError::unavailable("ocr_unavailable"));
+        }
         let engine = open_engine()?;
         if bytes.starts_with(b"%PDF") {
             recognize_pdf(&engine, bytes)
@@ -99,10 +121,8 @@ mod windows {
         }
     }
 
-    fn ensure_mta() {
-        unsafe {
-            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
-        }
+    fn ensure_mta() -> bool {
+        unsafe { CoInitializeEx(None, COINIT_MULTITHREADED).is_ok() }
     }
 
     fn open_engine() -> HostResult<OcrEngine> {
