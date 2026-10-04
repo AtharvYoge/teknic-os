@@ -3,10 +3,13 @@
 
 use serde::Serialize;
 
-use crate::error::{HostError, HostResult};
+#[cfg(not(windows))]
+use crate::error::HostError;
+use crate::error::HostResult;
 
 #[cfg(windows)]
 pub const ENGINE_WINDOWS: &str = "windows-media-ocr";
+#[cfg(not(windows))]
 pub const ENGINE_NONE: &str = "none";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
