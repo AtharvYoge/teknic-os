@@ -22,6 +22,10 @@ function clause(query: HistoricalSearchQuery): { sql: string; params: (string | 
     sql += " AND id IN (SELECT document_id FROM historical_document_fields WHERE field_key = 'customer_gstin' AND value = ?)";
     params.push(query.gstin);
   }
+  if (query.status) {
+    sql += " AND status = ?";
+    params.push(query.status);
+  }
   if (query.mode === "keyword") {
     for (const gram of queryGrams(query.query)) {
       sql += " AND id IN (SELECT document_id FROM historical_search_grams WHERE gram = ?)";
@@ -32,9 +36,10 @@ function clause(query: HistoricalSearchQuery): { sql: string; params: (string | 
   if (query.mode === "exact" && query.query.trim() !== "") {
     sql += ` AND (
       lower(ifnull(document_number, '')) = lower(?)
-      OR id IN (SELECT document_id FROM historical_document_fields WHERE lower(value) = lower(?))
+      OR lower(filename) = lower(?)
+      OR id IN (SELECT document_id FROM historical_document_fields WHERE lower(value) = lower(?) OR lower(ifnull(original_value, '')) = lower(?))
     )`;
-    params.push(query.query.trim(), query.query.trim());
+    params.push(query.query.trim(), query.query.trim(), query.query.trim(), query.query.trim());
   }
   const limit = Math.min(Math.max(query.limit, 1), 50);
   const offset = Math.max(query.offset, 0);
@@ -44,7 +49,8 @@ function clause(query: HistoricalSearchQuery): { sql: string; params: (string | 
 }
 
 export async function searchEvidence(db: SqlDatabase, query: HistoricalSearchQuery): Promise<readonly EvidenceDocument[]> {
-  if (query.mode === "keyword" && query.query.trim() === "" && !query.type && !query.gstin) return [];
+  const narrowed = Boolean(query.type || query.gstin || query.status || query.dateFrom || query.dateTo);
+  if (query.mode === "keyword" && query.query.trim() === "" && !narrowed) return [];
   return db.transaction(async (tx) => {
     const { sql, params } = clause(query);
     const ids = await repo.searchIds(tx, sql, params);

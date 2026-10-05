@@ -13,6 +13,10 @@ export type HistoricalClassification = (typeof HISTORICAL_CLASSIFICATIONS)[numbe
 export const EVIDENCE_STATUSES = ["IMPORTED", "REVIEW_REQUIRED", "VERIFIED", "REJECTED"] as const;
 export type EvidenceStatus = (typeof EVIDENCE_STATUSES)[number];
 
+/** Field review is separate from the document status. REJECTED does not delete the printed value. */
+export const FIELD_REVIEW_STATUSES = ["AUTO", "NEEDS_REVIEW", "CONFIRMED", "CORRECTED", "REJECTED"] as const;
+export type FieldReviewStatus = (typeof FIELD_REVIEW_STATUSES)[number];
+
 export const FIELD_KEYS = [
   "document_type",
   "document_number",
@@ -85,11 +89,14 @@ export interface ImportProgress {
 export interface EvidenceFieldView {
   id: string;
   key: HistoricalFieldKey;
+  /** Current value. After a correction this is the human value, not the first print. */
   value: string;
+  /** First extracted text, kept once a person corrects the field. Null until then. */
+  originalValue: string | null;
   confidence: number;
   page: number | null;
   sourceSpan: string | null;
-  fieldStatus: "AUTO" | "NEEDS_REVIEW" | "CONFIRMED" | "CORRECTED";
+  fieldStatus: FieldReviewStatus;
 }
 
 /** How the text was obtained. Failed and unreadable are still evidence, not master data. */
@@ -132,6 +139,8 @@ export interface HistoricalSearchQuery {
   dateFrom: string;
   dateTo: string;
   gstin: string | null;
+  /** Evidence status. Omitted searches do not filter on it. */
+  status?: EvidenceStatus | null;
   limit: number;
   offset: number;
 }

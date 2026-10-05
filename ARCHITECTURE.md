@@ -414,6 +414,14 @@ native text, OCR, unreadable, or failed. Verified evidence is still not master d
 customer or machine to a current record is an explicit user action. Price observations never update the product
 master.
 
+Review is a separate human step from extraction. Opening a record does not verify it, and verifying the record
+does not mark its fields accepted. Each field can be accepted, corrected or rejected on its own. A correction
+keeps the first printed value, the page and the source span; it does not rewrite the file or the hash. Conflicting
+candidates stay visible. The operator can search an existing customer or machine, preview it, and then link or
+unlink. Creating a customer from evidence is a separate button, and only after the record is verified. Nothing
+in this path calls the copilot, and a historical price is shown beside the current approved price without
+replacing it.
+
 ### 9.9 Search (decision 13)
 No FTS5 and no `unicode61` tokenizer. Historical search uses character trigrams in `historical_search_grams`,
 including Devanagari, plus exact and structured filters (number, GSTIN, date, type). Semantic search is not built.

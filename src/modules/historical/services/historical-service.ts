@@ -3,7 +3,16 @@ import type { EvidenceDocument, HistoricalFileSource, HistoricalSearchQuery, Imp
 import * as repo from "../evidence/repository";
 import { importFolder, type ImportOptions } from "../import/run-import";
 import { searchEvidence } from "../search/query";
-import { correctEvidenceField, linkEvidence, setEvidenceStatus, suggestLinks, type NameCandidate } from "../verification/review";
+import {
+  acceptEvidenceField,
+  correctEvidenceField,
+  linkEvidence,
+  rejectEvidenceField,
+  setEvidenceStatus,
+  suggestLinks,
+  unlinkEvidence,
+  type NameCandidate,
+} from "../verification/review";
 import { cite } from "../provenance/cite";
 
 export interface HistoricalService {
@@ -15,8 +24,11 @@ export interface HistoricalService {
   verify(id: string, at: string): Promise<void>;
   reject(id: string, at: string): Promise<void>;
   correct(id: string, key: EvidenceDocument["fields"][number]["key"], value: string): Promise<void>;
+  acceptField(id: string, key: EvidenceDocument["fields"][number]["key"]): Promise<void>;
+  rejectField(id: string, key: EvidenceDocument["fields"][number]["key"]): Promise<void>;
   suggestions(extracted: string, candidates: readonly NameCandidate[]): readonly NameCandidate[];
   link(documentId: string, entityType: "customer" | "product", entityId: string, at: string, linkId: string): Promise<void>;
+  unlink(documentId: string, entityType: "customer" | "product"): Promise<void>;
   links(documentId: string): Promise<readonly { entityType: "customer" | "product"; entityId: string }[]>;
   citation(document: EvidenceDocument, page: number | null): string;
 }
@@ -31,8 +43,11 @@ export function createHistoricalService(db: SqlDatabase): HistoricalService {
     verify: (id, at) => setEvidenceStatus(db, id, "VERIFIED", at),
     reject: (id, at) => setEvidenceStatus(db, id, "REJECTED", at),
     correct: (id, key, value) => correctEvidenceField(db, id, key, value),
+    acceptField: (id, key) => acceptEvidenceField(db, id, key),
+    rejectField: (id, key) => rejectEvidenceField(db, id, key),
     suggestions: suggestLinks,
     link: (documentId, entityType, entityId, at, linkId) => linkEvidence(db, documentId, entityType, entityId, at, linkId),
+    unlink: (documentId, entityType) => unlinkEvidence(db, documentId, entityType),
     links: (documentId) => db.transaction((tx) => repo.linksOf(tx, documentId), { label: "historical.links" }),
     citation: cite,
   };

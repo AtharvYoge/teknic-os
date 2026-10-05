@@ -1,14 +1,17 @@
 import { z } from "zod";
 import { column, selectOptional, selectRows, type SqlExecutor } from "@/core/database";
-import type {
-  EvidenceDocument,
-  EvidenceFieldView,
-  EvidenceStatus,
-  ExtractionMethod,
-  HistoricalClassification,
-  HistoricalFieldKey,
-  PriceObservation,
+import {
+  FIELD_REVIEW_STATUSES,
+  type EvidenceDocument,
+  type EvidenceFieldView,
+  type EvidenceStatus,
+  type ExtractionMethod,
+  type FieldReviewStatus,
+  type HistoricalClassification,
+  type HistoricalFieldKey,
+  type PriceObservation,
 } from "../domain/model";
+import { calendarDateFromEvidence } from "../extraction/fields";
 
 const documentRow = z.object({
   id: column.text(),
@@ -31,7 +34,8 @@ const fieldRow = z.object({
   confidence: column.integer(),
   page: column.integer().nullable(),
   source_span: column.text().nullable(),
-  field_status: z.enum(["AUTO", "NEEDS_REVIEW", "CONFIRMED", "CORRECTED"]),
+  field_status: z.enum(FIELD_REVIEW_STATUSES),
+  original_value: column.text().nullable(),
 });
 
 const headRow = z.object({ document_id: column.text(), sha256: column.text() });
@@ -88,7 +92,7 @@ async function fieldsOf(tx: SqlExecutor, documentId: string): Promise<EvidenceFi
   const rows = await selectRows(
     tx,
     fieldRow,
-    `SELECT id, field_key, value, confidence, page, source_span, field_status
+    `SELECT id, field_key, value, confidence, page, source_span, field_status, original_value
      FROM historical_document_fields WHERE document_id = ? ORDER BY field_key`,
     [documentId],
   );
@@ -96,6 +100,7 @@ async function fieldsOf(tx: SqlExecutor, documentId: string): Promise<EvidenceFi
     id: row.id,
     key: row.field_key as HistoricalFieldKey,
     value: row.value,
+    originalValue: row.original_value,
     confidence: row.confidence,
     page: row.page,
     sourceSpan: row.source_span,
@@ -355,38 +360,102 @@ export async function searchIds(tx: SqlExecutor, sql: string, params: readonly (
 
 export async function setStatus(tx: SqlExecutor, id: string, status: EvidenceStatus, reviewedAt: string): Promise<void> {
   await tx.execute("UPDATE historical_documents SET status = ?, reviewed_at = ? WHERE id = ?", [status, reviewedAt, id]);
-  if (status === "VERIFIED") {
-    await tx.execute(
-      "UPDATE historical_document_fields SET field_status = 'CONFIRMED' WHERE document_id = ? AND field_status = 'AUTO'",
-      [id],
-    );
-  }
   await tx.execute("UPDATE historical_price_observations SET evidence_status = ? WHERE document_id = ?", [status, id]);
+}
+
+export async function evidenceStatus(tx: SqlExecutor, id: string): Promise<EvidenceStatus | null> {
+  const row = await selectOptional(
+    tx,
+    z.object({ status: z.enum(["IMPORTED", "REVIEW_REQUIRED", "VERIFIED", "REJECTED"]) }),
+    "SELECT status FROM historical_documents WHERE id = ?",
+    [id],
+  );
+  return row?.status ?? null;
+}
+
+const storedField = z.object({
+  value: column.text(),
+  original_value: column.text().nullable(),
+  page: column.integer().nullable(),
+  source_span: column.text().nullable(),
+  field_status: z.enum(FIELD_REVIEW_STATUSES),
+  confidence: column.integer(),
+});
+
+export interface StoredField {
+  value: string;
+  originalValue: string | null;
+  page: number | null;
+  sourceSpan: string | null;
+  fieldStatus: FieldReviewStatus;
+  confidence: number;
+}
+
+export async function readField(tx: SqlExecutor, documentId: string, key: HistoricalFieldKey): Promise<StoredField | null> {
+  const row = await selectOptional(
+    tx,
+    storedField,
+    `SELECT value, original_value, page, source_span, field_status, confidence
+     FROM historical_document_fields WHERE document_id = ? AND field_key = ?`,
+    [documentId, key],
+  );
+  if (!row) return null;
+  return {
+    value: row.value,
+    originalValue: row.original_value,
+    page: row.page,
+    sourceSpan: row.source_span,
+    fieldStatus: row.field_status,
+    confidence: row.confidence,
+  };
 }
 
 export async function correctField(tx: SqlExecutor, documentId: string, key: HistoricalFieldKey, value: string): Promise<void> {
   await tx.execute(
-    "UPDATE historical_document_fields SET value = ?, field_status = 'CORRECTED', confidence = 10000 WHERE document_id = ? AND field_key = ?",
+    `UPDATE historical_document_fields
+     SET original_value = COALESCE(original_value, value), value = ?, field_status = 'CORRECTED', confidence = 10000
+     WHERE document_id = ? AND field_key = ?`,
     [value, documentId, key],
   );
   if (key === "document_number") {
     await tx.execute("UPDATE historical_documents SET document_number = ? WHERE id = ?", [value, documentId]);
   }
   if (key === "document_date") {
-    await tx.execute("UPDATE historical_documents SET document_date = ? WHERE id = ?", [value, documentId]);
+    await tx.execute("UPDATE historical_documents SET document_date = ? WHERE id = ?", [calendarDateFromEvidence(value), documentId]);
   }
 }
 
+export async function acceptField(tx: SqlExecutor, documentId: string, key: HistoricalFieldKey): Promise<void> {
+  await tx.execute(
+    "UPDATE historical_document_fields SET field_status = 'CONFIRMED', confidence = 10000 WHERE document_id = ? AND field_key = ?",
+    [documentId, key],
+  );
+}
+
+export async function rejectField(tx: SqlExecutor, documentId: string, key: HistoricalFieldKey): Promise<void> {
+  await tx.execute(
+    "UPDATE historical_document_fields SET field_status = 'REJECTED' WHERE document_id = ? AND field_key = ?",
+    [documentId, key],
+  );
+}
+
 export async function replacePrice(tx: SqlExecutor, documentId: string, pricePaise: number | null, label: string): Promise<void> {
+  const existing = await selectOptional(
+    tx,
+    z.object({ product_id: column.text().nullable(), observed_on: column.text().nullable() }),
+    "SELECT product_id, observed_on FROM historical_price_observations WHERE document_id = ? LIMIT 1",
+    [documentId],
+  );
   await tx.execute("DELETE FROM historical_price_observations WHERE document_id = ?", [documentId]);
   if (pricePaise === null) return;
   const status = await selectOptional(tx, z.object({ status: column.text() }), "SELECT status FROM historical_documents WHERE id = ?", [
     documentId,
   ]);
   await tx.execute(
-    `INSERT INTO historical_price_observations (id, document_id, product_label, price_paise, confidence, evidence_status)
-     VALUES (?, ?, ?, ?, 10000, ?)`,
-    [`price-${documentId}`, documentId, label, pricePaise, status?.status ?? "IMPORTED"],
+    `INSERT INTO historical_price_observations (
+       id, document_id, product_label, product_id, observed_on, price_paise, confidence, evidence_status
+     ) VALUES (?, ?, ?, ?, ?, ?, 10000, ?)`,
+    [`price-${documentId}`, documentId, label, existing?.product_id ?? null, existing?.observed_on ?? null, pricePaise, status?.status ?? "IMPORTED"],
   );
 }
 
@@ -405,6 +474,21 @@ export async function linkEntity(
   if (input.entityType === "product") {
     await tx.execute("UPDATE historical_price_observations SET product_id = ? WHERE document_id = ?", [input.entityId, input.documentId]);
   }
+}
+
+export async function unlinkEntity(tx: SqlExecutor, documentId: string, entityType: "customer" | "product"): Promise<string | null> {
+  const row = await selectOptional(
+    tx,
+    z.object({ entity_id: column.text() }),
+    "SELECT entity_id FROM historical_document_links WHERE document_id = ? AND entity_type = ?",
+    [documentId, entityType],
+  );
+  if (!row) return null;
+  await tx.execute("DELETE FROM historical_document_links WHERE document_id = ? AND entity_type = ?", [documentId, entityType]);
+  if (entityType === "product") {
+    await tx.execute("UPDATE historical_price_observations SET product_id = NULL WHERE document_id = ?", [documentId]);
+  }
+  return row.entity_id;
 }
 
 export async function linksOf(tx: SqlExecutor, documentId: string): Promise<readonly { entityType: "customer" | "product"; entityId: string }[]> {

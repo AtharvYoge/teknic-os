@@ -198,13 +198,21 @@ trigrams in an ordinary table (decision 13).
 | `historical_documents` | `sha256` unique, original path, filename, size, modified time, classification, confidence, status (`IMPORTED`/`REVIEW_REQUIRED`/`VERIFIED`/`REJECTED`), `previous_document_id` | One evidence row per content. A changed file adds a row and keeps the old one. |
 | `historical_path_heads` / `historical_sightings` | path → current document; every path a hash was seen at | Originals are not moved. |
 | `historical_document_text` / `historical_document_bodies` | extractor (`text`/`pdf`/`ocr`), capped body | The body is for local search. Copilot tools do not select it. `ocr` means the text came from the local engine after native extraction found nothing useful. |
-| `historical_document_fields` | field key, value, confidence, page, source span, status (`AUTO`/`NEEDS_REVIEW`/`CONFIRMED`/`CORRECTED`) | One row per field. A conflicting second candidate stays in `source_span` and lowers confidence; it does not add a row. Missing fields are absent. Page numbers come from the extractor, including OCR pages. There is no migration for this: the columns already existed. |
+| `historical_document_fields` | field key, value, confidence, page, source span, status (`AUTO`/`NEEDS_REVIEW`/`CONFIRMED`/`CORRECTED`/`REJECTED`), `original_value` | One row per field. A conflicting second candidate stays in `source_span` and lowers confidence; it does not add a row. Missing fields are absent. Page numbers come from the extractor, including OCR pages. `original_value` is null until a person corrects the field; the first print is then kept and `value` becomes the correction. |
 | `historical_document_links` | customer or product id | Written only when the user links. No automatic merge. |
 | `historical_price_observations` | product label, optional product id, observed date, `price_paise`, confidence, evidence status | Never writes `products`. |
-| `historical_extraction_runs` | extractor, OCR engine id, state (`OK`/`FAILED`), `error_code` | A failed OCR keeps the evidence row and records `ocr_failed` or `unreadable`. A later success adds an `OK` run on the same document. There is no migration 7: this metadata already fits these columns. |
+| `historical_extraction_runs` | extractor, OCR engine id, state (`OK`/`FAILED`), `error_code` | A failed OCR keeps the evidence row and records `ocr_failed` or `unreadable`. A later success adds an `OK` run on the same document. |
 | `historical_search_grams` | gram, document id | Character trigrams over Unicode code points, including Devanagari. |
 
-### 6.7 Settings
+### 6.7 Historical field review (migration 7)
+
+Migration 6's field-status check had no rejected state, and a correction replaced `value`, so the printed text was only in the audit log if it had been written there. SQLite cannot change a `CHECK`. Migration 7 rebuilds `historical_document_fields`, copies every existing row, and adds nullable `original_value`.
+
+A document status of `VERIFIED` does not change field status. Accept sets that field to `CONFIRMED`. Correct sets `CORRECTED`, copies the previous `value` into `original_value` when that column is still null, and leaves `page` and `source_span` as they were. Reject sets `REJECTED` and leaves the printed value in place. The file, its SHA-256 and the stored body are not updated.
+
+Audit rows for these actions store the field name and the old and new field value (or the old and new status). They do not store the document body. `user_id` stays null until the application has a signed-in user. `historical_document_links` is still the only link table: unlink deletes that row and, for a machine, clears `historical_price_observations.product_id`. It does not change `price_paise` or `product_prices`.
+
+### 6.8 Settings
 
 `app_settings` (per installation: UI language, backup retention) vs typed company tables (per company). Both
 validated in code.
