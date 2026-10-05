@@ -1,6 +1,7 @@
 import { ZodError } from "zod";
 import type { CopilotGateway } from "./context";
 import { CopilotError } from "./errors";
+import { priceIntent } from "./historical-intent";
 import { isAllowedTool } from "./permissions";
 import { userNamed } from "./resolver";
 import { parseToolArguments, type ToolName } from "./toolSchemas";
@@ -208,15 +209,27 @@ async function run(name: ToolName, args: Record<string, unknown>, state: TurnSta
     }
     case "find_historical_prices": {
       const parsed = parseToolArguments(name, args);
-      return { kind: "result", tool: name, value: await gateway.findHistoricalPrices(parsed.query), preview: null };
+      const rows = await gateway.findHistoricalPrices(parsed.query, parsed.includeRejected ?? false);
+      const intent = priceIntent(state.userText);
+      return {
+        kind: "result",
+        tool: name,
+        value: rows.map((row) => ({
+          ...row,
+          questionIntent: intent,
+          presentation: intent === "ambiguous" ? "show_both" : intent === "current" ? "current_master" : "historical_evidence",
+          historicalAnswersThisQuestion: intent === "historical",
+        })),
+        preview: null,
+      };
     }
     case "find_customer_history": {
       const parsed = parseToolArguments(name, args);
-      return { kind: "result", tool: name, value: await gateway.findCustomerHistory(parsed.query), preview: null };
+      return { kind: "result", tool: name, value: await gateway.findCustomerHistory(parsed.query, parsed.includeRejected ?? false), preview: null };
     }
     case "find_product_history": {
       const parsed = parseToolArguments(name, args);
-      return { kind: "result", tool: name, value: await gateway.findProductHistory(parsed.query), preview: null };
+      return { kind: "result", tool: name, value: await gateway.findProductHistory(parsed.query, parsed.includeRejected ?? false), preview: null };
     }
   }
 }

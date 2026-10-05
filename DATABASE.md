@@ -212,6 +212,8 @@ A document status of `VERIFIED` does not change field status. Accept sets that f
 
 Audit rows for these actions store the field name and the old and new field value (or the old and new status). They do not store the document body. `user_id` stays null until the application has a signed-in user. `historical_document_links` is still the only link table: unlink deletes that row and, for a machine, clears `historical_price_observations.product_id`. It does not change `price_paise` or `product_prices`.
 
+The Copilot reads these same tables through the historical service. It does not select `historical_document_bodies.body`. It does not add a table. A read does not write `product_prices`, customers, or products.
+
 ### 6.8 Settings
 
 `app_settings` (per installation: UI language, backup retention) vs typed company tables (per company). Both

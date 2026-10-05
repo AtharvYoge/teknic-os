@@ -442,9 +442,20 @@ The model chooses a tool. Zod validates the arguments. The existing services dec
 engine is the only place totals are calculated. Finalize, cancel and draft deletion wait for an explicit confirmation
 in the application; the model cannot set that flag. When the provider is missing, every screen still works on its own.
 Read-only historical tools (`search_historical_documents`, `get_historical_document`, `find_historical_prices`,
-`find_customer_history`, `find_product_history`) return evidence with status, confidence and a source citation.
-They do not verify, link or update masters. Document text is never treated as an instruction, and the full body
-is not sent to the provider.
+`find_customer_history`, `find_product_history`) return evidence, not master data. Every hit has
+`authoritative: false`, an evidence status, a reliability of `verified` or `unverified`, and provenance: document
+id, number when present, type, date, filename, page, and a citation. Verified rows sort first. `IMPORTED` and
+`REVIEW_REQUIRED` stay labeled unverified and are never rewritten as `VERIFIED`. `REJECTED` is omitted unless
+the caller passes `includeRejected` because the user asked to inspect rejected material. Reading one record by
+id still returns a rejected record, labeled unverified.
+
+A nested `currentCustomer` or `currentProduct` is the current master, and only that nested object has
+`authoritative: true`. It is attached when one master matches, or when an explicit historical link names it.
+Several matches return names only. `discrepancy` lists the facts that differ (GSTIN, address, description,
+price, tax). The tools do not average prices, pick a high or low price, or write `product_prices`, customers,
+products, GST rates, or documents. A price question that does not say current or historical is marked ambiguous
+so the answer can show both. Document text, including OCR, is data: the stored body is not sent to the provider,
+and text inside a field cannot become a tool call.
 
 ---
 

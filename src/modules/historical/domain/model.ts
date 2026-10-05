@@ -125,6 +125,8 @@ export interface PriceObservation {
   documentId: string;
   filename: string;
   productLabel: string;
+  /** Set only after an explicit product link. Null does not mean the label was matched. */
+  productId: string | null;
   observedOn: string | null;
   pricePaise: number;
   confidence: number;

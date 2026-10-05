@@ -85,11 +85,17 @@ export const searchHistoricalDocumentsSchema = z
     type: historicalType,
     dateFrom: z.string().max(10),
     dateTo: z.string().max(10),
+    includeRejected: z.boolean().optional(),
   })
   .strict();
 
 export const getHistoricalDocumentSchema = z.object({ documentId: id }).strict();
-export const historicalQuerySchema = z.object({ query: z.string().trim().min(1).max(200) }).strict();
+export const historicalQuerySchema = z
+  .object({
+    query: z.string().trim().min(1).max(200),
+    includeRejected: z.boolean().optional(),
+  })
+  .strict();
 
 export const getCompanyProfileSchema = z.object({}).strict();
 

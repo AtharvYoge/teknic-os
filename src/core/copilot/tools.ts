@@ -32,7 +32,9 @@ const REQUIRED: Record<ToolName, readonly string[]> = {
 
 function propertiesOf(name: ToolName): Record<string, unknown> {
   const shape = TOOL_SCHEMAS[name].shape;
-  return Object.fromEntries(Object.keys(shape).map((key) => [key, { type: "string" }]));
+  return Object.fromEntries(
+    Object.keys(shape).map((key) => [key, { type: key === "includeRejected" || key === "activeOnly" ? "boolean" : "string" }]),
+  );
 }
 
 /** Descriptions the model sees. The executor still validates with Zod, not with this JSON. */

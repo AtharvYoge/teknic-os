@@ -7,10 +7,13 @@ import type { CompanyService } from "@/modules/company";
 import type { CustomerService } from "@/modules/customers";
 import type { CopilotGateway, AdvanceRequest, DocumentPatch, DocumentSearchRequest, LineRequest } from "@/core/copilot/context";
 import { CopilotError } from "@/core/copilot/errors";
-import type { CompanyView, ConversionView, DocumentListRow, DocumentView, NameMatch, ProductPriceView } from "@/core/copilot/types";
+import { masterDiscrepancy, selectEvidence } from "@/core/copilot/historical-intent";
+import type { CompanyView, ConversionView, CurrentMasterView, DocumentListRow, DocumentView, HistoricalHit, NameMatch, ProductPriceView } from "@/core/copilot/types";
 import type { DocumentService } from "@/modules/documents";
 import { DocumentValidationError, emptySearch, type CommercialDocument, type DocumentDraftInput } from "@/modules/documents";
 import { lineToInput, paiseToInput, versionToInput } from "@/modules/documents/domain/text";
+import type { EvidenceDocument, HistoricalFieldKey } from "@/modules/historical/domain/model";
+import { observedPaise } from "@/modules/historical/extraction/fields";
 import type { HistoricalService } from "@/modules/historical/services/historical-service";
 import type { ProductService } from "@/modules/products";
 
@@ -90,20 +93,144 @@ function viewOf(document: CommercialDocument): DocumentView {
 export function createCopilotGateway(services: CopilotServices): CopilotGateway {
   const { db, company, customers, products, documents, historical } = services;
 
-  function hitFrom(document: Awaited<ReturnType<HistoricalService["get"]>>, fieldKey: string | null) {
-    if (!document) return null;
-    const field = fieldKey ? document.fields.find((item) => item.key === fieldKey) : document.fields[0];
+  function fieldOf(document: EvidenceDocument, key: HistoricalFieldKey) {
+    return document.fields.find((item) => item.key === key) ?? null;
+  }
+
+  function evidenceHit(document: EvidenceDocument, focus: HistoricalFieldKey | null, pricePaise: number | null): HistoricalHit {
+    const field = focus ? fieldOf(document, focus) : fieldOf(document, "document_number");
+    const page = field?.page ?? null;
+    const printedPrice = fieldOf(document, "unit_price")?.value ?? null;
+    const observedPrice = pricePaise ?? (printedPrice ? observedPaise(printedPrice) : null);
     return {
       documentId: document.id,
+      documentNumber: document.documentNumber,
       filename: document.filename,
+      source: document.filename,
       evidenceStatus: document.status,
+      reliability: document.status === "VERIFIED" ? "verified" : "unverified",
       classification: document.classification,
       documentDate: document.documentDate,
-      citation: historical.citation(document, field?.page ?? 1),
+      observedDate: document.documentDate,
+      citation: historical.citation(document, page),
+      page,
+      provenanceComplete: document.documentNumber !== null && document.documentDate !== null && page !== null,
       confidence: field?.confidence ?? document.classificationConfidence,
       field: field?.key ?? null,
       value: field?.value ?? null,
-      authoritative: false as const,
+      observedValue: field?.value ?? null,
+      pricePaise: observedPrice,
+      customer: fieldOf(document, "customer_name")?.value ?? null,
+      product: fieldOf(document, "product_name")?.value ?? null,
+      fields: document.fields.map((item) => ({
+        field: item.key,
+        observedValue: item.value,
+        confidence: item.confidence,
+        page: item.page,
+        fieldStatus: item.fieldStatus,
+        authoritative: false as const,
+      })),
+      currentCustomer: null,
+      currentProduct: null,
+      customerResolution: "none",
+      productResolution: "none",
+      candidateCustomerNames: [],
+      candidateProductNames: [],
+      discrepancy: null,
+      authoritative: false,
+    };
+  }
+
+  function customerMaster(customer: { id: string; name: string; gstin: string | null; billingAddress: { line1: string } | null }): CurrentMasterView {
+    return {
+      kind: "customer",
+      id: customer.id,
+      name: customer.name,
+      authoritative: true,
+      gstin: customer.gstin,
+      address: customer.billingAddress?.line1 ?? null,
+      approvedPricePaise: null,
+      gstRateBp: null,
+      description: null,
+    };
+  }
+
+  async function customerById(id: string): Promise<{ master: CurrentMasterView | null; resolution: "unique" | "none"; names: readonly string[] }> {
+    const customer = await customers.get(id).catch(() => null);
+    if (!customer) return { master: null, resolution: "none", names: [] };
+    return { master: customerMaster(customer), resolution: "unique", names: [] };
+  }
+
+  async function customerByName(name: string | null): Promise<{ master: CurrentMasterView | null; resolution: HistoricalHit["customerResolution"]; names: readonly string[] }> {
+    if (!name || name.trim().length < 3) return { master: null, resolution: "none", names: [] };
+    const hits = await customers.search(name);
+    const matched = historical.suggestions(name, hits.map((item) => ({ id: item.id, name: item.name })));
+    const only = matched.length === 1 ? matched[0] : null;
+    if (!only) return { master: null, resolution: matched.length > 1 ? "ambiguous" : "none", names: matched.map((item) => item.name) };
+    return customerById(only.id);
+  }
+
+  async function productById(id: string): Promise<{ master: CurrentMasterView | null; resolution: "unique" | "none"; names: readonly string[] }> {
+    const product = await products.findProduct(id).catch(() => null);
+    if (!product) return { master: null, resolution: "none", names: [] };
+    const approvedPricePaise = await products.resolveCurrentApprovedPrice(id).catch(() => null);
+    return {
+      master: {
+        kind: "product",
+        id: product.id,
+        name: product.name,
+        authoritative: true,
+        gstin: null,
+        address: null,
+        approvedPricePaise,
+        gstRateBp: product.gstRateBp,
+        description: product.description,
+      },
+      resolution: "unique",
+      names: [],
+    };
+  }
+
+  async function productByName(name: string | null): Promise<{ master: CurrentMasterView | null; resolution: HistoricalHit["productResolution"]; names: readonly string[] }> {
+    if (!name || name.trim().length < 3) return { master: null, resolution: "none", names: [] };
+    const hits = await products.listProductCandidates(name);
+    const matched = historical.suggestions(name, hits.map((item) => ({ id: item.id, name: item.name })));
+    const only = matched.length === 1 ? matched[0] : null;
+    if (!only) return { master: null, resolution: matched.length > 1 ? "ambiguous" : "none", names: matched.map((item) => item.name) };
+    return productById(only.id);
+  }
+
+  async function decorate(document: EvidenceDocument, focus: HistoricalFieldKey | null, linkedProductId: string | null, pricePaise: number | null): Promise<HistoricalHit> {
+    const hit = evidenceHit(document, focus, pricePaise);
+    const links = await historical.links(document.id);
+    const customerLink = links.find((link) => link.entityType === "customer");
+    const productLink = links.find((link) => link.entityType === "product");
+    const customer = customerLink ? await customerById(customerLink.entityId) : await customerByName(hit.customer);
+    const linkedId = linkedProductId ?? productLink?.entityId ?? null;
+    const product = linkedId ? await productById(linkedId) : await productByName(hit.product);
+    const historicalTax = fieldOf(document, "tax_rate")?.value ?? null;
+    const historicalAddress = fieldOf(document, "customer_address")?.value ?? null;
+    const historicalGstin = fieldOf(document, "customer_gstin")?.value ?? null;
+    return {
+      ...hit,
+      currentCustomer: customer.master,
+      currentProduct: product.master,
+      customerResolution: customer.resolution,
+      productResolution: product.resolution,
+      candidateCustomerNames: customer.names,
+      candidateProductNames: product.names,
+      discrepancy: masterDiscrepancy({
+        historicalGstin,
+        currentGstin: customer.master?.gstin ?? null,
+        historicalAddress,
+        currentAddress: customer.master?.address ?? null,
+        historicalDescription: hit.product,
+        currentDescription: product.master?.description ?? null,
+        historicalPricePaise: hit.pricePaise,
+        currentPricePaise: product.master?.approvedPricePaise ?? null,
+        historicalTax,
+        currentTaxBp: product.master?.gstRateBp ?? null,
+      }),
     };
   }
 
@@ -324,58 +451,89 @@ export function createCopilotGateway(services: CopilotServices): CopilotGateway 
           dateFrom: request.dateFrom,
           dateTo: request.dateTo,
           gstin: null,
-          limit: 20,
+          limit: 50,
           offset: 0,
         });
-        return rows.flatMap((row) => {
-          const hit = hitFrom(row, null);
-          return hit ? [hit] : [];
-        });
+        const visible = selectEvidence(rows.map((row) => ({ ...row, evidenceStatus: row.status })), request.includeRejected ?? false).slice(0, 20);
+        const hits: HistoricalHit[] = [];
+        for (const row of visible) hits.push(await decorate(row, "document_number", null, null));
+        return hits;
       });
     },
 
     getHistorical(documentId) {
-      return guard(async () => hitFrom(await historical.get(documentId), null));
-    },
-
-    findHistoricalPrices(query) {
       return guard(async () => {
-        const rows = await historical.prices(query);
-        return rows.map((row) => ({
-          documentId: row.documentId,
-          filename: row.filename,
-          evidenceStatus: row.evidenceStatus,
-          classification: "UNKNOWN",
-          documentDate: row.observedOn,
-          citation: `Source: ${row.filename}`,
-          confidence: row.confidence,
-          field: "unit_price",
-          value: formatMoney(row.pricePaise),
-          authoritative: false as const,
-        }));
+        const document = await historical.get(documentId);
+        if (!document) return null;
+        return decorate(document, "document_number", null, null);
       });
     },
 
-    findCustomerHistory(query) {
-      return guard(() =>
-        historical
-          .search({ mode: "keyword", query, type: null, dateFrom: "", dateTo: "", gstin: null, limit: 20, offset: 0 })
-          .then((rows) => rows.flatMap((row) => {
-            const hit = hitFrom(row, "customer_name");
-            return hit ? [hit] : [];
-          })),
-      );
+    findHistoricalPrices(query, includeRejected = false) {
+      return guard(async () => {
+        const rows = selectEvidence(await historical.prices(query), includeRejected).slice(0, 20);
+        const hits: HistoricalHit[] = [];
+        for (const row of rows) {
+          const document = await historical.get(row.documentId);
+          if (!document) {
+            hits.push({
+              documentId: row.documentId,
+              documentNumber: null,
+              filename: row.filename,
+              source: row.filename,
+              evidenceStatus: row.evidenceStatus,
+              reliability: row.evidenceStatus === "VERIFIED" ? "verified" : "unverified",
+              classification: "UNKNOWN",
+              documentDate: row.observedOn,
+              observedDate: row.observedOn,
+              citation: `Source: ${row.filename}`,
+              page: null,
+              provenanceComplete: false,
+              confidence: row.confidence,
+              field: "unit_price",
+              value: formatMoney(row.pricePaise),
+              observedValue: formatMoney(row.pricePaise),
+              pricePaise: row.pricePaise,
+              customer: null,
+              product: row.productLabel,
+              fields: [],
+              currentCustomer: null,
+              currentProduct: null,
+              customerResolution: "none",
+              productResolution: "none",
+              candidateCustomerNames: [],
+              candidateProductNames: [],
+              discrepancy: null,
+              authoritative: false,
+            });
+            continue;
+          }
+          const hit = await decorate(document, "unit_price", row.productId, row.pricePaise);
+          const printed = hit.observedValue ?? formatMoney(row.pricePaise);
+          hits.push({ ...hit, value: printed, observedValue: printed, pricePaise: row.pricePaise, confidence: hit.confidence ?? row.confidence });
+        }
+        return hits;
+      });
     },
 
-    findProductHistory(query) {
-      return guard(() =>
-        historical
-          .search({ mode: "keyword", query, type: null, dateFrom: "", dateTo: "", gstin: null, limit: 20, offset: 0 })
-          .then((rows) => rows.flatMap((row) => {
-            const hit = hitFrom(row, "product_name");
-            return hit ? [hit] : [];
-          })),
-      );
+    findCustomerHistory(query, includeRejected = false) {
+      return guard(async () => {
+        const rows = await historical.search({ mode: "keyword", query, type: null, dateFrom: "", dateTo: "", gstin: null, limit: 50, offset: 0 });
+        const visible = selectEvidence(rows.map((row) => ({ ...row, evidenceStatus: row.status })), includeRejected).slice(0, 20);
+        const hits: HistoricalHit[] = [];
+        for (const row of visible) hits.push(await decorate(row, "customer_name", null, null));
+        return hits;
+      });
+    },
+
+    findProductHistory(query, includeRejected = false) {
+      return guard(async () => {
+        const rows = await historical.search({ mode: "keyword", query, type: null, dateFrom: "", dateTo: "", gstin: null, limit: 50, offset: 0 });
+        const visible = selectEvidence(rows.map((row) => ({ ...row, evidenceStatus: row.status })), includeRejected).slice(0, 20);
+        const hits: HistoricalHit[] = [];
+        for (const row of visible) hits.push(await decorate(row, "product_name", null, null));
+        return hits;
+      });
     },
 
     searchDocuments(request: DocumentSearchRequest) {

@@ -50,17 +50,59 @@ export interface DocumentListRow {
   grandTotalPaise: number | null;
 }
 
+/** A current master row shown beside evidence. It is never copied from the evidence. */
+export interface CurrentMasterView {
+  kind: "customer" | "product";
+  id: string;
+  name: string;
+  authoritative: true;
+  gstin: string | null;
+  address: string | null;
+  approvedPricePaise: number | null;
+  gstRateBp: number | null;
+  description: string | null;
+}
+
+export interface HistoricalFieldHit {
+  field: string;
+  observedValue: string;
+  confidence: number;
+  page: number | null;
+  fieldStatus: string;
+  authoritative: false;
+}
+
 /** A historical hit. `authoritative` is always false. */
 export interface HistoricalHit {
   documentId: string;
+  documentNumber: string | null;
   filename: string;
+  source: string;
   evidenceStatus: string;
+  /** Verified evidence is trusted evidence. Anything else must be described as unverified. */
+  reliability: "verified" | "unverified";
   classification: string;
   documentDate: string | null;
+  observedDate: string | null;
   citation: string;
+  page: number | null;
+  provenanceComplete: boolean;
   confidence: number | null;
   field: string | null;
   value: string | null;
+  observedValue: string | null;
+  pricePaise: number | null;
+  customer: string | null;
+  product: string | null;
+  fields: readonly HistoricalFieldHit[];
+  currentCustomer: CurrentMasterView | null;
+  currentProduct: CurrentMasterView | null;
+  customerResolution: "unique" | "ambiguous" | "none";
+  productResolution: "unique" | "ambiguous" | "none";
+  candidateCustomerNames: readonly string[];
+  candidateProductNames: readonly string[];
+  /** Comma-separated codes when a historical fact and the current master differ. Null when they do not. */
+  discrepancy: string | null;
   authoritative: false;
 }
 

@@ -72,10 +72,11 @@ export interface CopilotGateway {
     type: "QUOTATION" | "PROFORMA_INVOICE" | "TAX_INVOICE" | "PURCHASE_ORDER" | "OTHER" | "UNKNOWN" | null;
     dateFrom: string;
     dateTo: string;
+    includeRejected?: boolean;
   }): Promise<readonly HistoricalHit[]>;
   getHistorical(documentId: string): Promise<HistoricalHit | null>;
-  findHistoricalPrices(query: string): Promise<readonly HistoricalHit[]>;
-  findCustomerHistory(query: string): Promise<readonly HistoricalHit[]>;
-  findProductHistory(query: string): Promise<readonly HistoricalHit[]>;
+  findHistoricalPrices(query: string, includeRejected?: boolean): Promise<readonly HistoricalHit[]>;
+  findCustomerHistory(query: string, includeRejected?: boolean): Promise<readonly HistoricalHit[]>;
+  findProductHistory(query: string, includeRejected?: boolean): Promise<readonly HistoricalHit[]>;
   note(tool: string, entityType: string, entityId: string): Promise<void>;
 }

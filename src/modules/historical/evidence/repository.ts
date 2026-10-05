@@ -506,6 +506,7 @@ const priceRow = z.object({
   document_id: column.text(),
   filename: column.text(),
   product_label: column.text(),
+  product_id: column.text().nullable(),
   observed_on: column.text().nullable(),
   price_paise: column.integer(),
   confidence: column.integer(),
@@ -517,7 +518,7 @@ export async function pricesForLabel(tx: SqlExecutor, label: string): Promise<Pr
   const rows = await selectRows(
     tx,
     priceRow,
-    `SELECT p.id, p.document_id, d.filename, p.product_label, p.observed_on, p.price_paise, p.confidence, p.evidence_status
+    `SELECT p.id, p.document_id, d.filename, p.product_label, p.product_id, p.observed_on, p.price_paise, p.confidence, p.evidence_status
      FROM historical_price_observations p
      JOIN historical_documents d ON d.id = p.document_id
      WHERE lower(p.product_label) LIKE ? ESCAPE '~'
@@ -529,6 +530,7 @@ export async function pricesForLabel(tx: SqlExecutor, label: string): Promise<Pr
     documentId: row.document_id,
     filename: row.filename,
     productLabel: row.product_label,
+    productId: row.product_id,
     observedOn: row.observed_on,
     pricePaise: row.price_paise,
     confidence: row.confidence,

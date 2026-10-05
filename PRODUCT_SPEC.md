@@ -65,7 +65,9 @@ e-invoicing/IRN integration, accounting ledger export. The architecture must not
 7. **Confirmation only when it matters.** Confirm: delete, finalize, change approved price, change document number,
    change tax, move/rename originals. Do not confirm ordinary draft edits.
 8. **Ask, don't guess, on money.** If a financial value is ambiguous (two approved prices, unclear advance), the
-   Copilot asks. If it is unambiguous from master data, it proceeds.
+   Copilot asks. If it is unambiguous from master data, it proceeds. A historical observation and the current
+   approved price are different facts. When a question does not say which one it wants, the Copilot presents both
+   or asks.
 
 ## 6. Copilot command set
 
@@ -85,6 +87,11 @@ Example — "Sample Customer साठी NC Cutter चा PI बनव आण�
 ```
 
 Amounts from language are captured as `{value, unit}` and converted to paise by application code, not by the model.
+
+`SEARCH_PRICE_HISTORY` and the customer and product history tools are read-only evidence. Each result carries
+`authoritative: false`, the evidence status, and a source (filename and page). Verified evidence is preferred.
+Rejected evidence is omitted unless the user asks to inspect it. A historical price, GSTIN, tax rate, or
+description never replaces the current master.
 
 ## 7. Reference document — Teknic Proforma Invoice layout
 
