@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 
 use rusqlite::{params_from_iter, Connection};
@@ -39,9 +39,14 @@ pub fn open_connection(path: &Path) -> HostResult<Connection> {
 /// calls, and they must reach the same connection. The frontend serializes access; the mutex
 /// here only protects the connection object itself. The connection is restricted to data access
 /// (see `hardening`), so the webview cannot change the schema, attach files or change pragmas.
-pub struct Database {
-    connection: Mutex<Option<Connection>>,
+struct Slot {
+    connection: Option<Connection>,
     open_error: Option<String>,
+}
+
+pub struct Database {
+    path: PathBuf,
+    slot: Mutex<Slot>,
 }
 
 impl Database {
@@ -49,34 +54,80 @@ impl Database {
         let connection = open_connection(path)?;
         restrict_to_data_access(&connection)?;
         Ok(Self {
-            connection: Mutex::new(Some(connection)),
-            open_error: None,
+            path: path.to_path_buf(),
+            slot: Mutex::new(Slot {
+                connection: Some(connection),
+                open_error: None,
+            }),
         })
     }
 
     /// A database that failed to open. Every call reports the reason so the UI can explain it.
     pub fn unavailable(reason: String) -> Self {
         Self {
-            connection: Mutex::new(None),
-            open_error: Some(reason),
+            path: PathBuf::new(),
+            slot: Mutex::new(Slot {
+                connection: None,
+                open_error: Some(reason),
+            }),
         }
+    }
+
+    fn lock(&self) -> HostResult<MutexGuard<'_, Slot>> {
+        self.slot
+            .lock()
+            .map_err(|_| HostError::unavailable("database lock poisoned"))
     }
 
     fn with_connection<T>(
         &self,
         operation: impl FnOnce(&Connection) -> HostResult<T>,
     ) -> HostResult<T> {
-        let guard: MutexGuard<'_, Option<Connection>> = self
-            .connection
-            .lock()
-            .map_err(|_| HostError::unavailable("database lock poisoned"))?;
-        match guard.as_ref() {
+        let guard = self.lock()?;
+        match guard.connection.as_ref() {
             Some(connection) => operation(connection),
             None => Err(HostError::unavailable(
-                self.open_error
+                guard
+                    .open_error
                     .clone()
                     .unwrap_or_else(|| "database is not open".into()),
             )),
+        }
+    }
+
+    /// Closes the webview connection, runs `swap` while the file is not open, then opens it again.
+    ///
+    /// `swap` must leave `self.path` as a database this process can open. If `swap` fails after
+    /// changing the file, it has to put the previous file back before returning.
+    pub fn replace_while_closed(
+        &self,
+        swap: impl FnOnce(&Path) -> HostResult<()>,
+    ) -> HostResult<()> {
+        let mut guard = self.lock()?;
+        if let Some(connection) = guard.connection.as_ref() {
+            if !connection.is_autocommit() {
+                connection.execute_batch("ROLLBACK")?;
+            }
+        }
+        guard.connection = None;
+        let swapped = swap(&self.path);
+        match open_connection(&self.path).and_then(|connection| {
+            restrict_to_data_access(&connection)?;
+            Ok(connection)
+        }) {
+            Ok(connection) => {
+                guard.connection = Some(connection);
+                guard.open_error = None;
+                swapped
+            }
+            Err(error) => {
+                let message = match &swapped {
+                    Ok(()) => error.to_string(),
+                    Err(swap_error) => format!("{swap_error}; then {error}"),
+                };
+                guard.open_error = Some(message.clone());
+                Err(HostError::unavailable(message))
+            }
         }
     }
 

@@ -1,3 +1,5 @@
+export { createBusinessBackup, inspectBusinessBackup, restoreBusinessBackup, BackupFailure } from "./backup";
+export type { BackupFailureCode, BackupReport, InspectedBackup, RestoreReport } from "./backup";
 export { getAppVersion, invokeCommand, isTauri } from "./tauri";
 export { listHistoricalFiles, readHistoricalFile } from "./files";
 export { recognizeHistoricalFile } from "./ocr";

@@ -12,6 +12,7 @@ import { DocumentPage } from "@/modules/documents/ui/DocumentPage";
 import { DocumentsPage } from "@/modules/documents/ui/DocumentsPage";
 import { ProductFormPage } from "@/modules/products/ui/ProductFormPage";
 import { ProductsPage } from "@/modules/products/ui/ProductsPage";
+import { BackupPage } from "@/modules/backup/ui/BackupPage";
 import { SettingsPage } from "@/modules/settings/ui/SettingsPage";
 import { AppContextProvider, useServices } from "./app-context";
 import type { BootstrappedApp } from "./bootstrap";
@@ -60,6 +61,7 @@ export function App({ app }: { app: BootstrappedApp }) {
             <Route index element={<HomeRoute />} />
             <Route path="company" element={<CompanyPage />} />
             <Route path="settings" element={<SettingsPage />} />
+            <Route path="backup" element={<BackupPage />} />
             <Route path="customers" element={<CustomersPage />} />
             <Route path="customers/new" element={<CustomerFormPage />} />
             <Route path="customers/:customerId" element={<CustomerFormPage />} />

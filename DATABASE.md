@@ -214,6 +214,8 @@ Audit rows for these actions store the field name and the old and new field valu
 
 The Copilot reads these same tables through the historical service. It does not select `historical_document_bodies.body`. It does not add a table. A read does not write `product_prices`, customers, or products.
 
+Backup and restore do not add a table or a migration. They copy the existing database with SQLite's online backup API and copy `generated/`, `originals/` and `documents/`. The audit actions are `backup.created`, `backup.restore_started`, `backup.restore_completed` and `backup.restore_failed`. `new_value` holds a schema version, a file count and a byte count, or a short failure reason. It does not hold document text or the database. `entity_type` is `backup`. `user_id` stays null.
+
 ### 6.8 Settings
 
 `app_settings` (per installation: UI language, backup retention) vs typed company tables (per company). Both

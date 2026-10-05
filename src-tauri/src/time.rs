@@ -40,6 +40,10 @@ impl UtcTimestamp {
         format!("{y:04}-{mo:02}-{d:02}T{h:02}:{mi:02}:{s:02}.{ms:03}Z")
     }
 
+    pub fn unix_millis(self) -> u64 {
+        self.unix_millis
+    }
+
     /// `20260927T140509Z`, safe in file names on every platform.
     pub fn compact(self) -> String {
         let (y, mo, d, h, mi, s, _) = self.parts();

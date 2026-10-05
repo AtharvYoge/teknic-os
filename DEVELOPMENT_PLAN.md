@@ -20,7 +20,7 @@ Each phase ends with: **implement → test → run → verify → document**. We
 | 9 | Search | Tokenizer chosen by trigram prototype + Marathi search tests; exact / keyword / structured filters; source-linked results | ✅ Historical search done locally — character trigrams, no FTS. Broader app search is still open |
 | 10 | AI Copilot | Provider calls in the Rust host (keys never in the webview), command schema, resolver, confirmations, live preview, cited answers, graceful offline | ✅ Foundation plus read-only historical tools. Verified evidence is preferred; rejected evidence is excluded unless asked; current masters are shown beside observations and are not updated. Document text stays data |
 | 11 | English / Marathi completion | Full UI coverage, Marathi/mixed command tests, document language options | |
-| 12 | Backup + audit viewer + polish | Backups of DB + PDFs + metadata with integrity and restore verification, second location (USB/network), retention & status, audit viewer, performance pass | |
+| 12 | Backup + audit viewer + polish | Backups of DB + PDFs + metadata with integrity and restore verification, second location (USB/network), retention & status, audit viewer, performance pass | ✅ Backup and restore. A chosen local folder, a versioned manifest, hash and schema checks, a safety copy before replace, and reload. No scheduler, no retention cleaner, no audit viewer, no polish pass |
 
 i18n infrastructure exists from Phase 0; every phase ships its strings in both languages. Phase 11 is completion and
 review, not a retrofit.

@@ -53,7 +53,7 @@ export const NAVIGATION: readonly NavSection[] = [
     items: [
       { id: "company", path: "/company", icon: Building2, planned: false },
       { id: "audit", path: "/audit", icon: ScrollText, planned: true },
-      { id: "backup", path: "/backup", icon: DatabaseBackup, planned: true },
+      { id: "backup", path: "/backup", icon: DatabaseBackup, planned: false },
       { id: "settings", path: "/settings", icon: Settings, planned: false },
     ],
   },

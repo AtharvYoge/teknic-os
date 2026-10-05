@@ -428,9 +428,43 @@ including Devanagari, plus exact and structured filters (number, GSTIN, date, ty
 If it is added later, it sits on top of this deterministic search.
 
 ### 9.10 Backups (decision 16)
-Backups include the database (online backup API), generated PDFs and required metadata, with integrity verification
-of every backup, a restore verification, and a copy to a second location (USB or network). Pre-migration backups
-already exist (§5.5).
+A backup is a folder of business data, not a copy of the application. The operator chooses a local folder (another
+drive or a USB drive). The host writes it under a staging name, checks it, then renames it to
+`TEKNIC-OS-BACKUP-<timestamp>`. A failed run deletes the staging folder and does not leave a folder that looks finished.
+
+```
+TEKNIC-OS-BACKUP-…/
+  manifest.json
+  database/teknic.db
+  generated/…
+  originals/…
+  documents/…
+```
+
+`manifest.json` (format version 1) records the application version, schema version, time, database SHA-256, the
+component list, file count, total size, and a SHA-256 for every included file. It also says, in plain language, that
+original historical source files are **not** included. Those files stay at the path stored on the evidence row. The
+backup keeps that path, the file name, the size and the SHA-256. It does not copy the customer's old folders.
+`originals/` is included only for files TEKNIC OS itself already stored there.
+
+Included: the SQLite database (company, customers, machines, prices, documents, versions, lines, advances, relations,
+number sequences, audit, historical evidence, review state and links) and the managed `generated/`, `originals/` and
+`documents/` trees. Not included: application binaries, logs, previous backups, the OS credential store, the AI
+provider key, and temporary files. The backup is not encrypted. The operator has to keep the drive safe. This phase
+does not add a scheduler or a retention cleaner. Pre-migration backups (§5.5) still run on their own.
+
+The database file is written with SQLite's online backup API on a maintenance connection, then checkpointed, then
+hashed. A copy of the live file is not taken while WAL frames are still uncheckpointed. Before the backup is called
+successful, the host checks `PRAGMA integrity_check`, foreign keys, the schema version, every file hash, and that
+every listed file is present.
+
+Restore reads the manifest first. A newer schema is refused. A damaged or incomplete backup is refused. An older
+schema is accepted and migrated with the existing runner after the files are in place. Before the live files are
+replaced, the host writes `backup.restore_started`, then a safety backup of the current data under
+`backups/pre-restore/`. The webview connection is closed so Windows releases the file, the WAL sidecars are removed,
+and the new files are copied in. If that copy or its check fails, the safety backup is put back. On success the host
+writes `backup.restore_completed` and the window reloads. Audit rows name the action and a short summary. They do
+not contain the database.
 
 ### 9.11 AI Copilot
 ```

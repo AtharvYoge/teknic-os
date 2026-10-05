@@ -2,6 +2,7 @@
 //! logging). Business rules live in the TypeScript application, not here.
 
 mod ai;
+mod backup;
 mod commands;
 mod database;
 mod error;
@@ -101,6 +102,9 @@ pub fn run() {
             commands::ai::ai_credential_set,
             commands::ai::ai_credential_clear,
             commands::ai::ai_complete,
+            commands::backup::backup_create,
+            commands::backup::backup_inspect,
+            commands::backup::backup_restore,
         ])
         .run(tauri::generate_context!())
         .expect("failed to start TEKNIC OS");
