@@ -378,11 +378,20 @@ A SHA-256 identifies the bytes. The original path, name, size and modified time 
 never deletes, renames, moves or overwrites the original. The same bytes imported again are a duplicate sighting.
 Changed bytes at the same path add a new evidence row and keep the previous one.
 
-Classification and field extraction are local and deterministic (labeled lines). There is no separate OCR field
-extractor. A file is read off the UI thread: native PDF or plain text is used when it has useful text; only an
-image, or a PDF whose native text is empty, is sent to the OCR port. The port returns page-aware text
-(`page`, `text`, `confidence`). Those pages enter the same labeled-line extractor, confidence rules and review
-statuses as native text.
+Classification is local and deterministic. Field extraction is a separate local pipeline, and there is
+no LLM step in it: a model is not asked to invent a customer, a price, or a missing line. The layers are
+normalize the page (line endings and repeated spaces only), detect a known label, take a same-line value, or
+the next line, or one short continuation when the layout supports it, then check GSTIN, date, money, quantity
+and tax-rate shapes. A failed check keeps the printed candidate and lowers confidence. A second, different
+candidate for the same field keeps the first, records the other, and requires review. Letters are not rewritten
+(an O is not turned into 0). The page number stays on the field, so a citation can still say which page it came
+from. PAN and state are not stored: the evidence field list has no key for them, and adding one would be a
+schema change this phase does not make.
+
+There is no separate OCR field extractor. A file is read off the UI thread: native PDF or plain text is used
+when it has useful text; only an image, or a PDF whose native text is empty, is sent to the OCR port. The port
+returns page-aware text (`page`, `text`, `confidence`). Those pages enter the same extractor, confidence rules
+and review statuses as native text.
 
 The Windows implementation is the operating system's `Windows.Media.Ocr` and `Windows.Data.Pdf` (WinRT), compiled
 in with the `windows` crate on the Windows target only. It runs offline inside the packaged application. It does

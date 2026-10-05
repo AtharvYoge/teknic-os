@@ -820,6 +820,7 @@ export const en = {
     classification: "Document type",
     confidence: "Confidence",
     field: "Field",
+    page: "Page {{page}}",
     extracted: "Extracted",
     approve: "Approve",
     reject: "Reject",

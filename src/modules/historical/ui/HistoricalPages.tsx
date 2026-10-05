@@ -335,7 +335,11 @@ export function HistoricalDocumentPage() {
             {document.fields.map((field) => (
               <tr key={field.id} className="border-t border-zinc-100">
                 <td className="py-1">{t(fieldKey(field.key))}</td>
-                <td className="py-1">{field.value}</td>
+                <td className="py-1">
+                  <div>{field.value}</div>
+                  {field.page !== null ? <div className="text-zinc-500">{t("historical.page", { page: field.page })}</div> : null}
+                  {field.sourceSpan?.includes(" | ") ? <div className="text-zinc-500">{field.sourceSpan}</div> : null}
+                </td>
                 <td className="py-1">
                   {format.percent(field.confidence)}
                   {field.confidence < LOW_CONFIDENCE ? ` · ${t("historical.lowConfidence")}` : ""}

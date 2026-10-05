@@ -88,6 +88,7 @@ export interface EvidenceFieldView {
   value: string;
   confidence: number;
   page: number | null;
+  sourceSpan: string | null;
   fieldStatus: "AUTO" | "NEEDS_REVIEW" | "CONFIRMED" | "CORRECTED";
 }
 

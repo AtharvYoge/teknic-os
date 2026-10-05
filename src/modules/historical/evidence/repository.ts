@@ -30,6 +30,7 @@ const fieldRow = z.object({
   value: column.text(),
   confidence: column.integer(),
   page: column.integer().nullable(),
+  source_span: column.text().nullable(),
   field_status: z.enum(["AUTO", "NEEDS_REVIEW", "CONFIRMED", "CORRECTED"]),
 });
 
@@ -73,7 +74,7 @@ async function extractionOf(tx: SqlExecutor, documentId: string): Promise<Extrac
      LEFT JOIN historical_document_text t ON t.document_id = d.id
      LEFT JOIN historical_extraction_runs r ON r.document_id = d.id
      WHERE d.id = ?
-     ORDER BY r.finished_at DESC, r.id DESC
+     ORDER BY r.finished_at DESC, r.rowid DESC
      LIMIT 1`,
     [documentId],
   );
@@ -87,7 +88,7 @@ async function fieldsOf(tx: SqlExecutor, documentId: string): Promise<EvidenceFi
   const rows = await selectRows(
     tx,
     fieldRow,
-    `SELECT id, field_key, value, confidence, page, field_status
+    `SELECT id, field_key, value, confidence, page, source_span, field_status
      FROM historical_document_fields WHERE document_id = ? ORDER BY field_key`,
     [documentId],
   );
@@ -97,6 +98,7 @@ async function fieldsOf(tx: SqlExecutor, documentId: string): Promise<EvidenceFi
     value: row.value,
     confidence: row.confidence,
     page: row.page,
+    sourceSpan: row.source_span,
     fieldStatus: row.field_status,
   }));
 }
@@ -237,7 +239,7 @@ export async function findExtraction(tx: SqlExecutor, sha256: string): Promise<{
     priorRow,
     `SELECT d.id AS id,
             COALESCE((SELECT char_count FROM historical_document_text WHERE document_id = d.id), 0) AS char_count,
-            (SELECT state FROM historical_extraction_runs WHERE document_id = d.id ORDER BY finished_at DESC, id DESC LIMIT 1) AS state
+            (SELECT state FROM historical_extraction_runs WHERE document_id = d.id ORDER BY finished_at DESC, rowid DESC LIMIT 1) AS state
      FROM historical_documents d
      WHERE d.sha256 = ?`,
     [sha256],

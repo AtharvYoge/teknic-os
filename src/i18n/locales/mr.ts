@@ -818,6 +818,7 @@ export const mr: TranslationResources = {
     classification: "दस्तऐवजाचा प्रकार",
     confidence: "खात्री",
     field: "क्षेत्र",
+    page: "पान {{page}}",
     extracted: "काढलेले",
     approve: "मंजूर करा",
     reject: "नाकारा",

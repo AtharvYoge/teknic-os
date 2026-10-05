@@ -8,7 +8,7 @@ import {
   type HistoricalFileSource,
   type ImportProgress,
 } from "../domain/model";
-import { extractDocumentFields, pricePaise } from "../extraction/fields";
+import { calendarDateFromEvidence, extractDocumentFields, pricePaise } from "../extraction/fields";
 import { extractPdfText, extractPlainText, mediaTypeFor } from "../extraction/text";
 import { sha256Hex } from "../evidence/hash";
 import * as repo from "../evidence/repository";
@@ -142,7 +142,7 @@ async function storeText(
     const status = evidenceStatus(content.classificationConfidence, content.fields);
     const number = content.fields.find((field) => field.key === "document_number")?.value ?? null;
     const dateField = content.fields.find((field) => field.key === "document_date");
-    const date = dateField && /^\d{4}-\d{2}-\d{2}$/.test(dateField.value) ? dateField.value : null;
+    const date = dateField ? calendarDateFromEvidence(dateField.value) : null;
     const unit = content.fields.find((field) => field.key === "unit_price");
     const paise = pricePaise(unit);
     const label = content.fields.find((field) => field.key === "product_name")?.value ?? file.name;
