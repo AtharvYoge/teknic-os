@@ -1,6 +1,7 @@
 import type { SqlDatabase, SqlExecutor } from "@/core/database";
 import { createUlid } from "@/core/ids";
 import { recordAudit, type NewAuditRecord } from "@/modules/audit";
+import { openAccess, type Access, type Actor } from "@/modules/identity/access";
 import { createDocumentRepository, type DocumentRepository } from "../data/document-repository";
 import { documentNotFound } from "../domain/errors";
 import type { CommercialDocument } from "../domain/model";
@@ -17,6 +18,9 @@ export interface DocumentDeps {
   repositoryFor: (executor: SqlExecutor) => DocumentRepository;
   audit: (tx: SqlExecutor, record: NewAuditRecord) => Promise<void>;
   clock: DocumentClock;
+  access: Access;
+  /** Set for the duration of one authorized call. Not shared across calls. */
+  actor: Actor | null;
 }
 
 export function defaultDocumentDeps(db: SqlDatabase, overrides: Partial<Omit<DocumentDeps, "db">> = {}): DocumentDeps {
@@ -25,7 +29,13 @@ export function defaultDocumentDeps(db: SqlDatabase, overrides: Partial<Omit<Doc
     repositoryFor: overrides.repositoryFor ?? createDocumentRepository,
     audit: overrides.audit ?? recordAudit,
     clock: overrides.clock ?? { ulid: () => createUlid(), now: () => new Date().toISOString() },
+    access: overrides.access ?? openAccess(),
+    actor: overrides.actor ?? null,
   };
+}
+
+export async function authorize(deps: DocumentDeps, permission: Parameters<Access["allow"]>[0]): Promise<DocumentDeps> {
+  return { ...deps, actor: await deps.access.allow(permission) };
 }
 
 export async function requireDocument(repository: DocumentRepository, id: string): Promise<CommercialDocument> {
@@ -44,7 +54,8 @@ export function auditRecord(
 ): NewAuditRecord {
   return {
     id: deps.clock.ulid(),
-    userId: null,
+    userId: deps.actor?.id ?? null,
+    actorName: deps.actor?.displayName ?? null,
     action,
     entityType: "document",
     entityId: documentId,

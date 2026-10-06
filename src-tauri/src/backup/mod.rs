@@ -321,12 +321,29 @@ fn schema_of(path: &Path) -> HostResult<u32> {
         .map_err(|error| backup_error("corrupt", error.to_string()))
 }
 
-/// Writes a complete backup folder into `destination`. The folder appears only after every check passes.
+#[derive(Clone)]
+pub struct BackupActor {
+    pub id: String,
+    pub name: String,
+}
+
+/// Test entry with no signed-in actor. The command path uses `create_backup_as`.
+#[cfg(test)]
 pub fn create_backup(
     paths: &AppPaths,
     destination: &Path,
     application_version: &str,
     now: UtcTimestamp,
+) -> HostResult<BackupReport> {
+    create_backup_as(paths, destination, application_version, now, None)
+}
+
+pub fn create_backup_as(
+    paths: &AppPaths,
+    destination: &Path,
+    application_version: &str,
+    now: UtcTimestamp,
+    actor: Option<BackupActor>,
 ) -> HostResult<BackupReport> {
     if !paths.database_file.is_file() {
         return Err(backup_error(
@@ -353,6 +370,7 @@ pub fn create_backup(
         &serde_json::json!({ "createdAt": now.iso() }).to_string(),
         now,
         1,
+        actor.as_ref(),
     )?;
     {
         let connection = open_connection(&database_target)?;
@@ -444,6 +462,7 @@ pub fn create_backup(
         .to_string(),
         now,
         1,
+        actor.as_ref(),
     )?;
     log::info!(
         "Backup created at {} ({} files, schema {schema_version})",
@@ -660,6 +679,7 @@ fn verify_installed(paths: &AppPaths, expected_schema: u32) -> HostResult<()> {
 
 static AUDIT_SEQUENCE: AtomicU32 = AtomicU32::new(0);
 
+#[allow(clippy::too_many_arguments)]
 fn record_audit(
     database_file: &Path,
     action: &str,
@@ -668,6 +688,7 @@ fn record_audit(
     new_value: &str,
     now: UtcTimestamp,
     kind: u8,
+    actor: Option<&BackupActor>,
 ) -> HostResult<()> {
     if !database_file.is_file() {
         return Ok(());
@@ -688,11 +709,35 @@ fn record_audit(
     if id.len() != 26 {
         return Err(backup_error("failed", "audit id is the wrong length"));
     }
-    connection.execute(
-        "INSERT INTO audit_logs (id, user_id, action, entity_type, entity_id, old_value, new_value, summary)
-         VALUES (?1, NULL, ?2, 'backup', ?3, NULL, ?4, ?5)",
-        params![id, action, entity_id, new_value, summary],
-    )?;
+    let has_actor_name: bool = connection
+        .query_row(
+            "SELECT COUNT(*) FROM pragma_table_info('audit_logs') WHERE name = 'actor_name'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap_or(0)
+        == 1;
+    if has_actor_name {
+        connection.execute(
+            "INSERT INTO audit_logs (id, user_id, actor_name, action, entity_type, entity_id, old_value, new_value, summary)
+             VALUES (?1, ?2, ?3, ?4, 'backup', ?5, NULL, ?6, ?7)",
+            params![
+                id,
+                actor.map(|person| person.id.as_str()),
+                actor.map(|person| person.name.as_str()),
+                action,
+                entity_id,
+                new_value,
+                summary
+            ],
+        )?;
+    } else {
+        connection.execute(
+            "INSERT INTO audit_logs (id, user_id, action, entity_type, entity_id, old_value, new_value, summary)
+             VALUES (?1, NULL, ?2, 'backup', ?3, NULL, ?4, ?5)",
+            params![id, action, entity_id, new_value, summary],
+        )?;
+    }
     Ok(())
 }
 
@@ -720,6 +765,11 @@ pub fn restore_backup(
     let mut safety_path = None;
     let mut migrated_from = None;
     let schema_before = inspected.manifest.schema_version;
+    let actor = database.signed_in_user()?.map(|user| BackupActor {
+        id: user.id,
+        name: user.display_name,
+    });
+    let actor_for_swap = actor.clone();
     let swapped = database.replace_while_closed(|_| {
         if paths.database_file.is_file() {
             let _ = record_audit(
@@ -734,12 +784,14 @@ pub fn restore_backup(
                 &serde_json::json!({ "schemaVersion": schema_before }).to_string(),
                 now,
                 2,
+                actor_for_swap.as_ref(),
             );
-            let safety = create_backup(
+            let safety = create_backup_as(
                 paths,
                 &paths.backups.join("pre-restore"),
                 env!("CARGO_PKG_VERSION"),
                 now,
+                actor_for_swap.clone(),
             )?;
             safety_path = Some(safety.path.clone());
         }
@@ -768,6 +820,7 @@ pub fn restore_backup(
                 &serde_json::json!({ "reason": error.to_string() }).to_string(),
                 now,
                 4,
+                actor.as_ref(),
             );
         }
         return Err(error);
@@ -786,6 +839,7 @@ pub fn restore_backup(
                 &serde_json::json!({ "reason": error.to_string() }).to_string(),
                 now,
                 4,
+                actor.as_ref(),
             );
             return Err(backup_error("failed", error.to_string()));
         }
@@ -807,6 +861,7 @@ pub fn restore_backup(
         .to_string(),
         now,
         3,
+        actor.as_ref(),
     )?;
     log::info!("Restore completed from {}", backup_dir.display());
     Ok(RestoreReport {

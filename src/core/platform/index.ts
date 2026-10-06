@@ -1,3 +1,5 @@
+export { authCreateUser, authListUsers, authLogin, authLogout, authSession, authSetupOwner, authSetActive, authStatus, AuthFailure } from "./auth";
+export type { AuthFailureCode, AuthStatus, ListedUser, SignedInUser } from "./auth";
 export { createBusinessBackup, inspectBusinessBackup, restoreBusinessBackup, BackupFailure } from "./backup";
 export type { BackupFailureCode, BackupReport, InspectedBackup, RestoreReport } from "./backup";
 export { getAppVersion, invokeCommand, isTauri } from "./tauri";

@@ -2,6 +2,7 @@
 //! logging). Business rules live in the TypeScript application, not here.
 
 mod ai;
+mod auth;
 mod backup;
 mod commands;
 mod database;
@@ -102,6 +103,14 @@ pub fn run() {
             commands::ai::ai_credential_set,
             commands::ai::ai_credential_clear,
             commands::ai::ai_complete,
+            commands::auth::auth_status,
+            commands::auth::auth_setup_owner,
+            commands::auth::auth_login,
+            commands::auth::auth_logout,
+            commands::auth::auth_session,
+            commands::auth::auth_create_user,
+            commands::auth::auth_set_active,
+            commands::auth::auth_list_users,
             commands::backup::backup_create,
             commands::backup::backup_inspect,
             commands::backup::backup_restore,

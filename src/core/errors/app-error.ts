@@ -41,7 +41,8 @@ export type ErrorCode =
   | "DOCUMENT_NOT_EDITABLE"
   | "DOCUMENT_CANNOT_BE_CANCELLED"
   | "DOCUMENT_CONVERSION_INVALID"
-  | "PDF_FAILED";
+  | "PDF_FAILED"
+  | "NOT_AUTHORIZED";
 
 export type ErrorMessageKey = `errors.${keyof typeof en.errors}`;
 

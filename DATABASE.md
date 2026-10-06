@@ -210,13 +210,28 @@ Migration 6's field-status check had no rejected state, and a correction replace
 
 A document status of `VERIFIED` does not change field status. Accept sets that field to `CONFIRMED`. Correct sets `CORRECTED`, copies the previous `value` into `original_value` when that column is still null, and leaves `page` and `source_span` as they were. Reject sets `REJECTED` and leaves the printed value in place. The file, its SHA-256 and the stored body are not updated.
 
-Audit rows for these actions store the field name and the old and new field value (or the old and new status). They do not store the document body. `user_id` stays null until the application has a signed-in user. `historical_document_links` is still the only link table: unlink deletes that row and, for a machine, clears `historical_price_observations.product_id`. It does not change `price_paise` or `product_prices`.
+Audit rows for these actions store the field name and the old and new field value (or the old and new status). They do not store the document body. `user_id` and `actor_name` are the signed-in person when there is one. Rows from before sign-in keep both null. `historical_document_links` is still the only link table: unlink deletes that row and, for a machine, clears `historical_price_observations.product_id`. It does not change `price_paise` or `product_prices`.
 
 The Copilot reads these same tables through the historical service. It does not select `historical_document_bodies.body`. It does not add a table. A read does not write `product_prices`, customers, or products.
 
-Backup and restore do not add a table or a migration. They copy the existing database with SQLite's online backup API and copy `generated/`, `originals/` and `documents/`. The audit actions are `backup.created`, `backup.restore_started`, `backup.restore_completed` and `backup.restore_failed`. `new_value` holds a schema version, a file count and a byte count, or a short failure reason. It does not hold document text or the database. `entity_type` is `backup`. `user_id` stays null.
+Backup and restore do not add a table. They copy the existing database with SQLite's online backup API and copy `generated/`, `originals/` and `documents/`. The audit actions are `backup.created`, `backup.restore_started`, `backup.restore_completed` and `backup.restore_failed`. `new_value` holds a schema version, a file count and a byte count, or a short failure reason. It does not hold document text, the database, or a password. `entity_type` is `backup`. When an owner is signed in, `user_id` and `actor_name` name that owner. Older backup rows keep a null actor.
 
-### 6.8 Settings
+### 6.8 Users (migration 8)
+
+Migration 8 adds `users` and `audit_logs.actor_name`. It does not change company, customer, product, document, or evidence tables. Existing audit rows stay, with a null actor.
+
+| Column | Notes |
+|---|---|
+| `id` | 26 characters. No foreign key from `audit_logs.user_id`, so history survives a deactivated account. |
+| `display_name`, `username` | Username is the sign-in id: lower-case letters, digits, `.`, `_`, `-`. Unique. |
+| `role` | `OWNER` or `STAFF`. |
+| `password_hash` | Argon2id PHC string. Never plaintext. Not selected by the page or written to the backup manifest. |
+| `is_active` | `0` or `1`. An inactive account cannot sign in, and a session that becomes inactive is dropped. |
+| `created_at`, `updated_at` | UTC text. |
+
+`actor_name` is nullable display text copied onto the audit row at write time, so a later rename does not rewrite history. The session is not stored in SQLite. A restored database does not sign anyone in by itself.
+
+### 6.9 Settings
 
 `app_settings` (per installation: UI language, backup retention) vs typed company tables (per company). Both
 validated in code.

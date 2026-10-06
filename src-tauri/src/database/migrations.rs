@@ -35,6 +35,7 @@ pub static MIGRATIONS: &[Migration] = &[
     migration!(5, "documents", "0005_documents.sql"),
     migration!(6, "historical_evidence", "0006_historical_evidence.sql"),
     migration!(7, "historical_review", "0007_historical_review.sql"),
+    migration!(8, "users", "0008_users.sql"),
 ];
 
 const CREATE_MIGRATIONS_TABLE: &str = "

@@ -5,6 +5,8 @@ use rusqlite::{params_from_iter, Connection};
 use serde::Serialize;
 use serde_json::{Map, Value as JsonValue};
 
+use crate::auth::{self, AccessMode, SignedInUser};
+
 use super::hardening::{apply_safe_defaults, restrict_to_data_access};
 use super::values::{json_to_sql, sql_to_json};
 use crate::error::{HostError, HostResult};
@@ -42,6 +44,7 @@ pub fn open_connection(path: &Path) -> HostResult<Connection> {
 struct Slot {
     connection: Option<Connection>,
     open_error: Option<String>,
+    access: AccessMode,
 }
 
 pub struct Database {
@@ -58,6 +61,7 @@ impl Database {
             slot: Mutex::new(Slot {
                 connection: Some(connection),
                 open_error: None,
+                access: AccessMode::Unrestricted,
             }),
         })
     }
@@ -69,7 +73,55 @@ impl Database {
             slot: Mutex::new(Slot {
                 connection: None,
                 open_error: Some(reason),
+                access: AccessMode::Locked,
             }),
+        }
+    }
+
+    /// Production startup. Business SQL waits until someone signs in.
+    pub fn lock_until_sign_in(&self) -> HostResult<()> {
+        self.lock()?.access = AccessMode::Locked;
+        Ok(())
+    }
+
+    pub fn sign_in(&self, user: SignedInUser) -> HostResult<()> {
+        self.lock()?.access = AccessMode::SignedIn(user);
+        Ok(())
+    }
+
+    pub fn sign_out(&self) -> HostResult<()> {
+        self.lock()?.access = AccessMode::Locked;
+        Ok(())
+    }
+
+    pub fn signed_in_user(&self) -> HostResult<Option<SignedInUser>> {
+        Ok(match &self.lock()?.access {
+            AccessMode::SignedIn(user) if user.active => Some(user.clone()),
+            _ => None,
+        })
+    }
+
+    pub fn path_for_auth(&self) -> HostResult<PathBuf> {
+        if self.path.as_os_str().is_empty() {
+            return Err(HostError::unavailable("storage is not ready"));
+        }
+        Ok(self.path.clone())
+    }
+
+    pub fn access_mode(&self) -> HostResult<AccessMode> {
+        Ok(self.lock()?.access.clone())
+    }
+
+    /// Owner session required. An unrestricted connection (tests) is allowed through with no actor.
+    pub fn require_owner(&self) -> HostResult<Option<SignedInUser>> {
+        match &self.lock()?.access {
+            AccessMode::Unrestricted => Ok(None),
+            AccessMode::SignedIn(user) if user.role == "OWNER" && user.active => {
+                Ok(Some(user.clone()))
+            }
+            _ => Err(HostError::invalid_argument(
+                "auth.forbidden: owner session required",
+            )),
         }
     }
 
@@ -83,14 +135,22 @@ impl Database {
         &self,
         operation: impl FnOnce(&Connection) -> HostResult<T>,
     ) -> HostResult<T> {
-        let guard = self.lock()?;
-        match guard.connection.as_ref() {
-            Some(connection) => operation(connection),
+        self.with_connection_mut(|connection, _access| operation(connection))
+    }
+
+    fn with_connection_mut<T>(
+        &self,
+        operation: impl FnOnce(&Connection, &mut AccessMode) -> HostResult<T>,
+    ) -> HostResult<T> {
+        let mut guard = self.lock()?;
+        let open_error = guard.open_error.clone();
+        let Slot {
+            connection, access, ..
+        } = &mut *guard;
+        match connection.as_ref() {
+            Some(connection) => operation(connection, access),
             None => Err(HostError::unavailable(
-                guard
-                    .open_error
-                    .clone()
-                    .unwrap_or_else(|| "database is not open".into()),
+                open_error.unwrap_or_else(|| "database is not open".into()),
             )),
         }
     }
@@ -136,7 +196,9 @@ impl Database {
             .iter()
             .map(json_to_sql)
             .collect::<HostResult<Vec<_>>>()?;
-        self.with_connection(|connection| {
+        self.with_connection_mut(|connection, access| {
+            auth::refresh(connection, access)?;
+            auth::decide(access, sql, false)?;
             let mut statement = connection.prepare(sql)?;
             let columns: Vec<String> = statement
                 .column_names()
@@ -157,11 +219,15 @@ impl Database {
     }
 
     pub fn execute(&self, sql: &str, params: &[JsonValue]) -> HostResult<ExecuteResult> {
-        let values = params
-            .iter()
-            .map(json_to_sql)
-            .collect::<HostResult<Vec<_>>>()?;
-        self.with_connection(|connection| {
+        let mut params = params.to_vec();
+        self.with_connection_mut(|connection, access| {
+            auth::refresh(connection, access)?;
+            auth::decide(access, sql, true)?;
+            auth::stamp_audit(access, sql, &mut params)?;
+            let values = params
+                .iter()
+                .map(json_to_sql)
+                .collect::<HostResult<Vec<_>>>()?;
             let changes = connection.execute(sql, params_from_iter(values))?;
             Ok(ExecuteResult {
                 changes: changes as u64,

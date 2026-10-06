@@ -2,6 +2,7 @@ import type { SqlDatabase, SqlExecutor } from "@/core/database";
 import { AppError } from "@/core/errors";
 import { createUlid } from "@/core/ids";
 import { recordAudit, type NewAuditRecord } from "@/modules/audit";
+import { openAccess, type Access, type Actor } from "@/modules/identity/access";
 import {
   createCustomerRepository,
   type CustomerDetails,
@@ -66,11 +67,13 @@ function aliasRecord(
   action: "customer.alias_added" | "customer.alias_removed",
   customerId: string,
   alias: string,
+  actor: Actor | null,
 ): NewAuditRecord {
   const added = action === "customer.alias_added";
   return {
     id: clock.ulid(),
-    userId: null,
+    userId: actor?.id ?? null,
+    actorName: actor?.displayName ?? null,
     action,
     entityType: "customer",
     entityId: customerId,
@@ -85,6 +88,7 @@ export function createCustomerService(
   repositoryFor: (executor: SqlExecutor) => CustomerRepository = createCustomerRepository,
   audit: (tx: SqlExecutor, record: NewAuditRecord) => Promise<void> = recordAudit,
   clock: CustomerClock = defaultClock(),
+  access: Access = openAccess(),
 ): CustomerService {
   const requireCustomer = async (repository: CustomerRepository, id: string): Promise<Customer> => {
     const customer = await repository.load(id);
@@ -103,7 +107,7 @@ export function createCustomerService(
     }
   };
 
-  const write = async (tx: SqlExecutor, id: string | null, normalized: NormalizedCustomer): Promise<Customer> => {
+  const write = async (tx: SqlExecutor, id: string | null, normalized: NormalizedCustomer, actor: Actor | null): Promise<Customer> => {
     const repository = repositoryFor(tx);
     const existing = id ? await requireCustomer(repository, id) : null;
     await assertAvailable(repository, normalized, existing?.id ?? null);
@@ -120,7 +124,8 @@ export function createCustomerService(
     }
     await audit(tx, {
       id: clock.ulid(),
-      userId: null,
+      userId: actor?.id ?? null,
+      actorName: actor?.displayName ?? null,
       action: existing ? "customer.updated" : "customer.created",
       entityType: "customer",
       entityId: customerId,
@@ -132,10 +137,10 @@ export function createCustomerService(
     const previous = new Map((existing?.aliases ?? []).map((alias) => [normalizeLabel(alias), alias]));
     const next = new Map(saved.aliases.map((alias) => [normalizeLabel(alias), alias]));
     for (const [key, alias] of previous) {
-      if (!next.has(key)) await audit(tx, aliasRecord(clock, "customer.alias_removed", customerId, alias));
+      if (!next.has(key)) await audit(tx, aliasRecord(clock, "customer.alias_removed", customerId, alias, actor));
     }
     for (const [key, alias] of next) {
-      if (!previous.has(key)) await audit(tx, aliasRecord(clock, "customer.alias_added", customerId, alias));
+      if (!previous.has(key)) await audit(tx, aliasRecord(clock, "customer.alias_added", customerId, alias, actor));
     }
     return saved;
   };
@@ -157,24 +162,27 @@ export function createCustomerService(
     },
 
     async create(input) {
+      const actor = await access.allow("customer.write");
       const normalized = parseCustomerInput(input);
-      return db.transaction((tx) => write(tx, null, normalized), { label: "customer.create" });
+      return db.transaction((tx) => write(tx, null, normalized, actor), { label: "customer.create" });
     },
 
     async update(id, input) {
+      const actor = await access.allow("customer.write");
       const normalized = parseCustomerInput(input);
-      return db.transaction((tx) => write(tx, id, normalized), { label: "customer.update" });
+      return db.transaction((tx) => write(tx, id, normalized, actor), { label: "customer.update" });
     },
 
-    deactivate(id) {
-      return setActive(db, repositoryFor, audit, clock, id, false);
+    async deactivate(id) {
+      return setActive(db, repositoryFor, audit, clock, id, false, await access.allow("customer.write"));
     },
 
-    reactivate(id) {
-      return setActive(db, repositoryFor, audit, clock, id, true);
+    async reactivate(id) {
+      return setActive(db, repositoryFor, audit, clock, id, true, await access.allow("customer.write"));
     },
 
-    addAlias(id, alias) {
+    async addAlias(id, alias) {
+      const actor = await access.allow("customer.write");
       return db.transaction(
         async (tx) => {
           const repository = repositoryFor(tx);
@@ -185,7 +193,7 @@ export function createCustomerService(
           }
           const stored: StoredAlias = { id: clock.ulid(), alias: parsed };
           await repository.insertAlias(id, stored);
-          await audit(tx, aliasRecord(clock, "customer.alias_added", id, parsed.text));
+          await audit(tx, aliasRecord(clock, "customer.alias_added", id, parsed.text, actor));
           return requireCustomer(repository, id);
         },
         { label: "customer.alias_add" },
@@ -193,6 +201,7 @@ export function createCustomerService(
     },
 
     async removeAlias(id, alias) {
+      const actor = await access.allow("customer.write");
       const normalized = normalizeLabel(alias);
       if (normalized === "") throw new CustomerValidationError([{ path: "aliases", code: "required" }]);
       return db.transaction(
@@ -202,7 +211,7 @@ export function createCustomerService(
           const match = existing.aliases.find((item) => normalizeLabel(item) === normalized);
           if (!match) throw new CustomerValidationError([{ path: "aliases", code: "unknownAlias" }]);
           await repository.deleteAlias(id, normalized);
-          await audit(tx, aliasRecord(clock, "customer.alias_removed", id, match));
+          await audit(tx, aliasRecord(clock, "customer.alias_removed", id, match, actor));
           return requireCustomer(repository, id);
         },
         { label: "customer.alias_remove" },
@@ -223,6 +232,7 @@ function setActive(
   clock: CustomerClock,
   id: string,
   active: boolean,
+  actor: Actor | null,
 ): Promise<Customer> {
   return db.transaction(
     async (tx) => {
@@ -235,7 +245,8 @@ function setActive(
       if (!saved) throw notFound(id);
       await audit(tx, {
         id: clock.ulid(),
-        userId: null,
+        userId: actor?.id ?? null,
+        actorName: actor?.displayName ?? null,
         action: active ? "customer.reactivated" : "customer.deactivated",
         entityType: "customer",
         entityId: id,

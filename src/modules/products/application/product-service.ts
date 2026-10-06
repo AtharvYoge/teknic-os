@@ -2,6 +2,7 @@ import type { SqlDatabase, SqlExecutor } from "@/core/database";
 import { AppError } from "@/core/errors";
 import { createUlid } from "@/core/ids";
 import { recordAudit, type NewAuditRecord } from "@/modules/audit";
+import { openAccess, type Access, type Actor } from "@/modules/identity/access";
 import {
   createProductRepository,
   type ProductRepository,
@@ -65,11 +66,13 @@ function aliasRecord(
   action: "product.alias_added" | "product.alias_removed",
   productId: string,
   alias: string,
+  actor: Actor | null,
 ): NewAuditRecord {
   const added = action === "product.alias_added";
   return {
     id: clock.ulid(),
-    userId: null,
+    userId: actor?.id ?? null,
+    actorName: actor?.displayName ?? null,
     action,
     entityType: "product",
     entityId: productId,
@@ -84,6 +87,7 @@ export function createProductService(
   repositoryFor: (executor: SqlExecutor) => ProductRepository = createProductRepository,
   audit: (tx: SqlExecutor, record: NewAuditRecord) => Promise<void> = recordAudit,
   clock: ProductClock = defaultClock(),
+  access: Access = openAccess(),
 ): ProductService {
   const requireProduct = async (repository: ProductRepository, id: string): Promise<Product> => {
     const product = await repository.load(id);
@@ -91,7 +95,7 @@ export function createProductService(
     return product;
   };
 
-  const write = async (tx: SqlExecutor, id: string | null, normalized: NormalizedProduct): Promise<Product> => {
+  const write = async (tx: SqlExecutor, id: string | null, normalized: NormalizedProduct, actor: Actor | null): Promise<Product> => {
     const repository = repositoryFor(tx);
     const existing = id ? await requireProduct(repository, id) : null;
     const taken = await repository.findByName(normalized.nameNormalized, existing?.id ?? null);
@@ -123,7 +127,8 @@ export function createProductService(
     }
     await audit(tx, {
       id: clock.ulid(),
-      userId: null,
+      userId: actor?.id ?? null,
+      actorName: actor?.displayName ?? null,
       action: existing ? "product.updated" : "product.created",
       entityType: "product",
       entityId: productId,
@@ -135,16 +140,17 @@ export function createProductService(
     const previous = new Map((existing?.aliases ?? []).map((alias) => [normalizeLabel(alias), alias]));
     const next = new Map(saved.aliases.map((alias) => [normalizeLabel(alias), alias]));
     for (const [key, alias] of previous) {
-      if (!next.has(key)) await audit(tx, aliasRecord(clock, "product.alias_removed", productId, alias));
+      if (!next.has(key)) await audit(tx, aliasRecord(clock, "product.alias_removed", productId, alias, actor));
     }
     for (const [key, alias] of next) {
-      if (!previous.has(key)) await audit(tx, aliasRecord(clock, "product.alias_added", productId, alias));
+      if (!previous.has(key)) await audit(tx, aliasRecord(clock, "product.alias_added", productId, alias, actor));
     }
 
     if (existing && priceChanged) {
       await audit(tx, {
         id: clock.ulid(),
-        userId: null,
+        userId: actor?.id ?? null,
+        actorName: actor?.displayName ?? null,
         action: "product.price_changed",
         entityType: "product",
         entityId: productId,
@@ -201,24 +207,27 @@ export function createProductService(
     },
 
     async create(input) {
+      const actor = await access.allow("product.write");
       const normalized = parseProductInput(input);
-      return db.transaction((tx) => write(tx, null, normalized), { label: "product.create" });
+      return db.transaction((tx) => write(tx, null, normalized, actor), { label: "product.create" });
     },
 
     async update(id, input) {
+      const actor = await access.allow("product.write");
       const normalized = parseProductInput(input);
-      return db.transaction((tx) => write(tx, id, normalized), { label: "product.update" });
+      return db.transaction((tx) => write(tx, id, normalized, actor), { label: "product.update" });
     },
 
-    deactivate(id) {
-      return setActive(db, repositoryFor, audit, clock, id, false);
+    async deactivate(id) {
+      return setActive(db, repositoryFor, audit, clock, id, false, await access.allow("product.write"));
     },
 
-    reactivate(id) {
-      return setActive(db, repositoryFor, audit, clock, id, true);
+    async reactivate(id) {
+      return setActive(db, repositoryFor, audit, clock, id, true, await access.allow("product.write"));
     },
 
-    addAlias(id, alias) {
+    async addAlias(id, alias) {
+      const actor = await access.allow("product.write");
       return db.transaction(
         async (tx) => {
           const repository = repositoryFor(tx);
@@ -229,7 +238,7 @@ export function createProductService(
           }
           const stored: StoredAlias = { id: clock.ulid(), alias: parsed };
           await repository.insertAlias(id, stored);
-          await audit(tx, aliasRecord(clock, "product.alias_added", id, parsed.text));
+          await audit(tx, aliasRecord(clock, "product.alias_added", id, parsed.text, actor));
           return requireProduct(repository, id);
         },
         { label: "product.alias_add" },
@@ -237,6 +246,7 @@ export function createProductService(
     },
 
     async removeAlias(id, alias) {
+      const actor = await access.allow("product.write");
       const normalized = normalizeLabel(alias);
       if (normalized === "") throw new ProductValidationError([{ path: "aliases", code: "required" }]);
       return db.transaction(
@@ -246,7 +256,7 @@ export function createProductService(
           const match = existing.aliases.find((item) => normalizeLabel(item) === normalized);
           if (!match) throw new ProductValidationError([{ path: "aliases", code: "unknownAlias" }]);
           await repository.deleteAlias(id, normalized);
-          await audit(tx, aliasRecord(clock, "product.alias_removed", id, match));
+          await audit(tx, aliasRecord(clock, "product.alias_removed", id, match, actor));
           return requireProduct(repository, id);
         },
         { label: "product.alias_remove" },
@@ -273,6 +283,7 @@ function setActive(
   clock: ProductClock,
   id: string,
   active: boolean,
+  actor: Actor | null,
 ): Promise<Product> {
   return db.transaction(
     async (tx) => {
@@ -285,7 +296,8 @@ function setActive(
       if (!saved) throw notFound(id);
       await audit(tx, {
         id: clock.ulid(),
-        userId: null,
+        userId: actor?.id ?? null,
+        actorName: actor?.displayName ?? null,
         action: active ? "product.reactivated" : "product.deactivated",
         entityType: "product",
         entityId: id,

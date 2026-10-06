@@ -9,7 +9,7 @@ Each phase ends with: **implement → test → run → verify → document**. We
 |---|---|---|---|
 | 0 | Architecture + repository setup | Docs; Tauri + React + strict TS; SQLite bridge; migration runner; i18n; shell UI; tests green; app launches | ✅ Done |
 | 0.1 | Foundation corrections (B1–B10) | SQLite hardening; Rust-owned SQL migrations with integrity check + pre-migration backup; unit-of-work transactions with watchdogs; row mapping; type-aware lint; error boundary; central formatting; shared data root; Windows CI | ✅ Done locally — Windows CI run pending first push |
-| 1 | Business core, first document workflow | Company profile first, then customers, products, calculation, quotation, PDF | ⏳ In progress — company, customers, products, calculation, documents and PDF done locally; users and permissions remain |
+| 1 | Business core, first document workflow | Company profile first, then customers, products, calculation, quotation, PDF | ✅ Company, customers, products, calculation, documents and PDF done locally. Local owner and staff accounts are in place (schema 8) |
 | 2 | Customer / product master | CRUD with validation; aliases; approved prices with history; name resolution service with ambiguity reporting; paginated lists | |
 | 3 | Calculation engine | Money (paise), rounding, GST regimes, advances/balance; synthetic reference fixture passes | ✅ Done locally — `src/core/money`, HSN summary, amount in words |
 | 4 | Quotation | Document core (documents → versions → lines), document types as data, workflow, FY numbering with continuation, draft editor, finalize protection | ✅ Done locally with phases 5–7 as one document model (`0005_documents.sql`) |
@@ -20,7 +20,7 @@ Each phase ends with: **implement → test → run → verify → document**. We
 | 9 | Search | Tokenizer chosen by trigram prototype + Marathi search tests; exact / keyword / structured filters; source-linked results | ✅ Historical search done locally — character trigrams, no FTS. Broader app search is still open |
 | 10 | AI Copilot | Provider calls in the Rust host (keys never in the webview), command schema, resolver, confirmations, live preview, cited answers, graceful offline | ✅ Foundation plus read-only historical tools. Verified evidence is preferred; rejected evidence is excluded unless asked; current masters are shown beside observations and are not updated. Document text stays data |
 | 11 | English / Marathi completion | Full UI coverage, Marathi/mixed command tests, document language options | |
-| 12 | Backup + audit viewer + polish | Backups of DB + PDFs + metadata with integrity and restore verification, second location (USB/network), retention & status, audit viewer, performance pass | ✅ Backup and restore. A chosen local folder, a versioned manifest, hash and schema checks, a safety copy before replace, and reload. No scheduler, no retention cleaner, no audit viewer, no polish pass |
+| 12 | Backup + audit viewer + polish | Backups of DB + PDFs + metadata with integrity and restore verification, second location (USB/network), retention & status, audit viewer, performance pass | ✅ Backup and restore, and local users with audit identity (schema 8). Owner and staff, Argon2id, session held in Rust, permissions on the service and on the database connection. Copilot uses that same session. The audit viewer, scheduler, retention cleaner and polish pass are still not built |
 
 i18n infrastructure exists from Phase 0; every phase ships its strings in both languages. Phase 11 is completion and
 review, not a retrofit.

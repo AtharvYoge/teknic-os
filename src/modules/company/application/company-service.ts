@@ -2,6 +2,7 @@ import type { SqlDatabase, SqlExecutor } from "@/core/database";
 import { AppError } from "@/core/errors";
 import { createUlid } from "@/core/ids";
 import { recordAudit, type NewAuditRecord } from "@/modules/audit";
+import { openAccess, type Access } from "@/modules/identity/access";
 import { createCompanyRepository, type CompanyDetails, type CompanyRepository } from "../data/company-repository";
 import {
   DOCUMENT_TYPES,
@@ -55,6 +56,7 @@ export function createCompanyService(
   repositoryFor: (executor: SqlExecutor) => CompanyRepository = createCompanyRepository,
   audit: (tx: SqlExecutor, record: NewAuditRecord) => Promise<void> = recordAudit,
   clock: CompanyClock = defaultClock(),
+  access: Access = openAccess(),
 ): CompanyService {
   const load = (tx: SqlExecutor) => repositoryFor(tx).loadCurrent();
 
@@ -62,6 +64,7 @@ export function createCompanyService(
     current: () => db.transaction(load, { label: "company.current" }),
 
     async save(input) {
+      const actor = await access.allow("company.write");
       const normalized = parseCompanyInput(input);
       return db.transaction(
         async (tx) => {
@@ -80,7 +83,8 @@ export function createCompanyService(
           }
           await audit(tx, {
             id: clock.ulid(),
-            userId: null,
+            userId: actor?.id ?? null,
+            actorName: actor?.displayName ?? null,
             action: existing ? "company.updated" : "company.created",
             entityType: "company",
             entityId: id,

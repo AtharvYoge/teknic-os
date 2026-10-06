@@ -195,7 +195,7 @@ fn backup_then_destroy_then_restore_then_continue() {
     let report =
         create_backup(&office.paths, &destination, "0.1.0", at(1_700_000_111_042)).unwrap();
     assert_eq!(report.integrity, "ok");
-    assert_eq!(report.schema_version, 7);
+    assert_eq!(report.schema_version, 8);
     assert!(report.file_count >= 2);
     let manifest: Manifest =
         serde_json::from_str(&fs::read_to_string(report.path.join("manifest.json")).unwrap())
@@ -249,7 +249,7 @@ fn backup_then_destroy_then_restore_then_continue() {
     )
     .unwrap();
     assert_eq!(restored.integrity, "ok");
-    assert_eq!(restored.schema_version, 7);
+    assert_eq!(restored.schema_version, 8);
     assert!(restored.migrated_from.is_none());
     assert!(restored.safety_backup.is_some());
 
@@ -431,7 +431,7 @@ fn rejects_a_modified_incomplete_or_future_backup_without_touching_live_data() {
     fs::write(&pdf, &original).unwrap();
 
     fs::remove_file(&pdf).unwrap();
-    assert!(inspect_backup(&report.path, 7)
+    assert!(inspect_backup(&report.path, 8)
         .unwrap_err()
         .to_string()
         .contains("backup.incomplete"));
@@ -446,7 +446,7 @@ fn rejects_a_modified_incomplete_or_future_backup_without_touching_live_data() {
         serde_json::to_vec_pretty(&manifest).unwrap(),
     )
     .unwrap();
-    assert!(inspect_backup(&report.path, 7)
+    assert!(inspect_backup(&report.path, 8)
         .unwrap_err()
         .to_string()
         .contains("backup.incomplete"));
@@ -457,7 +457,7 @@ fn rejects_a_modified_incomplete_or_future_backup_without_touching_live_data() {
         serde_json::to_vec_pretty(&manifest).unwrap(),
     )
     .unwrap();
-    assert!(inspect_backup(&report.path, 7)
+    assert!(inspect_backup(&report.path, 8)
         .unwrap_err()
         .to_string()
         .contains("backup.incompatible"));
@@ -492,7 +492,7 @@ fn rejects_a_modified_incomplete_or_future_backup_without_touching_live_data() {
         serde_json::to_vec_pretty(&manifest).unwrap(),
     )
     .unwrap();
-    let error = inspect_backup(&report.path, 7).unwrap_err();
+    let error = inspect_backup(&report.path, 8).unwrap_err();
     assert!(error.to_string().contains("backup.incompatible"), "{error}");
     assert_eq!(
         query_string(&office.paths, "SELECT legal_name FROM companies"),
@@ -562,7 +562,7 @@ fn an_older_backup_is_migrated_after_restore() {
     )
     .unwrap();
     assert_eq!(restored.migrated_from, Some(1));
-    assert_eq!(restored.schema_version, 7);
+    assert_eq!(restored.schema_version, 8);
     let connection = open_connection(&current.database_file).unwrap();
     let companies: i64 = connection
         .query_row("SELECT COUNT(*) FROM companies", [], |row| row.get(0))
@@ -573,7 +573,7 @@ fn an_older_backup_is_migrated_after_restore() {
             row.get(0)
         })
         .unwrap();
-    assert_eq!(version, 7);
+    assert_eq!(version, 8);
 }
 
 fn exec_on(paths: &AppPaths, sql: &str) {

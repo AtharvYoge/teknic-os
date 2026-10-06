@@ -4,6 +4,7 @@ import type { SqlExecutor } from "@/core/database";
 export interface NewAuditRecord {
   id: string;
   userId: string | null;
+  actorName?: string | null;
   action: string;
   entityType: string;
   entityId: string;
@@ -18,11 +19,12 @@ export interface NewAuditRecord {
  */
 export async function recordAudit(tx: SqlExecutor, record: NewAuditRecord): Promise<void> {
   await tx.execute(
-    `INSERT INTO audit_logs (id, user_id, action, entity_type, entity_id, old_value, new_value, summary)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO audit_logs (id, user_id, actor_name, action, entity_type, entity_id, old_value, new_value, summary)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       record.id,
       record.userId,
+      record.actorName ?? null,
       record.action,
       record.entityType,
       record.entityId,

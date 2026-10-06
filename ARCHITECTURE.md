@@ -355,9 +355,32 @@ document version stores that JSON and the PDF renders from it, never from the li
 do this. No asynchronous events are a source of truth. `audit_logs` is append-only (triggers reject `UPDATE` and
 `DELETE`). The audit viewer screen is still planned.
 
-### 9.6 Roles (decision 15)
-Two roles, **Owner** and **Staff**, stored on `users.role`. What each may do is a permission map in code
-(`core/permissions`), checked by services at financial authorization points (finalize, approve price, change tax…).
+When someone is signed in, the row stores that person's id and display name (`user_id`, `actor_name`). Rows written
+before sign-in existed keep a null actor. There is no foreign key, so those rows stay valid if a user is later
+deactivated. The connection overwrites a forged actor on an audit insert. Passwords and password hashes are not
+written to the audit log, and a document body is not copied into it.
+
+### 9.6 Local users (decision 15)
+Two roles, **Owner** and **Staff**, stored on `users.role`. This is a local account on this computer, not a cloud
+login, SSO, or a remote directory. The first launch with an empty `users` table asks for the owner. After that,
+the office screens stay behind a sign-in. The session lives in the Rust host on the database connection. The page
+cannot choose the actor id.
+
+Owner may change the company profile, customers, machines and approved prices, document numbering, finalize and
+cancel, backup and restore, and users. Staff may search, prepare drafts, quotations, proformas and invoices, read
+evidence, and review or link evidence. Staff may not change company identity, numbering, approved prices, users,
+backups, or a finalized document.
+
+Two checks, both required. Services call `access.allow` so a refused action returns `NOT_AUTHORIZED` before the
+write. The database connection also refuses the SQL: while locked, business tables are closed except saving the
+language; a staff session cannot write owner-only tables or set a document's status, number, or cancellation
+columns. User rows and `password_hash` are not writable from the page at all. Copilot tools call the same
+services, so a staff session cannot finalize, cancel, or change a price through the model. Hiding a button is not
+the check.
+
+Passwords are Argon2id hashes in `users.password_hash`. The page, the tool result, and the audit log receive the
+name and the role, not the hash. The hash is in the database file, so a restore can sign in again. It is not
+copied into `manifest.json`.
 
 ### 9.7 Templates & PDF (decision 14) — Typst, implemented
 **Typst**, embedded as Rust crates (`typst`, `typst-pdf`, `typst-layout`), not WebView2 printing. The template
@@ -448,10 +471,12 @@ backup keeps that path, the file name, the size and the SHA-256. It does not cop
 `originals/` is included only for files TEKNIC OS itself already stored there.
 
 Included: the SQLite database (company, customers, machines, prices, documents, versions, lines, advances, relations,
-number sequences, audit, historical evidence, review state and links) and the managed `generated/`, `originals/` and
-`documents/` trees. Not included: application binaries, logs, previous backups, the OS credential store, the AI
-provider key, and temporary files. The backup is not encrypted. The operator has to keep the drive safe. This phase
-does not add a scheduler or a retention cleaner. Pre-migration backups (§5.5) still run on their own.
+number sequences, users and roles, audit, historical evidence, review state and links) and the managed `generated/`,
+`originals/` and `documents/` trees. The database file contains Argon2id password hashes so a restored copy can
+sign in. `manifest.json` does not contain those hashes or any password. Not included: application binaries, logs,
+previous backups, the AI provider key, and temporary files. The backup is not encrypted. The operator has to keep
+the drive safe. Backup and restore commands require the signed-in owner. This phase does not add a scheduler or a
+retention cleaner. Pre-migration backups (§5.5) still run on their own.
 
 The database file is written with SQLite's online backup API on a maintenance connection, then checkpointed, then
 hashed. A copy of the live file is not taken while WAL frames are still uncheckpointed. Before the backup is called

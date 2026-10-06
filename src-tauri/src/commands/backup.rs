@@ -5,7 +5,8 @@ use std::path::PathBuf;
 
 use tauri::State;
 
-use crate::backup::{self, BackupReport, InspectedBackup, RestoreReport};
+use crate::auth::SignedInUser;
+use crate::backup::{self, BackupActor, BackupReport, InspectedBackup, RestoreReport};
 use crate::database::migrations::MIGRATIONS;
 use crate::database::Database;
 use crate::error::{HostError, HostResult};
@@ -27,26 +28,38 @@ fn schema_version() -> u32 {
         .unwrap_or(0)
 }
 
+fn actor_of(user: Option<SignedInUser>) -> Option<BackupActor> {
+    user.map(|user| BackupActor {
+        id: user.id,
+        name: user.display_name,
+    })
+}
+
 #[tauri::command]
 pub async fn backup_create(
     startup: State<'_, StartupState>,
+    database: State<'_, Database>,
     destination: String,
 ) -> HostResult<BackupReport> {
     let paths = ready(&startup)?;
-    backup::create_backup(
+    let actor = actor_of(database.require_owner()?);
+    backup::create_backup_as(
         &paths,
         PathBuf::from(destination).as_path(),
         env!("CARGO_PKG_VERSION"),
         UtcTimestamp::now(),
+        actor,
     )
 }
 
 #[tauri::command]
 pub async fn backup_inspect(
     startup: State<'_, StartupState>,
+    database: State<'_, Database>,
     path: String,
 ) -> HostResult<InspectedBackup> {
     let _ = ready(&startup)?;
+    database.require_owner()?;
     backup::inspect_backup(PathBuf::from(path).as_path(), schema_version())
 }
 
@@ -57,6 +70,7 @@ pub async fn backup_restore(
     path: String,
 ) -> HostResult<RestoreReport> {
     let paths = ready(&startup)?;
+    database.require_owner()?;
     backup::restore_backup(
         &database,
         &paths,

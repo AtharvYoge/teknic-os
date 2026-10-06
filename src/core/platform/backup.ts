@@ -42,7 +42,7 @@ export type BackupReport = z.infer<typeof backupReportSchema>;
 export type InspectedBackup = z.infer<typeof inspectedBackupSchema>;
 export type RestoreReport = z.infer<typeof restoreReportSchema>;
 
-export type BackupFailureCode = "destination" | "incompatible" | "corrupt" | "incomplete" | "failed" | "unavailable";
+export type BackupFailureCode = "destination" | "incompatible" | "corrupt" | "incomplete" | "failed" | "forbidden" | "unavailable";
 
 export class BackupFailure extends Error {
   readonly code: BackupFailureCode;
@@ -63,6 +63,7 @@ export function backupFailure(cause: unknown): BackupFailure {
   if (code === "destination" || code === "incompatible" || code === "corrupt" || code === "incomplete" || code === "failed") {
     return new BackupFailure(code, cause);
   }
+  if (/^auth\.forbidden:/.test(message)) return new BackupFailure("forbidden", cause);
   return new BackupFailure("unavailable", cause);
 }
 

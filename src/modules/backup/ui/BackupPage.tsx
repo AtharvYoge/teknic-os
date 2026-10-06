@@ -15,13 +15,14 @@ import {
 } from "@/core/platform/backup";
 import { isTauri } from "@/core/platform/tauri";
 
-function failureText(cause: unknown, t: (key: "backup.destinationRejected" | "backup.incompatible" | "backup.corrupt" | "backup.incomplete" | "backup.failed" | "backup.desktopOnly") => string): string {
+function failureText(cause: unknown, t: (key: "backup.destinationRejected" | "backup.incompatible" | "backup.corrupt" | "backup.incomplete" | "backup.failed" | "backup.desktopOnly" | "backup.ownerOnly") => string): string {
   const code = cause instanceof BackupFailure ? cause.code : "unavailable";
   if (code === "destination") return t("backup.destinationRejected");
   if (code === "incompatible") return t("backup.incompatible");
   if (code === "corrupt") return t("backup.corrupt");
   if (code === "incomplete") return t("backup.incomplete");
   if (code === "failed") return t("backup.failed");
+  if (code === "forbidden") return t("backup.ownerOnly");
   return t("backup.desktopOnly");
 }
 

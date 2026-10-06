@@ -39,6 +39,7 @@ function failure(error: unknown): never {
     if (error.code === "PRODUCT_NOT_FOUND") throw new CopilotError("NOT_FOUND", "copilot.missingProduct");
     if (error.code === "DOCUMENT_NOT_FOUND") throw new CopilotError("NOT_FOUND", "copilot.errors.generic");
     if (error.code === "DOCUMENT_NOT_EDITABLE") throw new CopilotError("NOT_EDITABLE", "copilot.notEditable");
+    if (error.code === "NOT_AUTHORIZED") throw new CopilotError("NOT_ALLOWED", "copilot.notAllowed");
     if (error.code === "CUSTOMER_DUPLICATE_GSTIN") throw new CopilotError("SERVICE", "copilot.duplicateGstin");
     if (error.code === "VALIDATION_FAILED" && error.detail?.includes("gstin")) {
       throw new CopilotError("INVALID_ARGUMENTS", "copilot.errors.gstin");

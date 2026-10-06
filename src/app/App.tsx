@@ -14,11 +14,24 @@ import { ProductFormPage } from "@/modules/products/ui/ProductFormPage";
 import { ProductsPage } from "@/modules/products/ui/ProductsPage";
 import { BackupPage } from "@/modules/backup/ui/BackupPage";
 import { SettingsPage } from "@/modules/settings/ui/SettingsPage";
+import { isTauri, authLogout, type SignedInUser } from "@/core/platform";
+import { SignInScreen } from "@/modules/identity/ui/SignInScreen";
+import { UsersPage } from "@/modules/identity/ui/UsersPage";
 import { AppContextProvider, useServices } from "./app-context";
 import type { BootstrappedApp } from "./bootstrap";
 import { AppShell } from "./layout/AppShell";
 import { PLANNED_ITEMS } from "./navigation";
 import { PlannedModulePage } from "./pages/PlannedModulePage";
+import { SessionProvider } from "./session-context";
+
+/** Lets existing screen tests open the shell without a Rust session. Production always passes `session`. */
+const SCREEN_TEST_USER: SignedInUser = {
+  id: "01LOCALOWNER0000000000001",
+  displayName: "Owner",
+  username: "owner",
+  role: "OWNER",
+  active: true,
+};
 
 /** First launch, with no company saved, opens the profile instead of an empty dashboard. */
 function HomeRoute() {
@@ -51,10 +64,17 @@ function HomeRoute() {
   return <DashboardPage />;
 }
 
-/** Routed application. Hash routing: the desktop webview has no server to resolve deep paths. */
-export function App({ app }: { app: BootstrappedApp }) {
+function SignedInApp({ user, onSignedOut }: { user: SignedInUser; onSignedOut: () => void }) {
+  function signOut() {
+    if (!isTauri()) {
+      onSignedOut();
+      return;
+    }
+    authLogout().then(onSignedOut, () => undefined);
+  }
+
   return (
-    <AppContextProvider value={app}>
+    <SessionProvider value={{ user, signOut }}>
       <HashRouter>
         <Routes>
           <Route element={<AppShell />}>
@@ -62,6 +82,7 @@ export function App({ app }: { app: BootstrappedApp }) {
             <Route path="company" element={<CompanyPage />} />
             <Route path="settings" element={<SettingsPage />} />
             <Route path="backup" element={<BackupPage />} />
+            <Route path="users" element={<UsersPage />} />
             <Route path="customers" element={<CustomersPage />} />
             <Route path="customers/new" element={<CustomerFormPage />} />
             <Route path="customers/:customerId" element={<CustomerFormPage />} />
@@ -81,6 +102,28 @@ export function App({ app }: { app: BootstrappedApp }) {
           </Route>
         </Routes>
       </HashRouter>
+    </SessionProvider>
+  );
+}
+
+/** Routed application. Hash routing: the desktop webview has no server to resolve deep paths. */
+export function App({ app }: { app: BootstrappedApp }) {
+  const [session, setSession] = useState<SignedInUser | null>(app.session === undefined ? SCREEN_TEST_USER : app.session);
+  const [setupRequired, setSetupRequired] = useState(app.setupRequired ?? false);
+
+  return (
+    <AppContextProvider value={app}>
+      {session ? (
+        <SignedInApp user={session} onSignedOut={() => { setSession(null); }} />
+      ) : (
+        <SignInScreen
+          setup={setupRequired}
+          onSignedIn={(user) => {
+            setSession(user);
+            setSetupRequired(false);
+          }}
+        />
+      )}
     </AppContextProvider>
   );
 }

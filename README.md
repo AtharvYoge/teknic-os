@@ -68,6 +68,10 @@ An invalid `bootstrap.json` stops the app with an explanation rather than silent
 Do not place the data root on a network share or in a OneDrive/Dropbox-synced folder — SQLite WAL needs a local disk
 and sync tools can corrupt a live database. Use those locations for backups only.
 
+## Sign-in
+
+The first launch with no users asks for an owner name, username and password. After that, the office screens stay behind a local sign-in. There is no cloud account. The owner can add staff from Users. Staff can prepare documents and review historical evidence. Staff cannot change the company profile, approved prices, document numbers, users, backups, or a finalized document. The signed-in name is shown in the top bar. Sign out returns to the sign-in screen. A restart asks for the password again; the session is not stored in the database.
+
 ## Backup and restore
 
 Backup & Restore (the Backup screen) writes a folder you choose:
@@ -76,7 +80,7 @@ Backup & Restore (the Backup screen) writes a folder you choose:
 
 That folder is the company data. It is not the installed program, and it is not encrypted. Put it on another disk or a USB drive and keep that drive safe. Do not put the backup inside the live data folder.
 
-What is included: the database (company, customers, machines, prices, documents, numbers, audit, historical evidence and links) and PDFs TEKNIC OS generated. What is not included: the original historical files that still sit in the folders they were imported from (the backup records their path and checksum), logs, older backups, and the AI provider key.
+What is included: the database (company, customers, machines, prices, documents, numbers, users, audit, historical evidence and links) and PDFs TEKNIC OS generated. User rows include an Argon2id password hash so a restored copy can sign in. The manifest does not contain that hash or the password. What is not included: the original historical files that still sit in the folders they were imported from (the backup records their path and checksum), logs, older backups, and the AI provider key. Backup and restore are owner actions.
 
 To restore: open the backup folder on the Backup screen, check it, confirm that it replaces the company data on this computer, then replace. TEKNIC OS first saves the current data under `backups/pre-restore/`. A newer backup is refused. A damaged backup is refused. If the restore fails, the safety copy is put back. After a successful restore the window reloads and work continues, including the next document number.
 
@@ -108,6 +112,7 @@ Every dependency must earn its place.
 | `tauri`, `tauri-build`, `tauri-plugin-log` | Desktop shell and rotating log files |
 | `rusqlite` (`bundled`, `backup`, `hooks`, `limits`) | SQLite with a known, bundled version; online backup API (pre-migration backups and operator backups); authorizer and limits (webview connection hardening) |
 | `sha2` 0.10.9 | SHA-256 of backup files. An integrity hash, not encryption |
+| `argon2` 0.5 | Argon2id password hashes for local users. The hash is stored in SQLite, not shown to the page |
 | `serde`, `serde_json` | IPC serialization |
 | `thiserror`, `log` | Error types and logging |
 | `typst`, `typst-pdf`, `typst-layout` 0.15.1 | Deterministic document PDFs inside the app, with no system fonts and no clock |

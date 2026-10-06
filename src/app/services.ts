@@ -6,6 +6,7 @@ import { createDocumentService, type DocumentService, type PdfRenderer } from "@
 import { createHistoricalService, type HistoricalService } from "@/modules/historical/services/historical-service";
 import { createProductService, type ProductService } from "@/modules/products";
 import { createSettingsService, type SettingsService } from "@/modules/settings";
+import { openAccess, type Access } from "@/modules/identity/access";
 
 /** Composition root: the only place where concrete services are wired together. */
 export interface AppServices {
@@ -19,15 +20,15 @@ export interface AppServices {
 }
 
 /** `pdfRenderer` is the Rust host's Typst renderer in the app; tests use a fake or none. */
-export function createServices(db: SqlDatabase, pdfRenderer?: PdfRenderer): AppServices {
+export function createServices(db: SqlDatabase, pdfRenderer?: PdfRenderer, access: Access = openAccess()): AppServices {
   return {
     db,
     settings: createSettingsService(db),
-    company: createCompanyService(db),
-    customers: createCustomerService(db),
-    products: createProductService(db),
-    documents: createDocumentService(db, {}, pdfRenderer),
-    historical: createHistoricalService(db),
+    company: createCompanyService(db, undefined, undefined, undefined, access),
+    customers: createCustomerService(db, undefined, undefined, undefined, access),
+    products: createProductService(db, undefined, undefined, undefined, access),
+    documents: createDocumentService(db, { access }, pdfRenderer),
+    historical: createHistoricalService(db, access),
   };
 }
 

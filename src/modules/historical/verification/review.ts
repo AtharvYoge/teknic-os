@@ -1,6 +1,7 @@
 import type { SqlDatabase, SqlExecutor } from "@/core/database";
 import { createUlid } from "@/core/ids";
 import { recordAudit } from "@/modules/audit/data/audit-log";
+import type { Actor } from "@/modules/identity/access";
 import { normalizeLabel } from "@/modules/customers/domain/normalize";
 import type { EvidenceStatus, HistoricalFieldKey } from "../domain/model";
 import * as repo from "../evidence/repository";
@@ -14,10 +15,12 @@ async function note(
   documentId: string,
   summary: string,
   change: { oldValue: AuditJson | null; newValue: AuditJson },
+  actor: Actor | null,
 ): Promise<void> {
   await recordAudit(tx, {
     id: createUlid(),
-    userId: null,
+    userId: actor?.id ?? null,
+    actorName: actor?.displayName ?? null,
     action,
     entityType: "historical_document",
     entityId: documentId,
@@ -42,7 +45,13 @@ export function suggestLinks(extracted: string, candidates: readonly NameCandida
   });
 }
 
-export async function setEvidenceStatus(db: SqlDatabase, id: string, status: Extract<EvidenceStatus, "VERIFIED" | "REJECTED">, at: string): Promise<void> {
+export async function setEvidenceStatus(
+  db: SqlDatabase,
+  id: string,
+  status: Extract<EvidenceStatus, "VERIFIED" | "REJECTED">,
+  at: string,
+  actor: Actor | null = null,
+): Promise<void> {
   await db.transaction(async (tx) => {
     const previous = await repo.evidenceStatus(tx, id);
     if (!previous) return;
@@ -50,7 +59,7 @@ export async function setEvidenceStatus(db: SqlDatabase, id: string, status: Ext
     await note(tx, status === "VERIFIED" ? "historical.verify" : "historical.reject", id, status === "VERIFIED" ? "Historical evidence verified" : "Historical evidence rejected", {
       oldValue: { status: previous },
       newValue: { status },
-    });
+    }, actor);
   }, { label: "historical.review" });
 }
 
@@ -60,7 +69,13 @@ async function priceAfterCorrection(tx: SqlExecutor, documentId: string, value: 
   await repo.replacePrice(tx, documentId, observedPaise(value), label);
 }
 
-export async function correctEvidenceField(db: SqlDatabase, documentId: string, key: HistoricalFieldKey, value: string): Promise<void> {
+export async function correctEvidenceField(
+  db: SqlDatabase,
+  documentId: string,
+  key: HistoricalFieldKey,
+  value: string,
+  actor: Actor | null = null,
+): Promise<void> {
   await db.transaction(async (tx) => {
     const previous = await repo.readField(tx, documentId, key);
     if (!previous) return;
@@ -68,12 +83,12 @@ export async function correctEvidenceField(db: SqlDatabase, documentId: string, 
     await note(tx, "historical.correct", documentId, "Historical field corrected", {
       oldValue: { field: key, value: previous.value, page: previous.page },
       newValue: { field: key, value, page: previous.page },
-    });
+    }, actor);
     if (key === "unit_price") await priceAfterCorrection(tx, documentId, value);
   }, { label: "historical.correct" });
 }
 
-export async function acceptEvidenceField(db: SqlDatabase, documentId: string, key: HistoricalFieldKey): Promise<void> {
+export async function acceptEvidenceField(db: SqlDatabase, documentId: string, key: HistoricalFieldKey, actor: Actor | null = null): Promise<void> {
   await db.transaction(async (tx) => {
     const previous = await repo.readField(tx, documentId, key);
     if (!previous) return;
@@ -81,11 +96,11 @@ export async function acceptEvidenceField(db: SqlDatabase, documentId: string, k
     await note(tx, "historical.field_accept", documentId, "Historical field accepted", {
       oldValue: { field: key, status: previous.fieldStatus, value: previous.value },
       newValue: { field: key, status: "CONFIRMED", value: previous.value },
-    });
+    }, actor);
   }, { label: "historical.field_accept" });
 }
 
-export async function rejectEvidenceField(db: SqlDatabase, documentId: string, key: HistoricalFieldKey): Promise<void> {
+export async function rejectEvidenceField(db: SqlDatabase, documentId: string, key: HistoricalFieldKey, actor: Actor | null = null): Promise<void> {
   await db.transaction(async (tx) => {
     const previous = await repo.readField(tx, documentId, key);
     if (!previous) return;
@@ -93,7 +108,7 @@ export async function rejectEvidenceField(db: SqlDatabase, documentId: string, k
     await note(tx, "historical.field_reject", documentId, "Historical field rejected", {
       oldValue: { field: key, status: previous.fieldStatus, value: previous.value },
       newValue: { field: key, status: "REJECTED", value: previous.value },
-    });
+    }, actor);
   }, { label: "historical.field_reject" });
 }
 
@@ -104,6 +119,7 @@ export async function linkEvidence(
   entityId: string,
   at: string,
   linkId: string,
+  actor: Actor | null = null,
 ): Promise<void> {
   await db.transaction(async (tx) => {
     const previous = (await repo.linksOf(tx, documentId)).find((link) => link.entityType === entityType);
@@ -111,17 +127,17 @@ export async function linkEvidence(
     await note(tx, "historical.link", documentId, "Historical evidence linked", {
       oldValue: previous ? { entityType, entityId: previous.entityId } : null,
       newValue: { entityType, entityId },
-    });
+    }, actor);
   }, { label: "historical.link" });
 }
 
-export async function unlinkEvidence(db: SqlDatabase, documentId: string, entityType: "customer" | "product"): Promise<void> {
+export async function unlinkEvidence(db: SqlDatabase, documentId: string, entityType: "customer" | "product", actor: Actor | null = null): Promise<void> {
   await db.transaction(async (tx) => {
     const removed = await repo.unlinkEntity(tx, documentId, entityType);
     if (!removed) return;
     await note(tx, "historical.unlink", documentId, "Historical evidence unlinked", {
       oldValue: { entityType, entityId: removed },
       newValue: { entityType, entityId: null },
-    });
+    }, actor);
   }, { label: "historical.unlink" });
 }

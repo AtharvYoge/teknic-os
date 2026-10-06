@@ -85,6 +85,7 @@ pub fn start(storage: HostResult<AppPaths>) -> (HostResult<StartupReport>, Datab
             let outcome = migrate_database(&paths, migrations::MIGRATIONS, UtcTimestamp::now)?;
             let database = Database::open(&paths.database_file)
                 .map_err(|e| e.at_stage(StartupStage::Database))?;
+            database.lock_until_sign_in()?;
             Ok((
                 StartupReport {
                     paths,

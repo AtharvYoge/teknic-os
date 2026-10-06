@@ -10,6 +10,7 @@ export class CopilotError extends Error {
       | "AMBIGUOUS_PRODUCT"
       | "NOT_FOUND"
       | "NOT_EDITABLE"
+      | "NOT_ALLOWED"
       | "OVER_CONVERTED"
       | "PROVIDER_UNAVAILABLE"
       | "PROVIDER_TIMEOUT"

@@ -38,6 +38,7 @@ export const en = {
     backup: "Backup",
     company: "Company",
     settings: "Settings",
+    users: "Users",
   },
 
   topbar: {
@@ -86,6 +87,35 @@ export const en = {
     backup: "Copy company data to a folder you choose, and restore it if this computer fails.",
   },
 
+  signIn: {
+    title: "Sign in",
+    setupTitle: "Create the owner",
+    setupSubtitle: "The first person is the owner. After this, company data stays behind a sign-in.",
+    subtitle: "Sign in to work with this computer's company data.",
+    name: "Name",
+    username: "Username",
+    password: "Password",
+    submit: "Sign in",
+    create: "Create owner",
+    signingIn: "Signing in…",
+    credentials: "The username or password is wrong.",
+    inactive: "This account is inactive.",
+    passwordRule: "Use 8 to 200 characters.",
+    usernameRule: "Use letters, digits, dots, underscores or hyphens.",
+    setupExists: "An owner already exists. Sign in instead.",
+    signedIn: "Signed in",
+    signOut: "Sign out",
+    usersTitle: "Users",
+    usersSubtitle: "The owner adds staff. Staff cannot change company settings, prices, numbering, or finalized documents.",
+    addStaff: "Add staff",
+    adding: "Adding…",
+    deactivate: "Deactivate",
+    active: "Active",
+    inactiveAccount: "Inactive",
+    ownerOnly: "Only the owner can manage users.",
+    roles: { OWNER: "Owner", STAFF: "Staff" },
+  },
+
   backup: {
     title: "Backup",
     subtitle: "Copy this computer's company data to a folder you choose, and put it back if you need to.",
@@ -125,6 +155,7 @@ export const en = {
     safety: "A safety copy of the previous data was saved.",
     migrated: "The backup was updated from schema {{from}} to schema {{to}}.",
     desktopOnly: "Backup and restore run in the TEKNIC OS desktop application.",
+    ownerOnly: "Only the owner can back up or restore company data.",
   },
 
   settings: {
@@ -696,6 +727,7 @@ export const en = {
     databaseBusy: "The database is busy. Please wait a moment and try again.",
     databaseUnavailable: "The database could not be opened. Check that the data folder is available.",
     databaseFailure: "The database could not complete this action. Your data has not been changed.",
+    notAuthorized: "You are not allowed to do that.",
     migrationInvalid: "This version of TEKNIC OS has an internal setup problem. Please contact support.",
     migrationChecksum: "The database structure does not match this version of TEKNIC OS. Please contact support before continuing.",
     migrationNewerSchema: "This database was created by a newer version of TEKNIC OS. Please update the application.",
@@ -743,6 +775,7 @@ export const en = {
     missingCustomer: "I could not find that customer. Nothing was saved.",
     missingProduct: "I could not find that machine. Nothing was saved.",
     notEditable: "This document is finalized or cancelled, so it cannot be changed.",
+    notAllowed: "You are not allowed to do that.",
     overConverted: "Only {{quantity}} remains available for conversion from this finalized document.",
     draftNoReserve: "This draft does not reserve quantity.",
     duplicateGstin: "A customer with this GSTIN already exists. I found the existing customer.",

@@ -252,9 +252,9 @@ describe("historical review copy", () => {
 describe("historical review migration", () => {
   it("keeps existing field rows when the review columns are added", () => {
     const { db, driver } = createTestDatabase();
-    const latest = migrationSql[migrationSql.length - 1] ?? "";
-    expect(latest).toContain("original_value");
-    for (const sql of migrationSql.slice(0, -1)) driver.exec(sql);
+    const review = migrationSql.findIndex((sql) => sql.includes("historical_document_fields_v2"));
+    expect(review).toBeGreaterThan(0);
+    for (const sql of migrationSql.slice(0, review)) driver.exec(sql);
     driver.exec(`
       INSERT INTO historical_documents (
         id, sha256, filename, source_path, size_bytes, modified_at, imported_at, media_type,
@@ -271,7 +271,7 @@ describe("historical review migration", () => {
         'field-upgrade-0001', 'doc-upgrade-0001', 'customer_name', 'ABC Industries', 7800, 2, 'ABC Industries', 'NEEDS_REVIEW'
       );
     `);
-    driver.exec(latest);
+    for (const sql of migrationSql.slice(review)) driver.exec(sql);
     return db.select(
       "SELECT value, original_value, field_status, page, source_span FROM historical_document_fields WHERE document_id = ?",
       ["doc-upgrade-0001"],

@@ -9,6 +9,7 @@ import {
   ScrollText,
   Search,
   Settings,
+  UserRound,
   Users,
   type LucideIcon,
 } from "lucide-react";
@@ -54,6 +55,7 @@ export const NAVIGATION: readonly NavSection[] = [
       { id: "company", path: "/company", icon: Building2, planned: false },
       { id: "audit", path: "/audit", icon: ScrollText, planned: true },
       { id: "backup", path: "/backup", icon: DatabaseBackup, planned: false },
+      { id: "users", path: "/users", icon: UserRound, planned: false },
       { id: "settings", path: "/settings", icon: Settings, planned: false },
     ],
   },
