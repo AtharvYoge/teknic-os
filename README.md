@@ -59,8 +59,9 @@ Company data is shared by every Windows user of the PC (see ARCHITECTURE.md §7)
 - The per-machine installer creates that folder and gives the local Users group modify rights.
 - Logs are per Windows user: `%LOCALAPPDATA%\com.teknic.os\logs\`.
 
-Relocate the data root (absolute path, local disk) with either:
+Relocate the data root (absolute path, local disk) with one of:
 
+- Settings → *Move company data* (owner only). TEKNIC OS copies and verifies everything, switches, and restarts. The old folder is kept; delete it yourself once you are satisfied.
 - environment variable `TEKNIC_OS_DATA_ROOT` (development/tests), or
 - `%ProgramData%\TEKNIC OS\bootstrap.json`: `{ "dataRoot": "D:\\TEKNIC OS" }` (applies to every user).
 
@@ -70,7 +71,9 @@ and sync tools can corrupt a live database. Use those locations for backups only
 
 ## Sign-in
 
-The first launch with no users asks for an owner name, username and password. After that, the office screens stay behind a local sign-in. There is no cloud account. The owner can add staff from Users. Staff can prepare documents and review historical evidence. Staff cannot change the company profile, approved prices, document numbers, users, backups, or a finalized document. The signed-in name is shown in the top bar. Sign out returns to the sign-in screen. A restart asks for the password again; the session is not stored in the database.
+The first launch with no users asks for an owner name, username and password. After that, the office screens stay behind a local sign-in. There is no cloud account. The owner can add staff from Users. Staff can prepare documents and review historical evidence. Staff cannot change the company profile, approved prices, document numbers, users, backups, or a finalized document. The signed-in name is shown in the top bar. Sign out returns to the sign-in screen. The sign-in screen has the English/Marathi switch.
+
+A restart asks for the password again unless *Keep me signed in on this computer* was ticked (off by default; the token is in the Windows credential store for that Windows user, and sign-out or a password change ends it). Anyone can change their own password from Users → My account. When the owner is created, TEKNIC OS shows a recovery key once: write it down. It resets a forgotten owner password from *Forgot password?*. Staff who forget their password ask the owner to set a new one. There is no e-mail or cloud reset.
 
 ## Backup and restore
 

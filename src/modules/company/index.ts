@@ -3,6 +3,7 @@ export type { CompanyClock, CompanyService } from "./application/company-service
 export { createCompanyRepository } from "./data/company-repository";
 export type { CompanyRepository } from "./data/company-repository";
 export {
+  ADDRESS_KINDS,
   DISPLAYED_DOCUMENT_TYPE,
   DOCUMENT_TYPES,
   EMPTY_ADDRESS,
@@ -11,9 +12,11 @@ export {
   emptyCompanyInput,
   issuerSnapshotSchema,
   profileToInput,
+  resolveAddressKind,
   toIssuerSnapshot,
 } from "./domain/model";
 export type {
+  AddressKind,
   CompanyInput,
   CompanyProfile,
   IssuerSnapshot,

@@ -7,6 +7,7 @@ import { Panel } from "@/components/ui/Panel";
 import { LANGUAGE_NATIVE_NAMES, SUPPORTED_LANGUAGES } from "@/i18n";
 import { NumberingPanel } from "@/modules/documents/ui/NumberingPanel";
 import { AiSettingsPanel } from "@/modules/copilot/ui/AiSettingsPanel";
+import { StorageMovePanel } from "./StorageMovePanel";
 
 function Field({ label, value, mono = false }: { label: string; value: string; mono?: boolean }) {
   return (
@@ -68,6 +69,8 @@ export function SettingsPage() {
           <Field label={t("settings.storageLogs")} value={paths.logs} mono />
         </dl>
       </Panel>
+
+      <StorageMovePanel />
 
       <Panel title={t("settings.systemTitle")}>
         <dl>

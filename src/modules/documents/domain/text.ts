@@ -52,6 +52,7 @@ export function versionToInput(customerId: string | null, version: DocumentVersi
     declaration: version.declaration ?? "",
     notes: version.notes ?? "",
     jurisdiction: version.jurisdiction ?? "",
+    issuerAddressKind: version.issuerAddressKind ?? "",
     roundingAdjustment: signedPaiseToInput(version.roundingAdjustmentPaise),
     lines: version.lines.map(lineToInput),
     advances: version.advances.map((advance) => ({

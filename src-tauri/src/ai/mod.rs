@@ -10,6 +10,7 @@ use crate::error::HostError;
 
 const SERVICE: &str = "com.teknic.os";
 const ACCOUNT: &str = "ai-provider";
+const SESSION_ACCOUNT: &str = "remembered-session";
 const MAX_MESSAGES: usize = 40;
 const MAX_CONTENT: usize = 32_000;
 const MAX_TOOLS: usize = 30;
@@ -55,11 +56,27 @@ impl SecretStore for MemoryStore {
     }
 }
 
-pub struct KeyringStore;
+/// One entry in the OS credential store (Windows Credential Manager, macOS Keychain).
+pub struct KeyringStore {
+    account: &'static str,
+}
+
+impl KeyringStore {
+    pub fn ai() -> Self {
+        Self { account: ACCOUNT }
+    }
+
+    pub fn session() -> Self {
+        Self {
+            account: SESSION_ACCOUNT,
+        }
+    }
+}
 
 impl SecretStore for KeyringStore {
     fn get(&self) -> Result<Option<String>, String> {
-        let entry = keyring::Entry::new(SERVICE, ACCOUNT).map_err(|_| "unavailable".to_string())?;
+        let entry =
+            keyring::Entry::new(SERVICE, self.account).map_err(|_| "unavailable".to_string())?;
         match entry.get_password() {
             Ok(value) => Ok(Some(value)),
             Err(keyring::Error::NoEntry) => Ok(None),
@@ -68,14 +85,16 @@ impl SecretStore for KeyringStore {
     }
 
     fn set(&self, secret: &str) -> Result<(), String> {
-        let entry = keyring::Entry::new(SERVICE, ACCOUNT).map_err(|_| "unavailable".to_string())?;
+        let entry =
+            keyring::Entry::new(SERVICE, self.account).map_err(|_| "unavailable".to_string())?;
         entry
             .set_password(secret)
             .map_err(|_| "unavailable".to_string())
     }
 
     fn clear(&self) -> Result<(), String> {
-        let entry = keyring::Entry::new(SERVICE, ACCOUNT).map_err(|_| "unavailable".to_string())?;
+        let entry =
+            keyring::Entry::new(SERVICE, self.account).map_err(|_| "unavailable".to_string())?;
         match entry.delete_credential() {
             Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
             Err(_) => Err("unavailable".to_string()),
@@ -223,9 +242,34 @@ fn completions_url(base: &str) -> String {
     }
 }
 
+/// The page sees only a category: never the provider's body, which may echo the key.
+pub fn failure_category(status: Option<u16>, message: &str) -> &'static str {
+    match status {
+        Some(401 | 403) => return "unauthorized",
+        Some(404) => return "address",
+        Some(429) => return "rate_limited",
+        Some(_) => return "unavailable",
+        None => {}
+    }
+    let lower = message.to_lowercase();
+    if lower.contains("timed out") || lower.contains("timeout") {
+        "timeout"
+    } else {
+        "unavailable"
+    }
+}
+
 fn provider_failure(error: &ureq::Error, secret: &str) -> HostError {
+    let status = match error {
+        ureq::Error::Status(code, _) => Some(*code),
+        ureq::Error::Transport(_) => None,
+    };
     let public = redact(&error.to_string(), secret);
-    if public.to_lowercase().contains("timed out") || public.to_lowercase().contains("timeout") {
+    let category = failure_category(status, &public);
+    if category != "timeout" && category != "unavailable" {
+        log::info!("AI provider refused the request: {category}");
+        HostError::unavailable(category)
+    } else if category == "timeout" {
         HostError::unavailable("timeout")
     } else {
         log::info!("AI provider request failed");
@@ -240,7 +284,7 @@ pub fn complete(
 ) -> Result<Completion, HostError> {
     let secret = store
         .get()
-        .map_err(|_| HostError::unavailable("unavailable"))?
+        .map_err(|_| HostError::unavailable("store"))?
         .filter(|value| !value.is_empty())
         .ok_or_else(|| HostError::unavailable("not_configured"))?;
     if !endpoint_allowed(&request.base_url)
@@ -369,6 +413,36 @@ mod tests {
         };
         let error = complete(&store, &request).expect_err("missing key");
         assert_eq!(error, HostError::unavailable("not_configured"));
+    }
+
+    #[test]
+    fn provider_failures_become_safe_categories() {
+        assert_eq!(failure_category(Some(401), ""), "unauthorized");
+        assert_eq!(failure_category(Some(403), ""), "unauthorized");
+        assert_eq!(failure_category(Some(404), ""), "address");
+        assert_eq!(failure_category(Some(429), ""), "rate_limited");
+        assert_eq!(failure_category(Some(500), ""), "unavailable");
+        assert_eq!(failure_category(None, "connection timed out"), "timeout");
+        assert_eq!(failure_category(None, "dns failed"), "unavailable");
+    }
+
+    #[test]
+    fn an_unreachable_provider_is_reported_as_unavailable_not_as_missing() {
+        let store = MemoryStore::new();
+        store.set("local-test-value").expect("set");
+        let request = CompletionRequest {
+            base_url: "http://127.0.0.1:9/v1".into(),
+            model: "example".into(),
+            system: "test".into(),
+            messages: Vec::new(),
+            tools: Vec::new(),
+        };
+        let error = complete(&store, &request).expect_err("nothing listens on port 9");
+        assert!(
+            error == HostError::unavailable("unavailable")
+                || error == HostError::unavailable("timeout"),
+            "{error:?}"
+        );
     }
 
     #[test]

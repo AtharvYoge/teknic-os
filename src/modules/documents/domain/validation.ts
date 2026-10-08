@@ -137,6 +137,15 @@ function parseLine(line: DraftLineInput, index: number, fields: FieldError[]): N
  * Turns the editor form into a normalized draft, or throws `DocumentValidationError` listing every
  * problem. Does not touch the database and does not calculate totals (the engine does that).
  */
+/** "" or a missing value means the company default, resolved at finalization. */
+function addressKindOf(value: string | undefined, fields: FieldError[]): NormalizedDraft["issuerAddressKind"] {
+  const text = (value ?? "").trim();
+  if (text === "") return null;
+  if (text === "REGISTERED" || text === "PLANT") return text;
+  fields.push({ path: "issuerAddressKind", code: "required" });
+  return null;
+}
+
 export function parseDraftInput(input: DocumentDraftInput): NormalizedDraft {
   const fields: FieldError[] = [];
 
@@ -188,6 +197,7 @@ export function parseDraftInput(input: DocumentDraftInput): NormalizedDraft {
     declaration: optional(input.declaration, "declaration", 8000, fields),
     notes: optional(input.notes, "notes", 8000, fields),
     jurisdiction: optional(input.jurisdiction, "jurisdiction", 200, fields),
+    issuerAddressKind: addressKindOf(input.issuerAddressKind, fields),
     roundingAdjustmentPaise: roundingAdjustmentPaise ?? 0,
     lines,
     advances,

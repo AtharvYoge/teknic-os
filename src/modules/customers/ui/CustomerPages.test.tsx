@@ -150,7 +150,65 @@ describe("Customer master screen", () => {
     await user.tab();
     expect(await screen.findByText("Another customer with a similar name exists.")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Save" }));
+    const warning = await screen.findByRole("alertdialog");
+    expect(warning).toHaveTextContent("ABC Engineering Pvt Ltd");
+    await user.click(within(warning).getByRole("button", { name: "Create anyway" }));
     expect(await screen.findByRole("status")).toHaveTextContent("Saved");
     expect(await services.customers.search("")).toHaveLength(2);
+  });
+
+  it("lists similar customers with GSTIN, city and status, and saves nothing when the user goes back", async () => {
+    const { services } = await renderCustomers("#/customers/new");
+    const other = gstin(["29", "OTHER", "0000", "B", "1Z"]);
+    await services.customers.create({
+      ...emptyCustomerInput(),
+      name: "Sample Paper Mills",
+      gstin: other,
+      billingAddress: { line1: "Plot 9", line2: "", line3: "", city: "Bengaluru", state: "Karnataka", stateCode: "29", pincode: "560000", country: "India" },
+    });
+    const old = await services.customers.create({ ...emptyCustomerInput(), name: "Sample Paper Mills Unit 2" });
+    await services.customers.deactivate(old.id);
+
+    const user = userEvent.setup();
+    await user.type(await screen.findByLabelText("Customer name"), "Sample Paper Mills");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    const warning = await screen.findByRole("alertdialog");
+    expect(warning).toHaveTextContent("A customer with this name already exists");
+    expect(warning).toHaveTextContent(other);
+    expect(warning).toHaveTextContent("Bengaluru");
+    expect(warning).toHaveTextContent("No GSTIN");
+    expect(warning).toHaveTextContent("Inactive");
+
+    await user.click(within(warning).getByRole("button", { name: "Go back and edit" }));
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(await services.customers.search("")).toHaveLength(2);
+  });
+
+  it("finds a customer by alias and opens it with Use existing", async () => {
+    const { services } = await renderCustomers("#/customers/new");
+    const existing = await services.customers.create({ ...emptyCustomerInput(), name: "Sample Industries Limited", aliases: ["Sample Ind"] });
+    const user = userEvent.setup();
+    await user.type(await screen.findByLabelText("Customer name"), "Sample Ind");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    const warning = await screen.findByRole("alertdialog");
+    expect(warning).toHaveTextContent(existing.name);
+    await user.click(within(warning).getByRole("link", { name: "Use existing" }));
+    expect(await screen.findByDisplayValue(existing.name)).toBeInTheDocument();
+    expect(await services.customers.search("")).toHaveLength(1);
+  });
+
+  it("warns more strongly when the same name has the same GSTIN, and still never merges", async () => {
+    const { services } = await renderCustomers("#/customers/new");
+    await services.customers.create({ ...emptyCustomerInput(), name: "Sample Paper Mills", gstin: SAMPLE_GSTIN });
+    const user = userEvent.setup();
+    await user.type(await screen.findByLabelText("Customer name"), "Sample Paper Mills");
+    await user.type(screen.getByLabelText("GSTIN"), SAMPLE_GSTIN);
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    const warning = await screen.findByRole("alertdialog");
+    expect(warning).toHaveTextContent("A customer with the same GSTIN already exists");
+    expect(warning).toHaveTextContent("Same GSTIN");
+    await user.click(within(warning).getByRole("button", { name: "Create anyway" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Sample Paper Mills");
+    expect(await services.customers.search("")).toHaveLength(1);
   });
 });

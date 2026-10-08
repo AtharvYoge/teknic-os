@@ -263,7 +263,15 @@ Company data belongs to the company, not to a Windows user: every user of the PC
 | macOS development | `/Users/Shared/TEKNIC OS/` | — |
 
 Resolution order: env `TEKNIC_OS_DATA_ROOT` → `bootstrap.json` in the machine root → default. The path is **not
-irreversible**: moving the data is "copy the folder, then point `bootstrap.json` at it". An invalid `bootstrap.json`
+irreversible**: the owner moves it from Settings → *Move company data* (`storage_move`,
+`src-tauri/src/filesystem/relocate.rs`). The host checks the destination (absolute, empty or new, not inside or
+around the current root, writable, enough free space on Windows), then holds the database lock, rolls back any open
+transaction, copies the database with the SQLite backup API plus `documents/`, `originals/`, `generated/` and
+`backups/`, and verifies every file's SHA-256 and size, the copied database's `integrity_check`, schema version,
+per-table row counts and a write. Only then is `bootstrap.json` replaced (temporary file, then rename) and the old
+connection closed; the app restarts into the new folder. The old folder is never deleted. On any failure the partial
+copy is removed, `bootstrap.json` is untouched and the current database stays open. Logs, secrets and program files
+are not moved. When `TEKNIC_OS_DATA_ROOT` is set the move is refused, because the variable would win. An invalid `bootstrap.json`
 stops the app with an explanation instead of silently opening an empty database.
 
 **Windows permission model.** By default, a file created under `ProgramData` by one standard user is read-only for
@@ -283,10 +291,15 @@ locking; a write that waits longer than `busy_timeout` reports "database busy".
 |---|---|---|
 | Bootstrap (before DB opens) | env / machine `bootstrap.json` | data root folder |
 | Business settings | `app_settings`, typed company tables, validated by zod | language, numbering, tax config |
-| Secrets | OS credential store, read **only by the Rust host** (Phase 10) | AI API key |
+| Secrets | OS credential store, read **only by the Rust host** (Phase 10) | AI API key, keep-signed-in token |
 
 **AI boundary (decision 7).** AI provider calls are made by the Rust host. The webview sends the user's text and
 receives a structured command; API keys never enter the webview, the database in plain text, logs or Git.
+The `keyring` crate is built with its native back ends (`windows-native`, `apple-native`); without them it falls back
+to an in-memory mock that forgets the key at restart, which was the cause of "Teknic AI is not configured" after a
+key had been saved. The page receives only `{ keyConfigured, storeAvailable }` and a safe failure category
+(`unauthorized`, `address`, `rate_limited`, `timeout`, `store`, `unavailable`), never the provider's message.
+Saving or removing the key and writing `ai.*` settings are owner only, in the service and in the connection.
 
 Nothing company-specific (names, GSTIN, prices, bank details) is in source. Test fixtures are synthetic.
 
@@ -347,8 +360,14 @@ of defence. A cancelled document keeps its number; numbers are never reused.
 ### 9.4 Company profile and snapshots (decision 11)
 Typed tables (`companies`, `company_addresses`, `company_bank_accounts`, `company_contacts`,
 `company_document_defaults`) hold the profile **as it is today**. `toIssuerSnapshot()` returns a detached,
-versioned copy (`schemaVersion: 1`) of the details that would be printed, including the logo bytes. A finalized
-document version stores that JSON and the PDF renders from it, never from the live tables.
+versioned copy of the details that would be printed, including the logo bytes. A finalized document version
+stores that JSON and the PDF renders from it, never from the live tables.
+
+`schemaVersion: 2` (migration 9) adds `addressKind` (the issuer address chosen on the draft:
+`REGISTERED` or `PLANT`, defaulting to `companies.default_address_kind`, falling back to whichever address exists)
+and `logoMr` (an optional Marathi logo). The trade name is the display name printed as the document header; the
+legal name stays in the master and in the snapshot, and is printed as a small line on tax invoices when it differs.
+Version 1 snapshots keep their original header (legal name, then trade name) and address block exactly as issued.
 
 ### 9.5 Audit (decision 12)
 `recordAudit(tx, …)` inserts into `audit_logs` inside the same transaction as the business change. Company saves
@@ -364,7 +383,18 @@ written to the audit log, and a document body is not copied into it.
 Two roles, **Owner** and **Staff**, stored on `users.role`. This is a local account on this computer, not a cloud
 login, SSO, or a remote directory. The first launch with an empty `users` table asks for the owner. After that,
 the office screens stay behind a sign-in. The session lives in the Rust host on the database connection. The page
-cannot choose the actor id.
+cannot choose the actor id. The sign-in screen has the EN/MR switch; while locked, the connection allows transaction
+control and the `ui.language` setting, nothing else.
+
+*Keep me signed in* is off by default. When ticked, the host stores a random token in the OS credential store
+(this Windows user only) and its SHA-256 in `users.session_hash`. At start-up a matching token for an active user
+signs in again. Sign-out, a password change, a reset and deactivation clear it.
+
+Passwords are changed locally (current password required). A forgotten **owner** password is reset with the
+recovery key shown once at owner creation (32 Crockford base32 characters, stored only as an Argon2id hash in
+`users.recovery_hash`; each use issues a new one). A forgotten **staff** password is reset by the owner. There is
+no e-mail, cloud reset or master password. The webview connection cannot read or write `password_hash`,
+`recovery_hash` or `session_hash`, or insert users.
 
 Owner may change the company profile, customers, machines and approved prices, document numbering, finalize and
 cancel, backup and restore, and users. Staff may search, prepare drafts, quotations, proformas and invoices, read
@@ -394,6 +424,14 @@ money via `core/format`, amount in words, HSN summary summed by `core/money`) �
 lays it out and writes `generated/<number>.pdf` through a temporary file. This runs after the finalize transaction,
 never inside one. The template does no arithmetic and reads nothing live. `open_generated_pdf` opens only files
 under `generated/`.
+
+**Presentation foundation.** `src/modules/documents/domain/presentation.ts` defines `DocumentPresentation`
+(validated data: header name display/legal, when to print the legal-name line, logo choice by language). It decides
+which stored text appears, never an amount. `buildPdfPayload(…, presentation = DEFAULT_PRESENTATION)` is the
+single place it is applied, and address labels come from the language file (`documents.pdf.addressKinds`), not
+from the template. A future document designer produces and stores a `DocumentPresentation` and passes it here; it
+must not add code, calculations or live reads to the template. The same finalized version and presentation always
+give the same payload and PDF (tested).
 
 ### 9.8 Historical documents as evidence (decision 9) — implemented
 Imported files never enter `documents`. They live in `historical_documents` and related tables (migration 6).

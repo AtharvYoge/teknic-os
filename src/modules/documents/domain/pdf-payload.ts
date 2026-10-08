@@ -3,6 +3,7 @@ import { summarizeByHsn } from "@/core/money";
 import type { en } from "@/i18n/locales/en";
 import type { Language } from "@/i18n/languages";
 import type { CommercialDocument } from "./model";
+import { DEFAULT_PRESENTATION, issuerAddressKind, issuerHeader, issuerLogo, type DocumentPresentation } from "./presentation";
 
 /**
  * What the PDF template prints, as plain strings, built ONLY from a finalized version.
@@ -28,7 +29,7 @@ export interface PdfPayload {
   number: string;
   date: string;
   cancelled: string | null;
-  issuer: { name: string; tradeName: string | null; tagline: string | null; lines: string[]; hasLogo: boolean };
+  issuer: { name: string; tradeName: string | null; legalName: string | null; tagline: string | null; lines: string[]; hasLogo: boolean };
   billTo: { heading: string; name: string; lines: string[] };
   shipTo: { heading: string; name: string; lines: string[] };
   meta: PdfRow[];
@@ -96,6 +97,7 @@ export function buildPdfPayload(
   labels: PdfLabels,
   units: UnitLabels,
   stateName: (code: string) => string,
+  presentation: DocumentPresentation = DEFAULT_PRESENTATION,
 ): PdfPayload {
   const version = document.version;
   const issuer = version.issuerSnapshot;
@@ -118,9 +120,20 @@ export function buildPdfPayload(
   const unitLabel = (unit: string | null) =>
     unit === null ? "" : (Object.entries(units).find(([code]) => code === unit)?.[1] ?? unit);
 
+  const header = issuerHeader(issuer, document.type, presentation);
+  const addressKind = issuerAddressKind(issuer);
+  const selected = addressKind === "PLANT" ? issuer.plantAddress : addressKind === "REGISTERED" ? issuer.registeredAddress : null;
+  const addressBlock =
+    addressKind === null
+      ? [
+          ...addressLines(issuer.registeredAddress),
+          ...(issuer.plantAddress ? [`${labels.plant}: ${addressLines(issuer.plantAddress).join(", ")}`] : []),
+        ]
+      : selected
+        ? [`${labels.addressKinds[addressKind]}: ${addressLines(selected)[0] ?? ""}`, ...addressLines(selected).slice(1)]
+        : [];
   const issuerLines = [
-    ...addressLines(issuer.registeredAddress),
-    ...(issuer.plantAddress ? [`${labels.plant}: ${addressLines(issuer.plantAddress).join(", ")}`] : []),
+    ...addressBlock,
     ...(issuer.gstin ? [`${labels.gstin}: ${issuer.gstin}`] : []),
     ...(issuer.pan ? [`${labels.pan}: ${issuer.pan}`] : []),
     ...(issuer.udyamNumber ? [`${labels.udyam}: ${issuer.udyamNumber}`] : []),
@@ -242,11 +255,12 @@ export function buildPdfPayload(
     date: date(version.documentDate),
     cancelled: document.status === "CANCELLED" ? labels.cancelled : null,
     issuer: {
-      name: issuer.legalName,
-      tradeName: issuer.tradeName,
+      name: header.name,
+      tradeName: header.tradeName,
+      legalName: header.legalName,
       tagline: issuer.tagline,
       lines: issuerLines,
-      hasLogo: issuer.logo !== null,
+      hasLogo: issuerLogo(issuer, language, presentation) !== null,
     },
     billTo: { heading: labels.billTo, name: buyer.name, lines: buyerLines },
     shipTo: { heading: labels.shipTo, name: buyer.name, lines: addressLines(shipping) },
@@ -293,7 +307,7 @@ export function buildPdfPayload(
         }
       : null,
     signatory: {
-      forCompany: labels.forCompany.replace("{{name}}", issuer.legalName),
+      forCompany: labels.forCompany.replace("{{name}}", header.legalName ?? header.name),
       name: issuer.signatoryName,
       designation: issuer.signatoryDesignation,
       label: labels.signatory,

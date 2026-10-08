@@ -10,6 +10,7 @@ import { logger } from "@/core/logging";
 import { asLanguage, companyStateName } from "@/i18n";
 import { MAX_LOGO_BYTES, type CompanyLogo, type LogoMediaType } from "../domain/logo";
 import {
+  ADDRESS_KINDS,
   emptyCompanyInput,
   profileToInput,
   type AddressInput,
@@ -121,6 +122,7 @@ export function CompanyPage() {
   const [fieldErrors, setFieldErrors] = useState<ReadonlyMap<string, CompanyValidationCode>>(new Map());
   const [formError, setFormError] = useState<AppError | null>(null);
   const [logoProblem, setLogoProblem] = useState<CompanyValidationCode | null>(null);
+  const [logoMrProblem, setLogoMrProblem] = useState<CompanyValidationCode | null>(null);
   const [pending, setPending] = useState(false);
   const [saved, setSaved] = useState(false);
 
@@ -185,15 +187,16 @@ export function CompanyPage() {
     });
   };
 
-  const onLogo = (file: File | undefined) => {
+  const onLogo = (file: File | undefined, key: "logo" | "logoMr" = "logo") => {
     setSaved(false);
     if (!file) return;
+    const setProblem = key === "logo" ? setLogoProblem : setLogoMrProblem;
     if (file.size > MAX_LOGO_BYTES) {
-      setLogoProblem("logoSize");
+      setProblem("logoSize");
       return;
     }
     if (file.type !== "image/png" && file.type !== "image/jpeg" && file.type !== "image/webp") {
-      setLogoProblem("logoType");
+      setProblem("logoType");
       return;
     }
     const mediaType: LogoMediaType = file.type;
@@ -202,12 +205,12 @@ export function CompanyPage() {
       const result = typeof reader.result === "string" ? reader.result : "";
       const marker = result.indexOf("base64,");
       if (marker < 0) {
-        setLogoProblem("logoContent");
+        setProblem("logoContent");
         return;
       }
       const logo: CompanyLogo = { mediaType, dataBase64: result.slice(marker + "base64,".length) };
-      setLogoProblem(null);
-      setInput((current) => ({ ...current, logo }));
+      setProblem(null);
+      setInput((current) => ({ ...current, [key]: logo }));
     };
     reader.readAsDataURL(file);
   };
@@ -242,6 +245,7 @@ export function CompanyPage() {
   }
 
   const logoError = errorAt("logo") ?? (logoProblem ? message(t, logoProblem) : undefined);
+  const logoMrError = errorAt("logoMr") ?? (logoMrProblem ? message(t, logoMrProblem) : undefined);
 
   return (
     <form
@@ -289,7 +293,16 @@ export function CompanyPage() {
               />
             </Field>
             <Field id={`${formId}-trade`} label={t("company.fields.tradeName")} error={errorAt("tradeName")}>
-              <input id={`${formId}-trade`} value={input.tradeName} onChange={(event) => { patch({ tradeName: event.target.value }); }} className={controlClass(false)} />
+              <input
+                id={`${formId}-trade`}
+                value={input.tradeName}
+                onChange={(event) => { patch({ tradeName: event.target.value }); }}
+                className={controlClass(false)}
+                aria-describedby={`${formId}-trade-hint`}
+              />
+              <p id={`${formId}-trade-hint`} className="mt-1 text-zinc-500">
+                {t("company.fields.tradeNameHint")}
+              </p>
             </Field>
             <Field id={`${formId}-tagline`} label={t("company.fields.tagline")} error={errorAt("tagline")} className="col-span-2">
               <input id={`${formId}-tagline`} value={input.tagline} onChange={(event) => { patch({ tagline: event.target.value }); }} className={controlClass(false)} />
@@ -348,6 +361,23 @@ export function CompanyPage() {
             formId={`${formId}-plant`}
           />
         </div>
+
+        <Panel title={t("company.sections.addresses")} description={t("company.sections.addressesHelp")}>
+          <Field id={`${formId}-default-address`} label={t("company.fields.defaultAddressKind")} error={errorAt("defaultAddressKind")}>
+            <select
+              id={`${formId}-default-address`}
+              value={input.defaultAddressKind}
+              onChange={(event) => { patch({ defaultAddressKind: event.target.value === "PLANT" ? "PLANT" : "REGISTERED" }); }}
+              className={controlClass(false)}
+            >
+              {ADDRESS_KINDS.map((kind) => (
+                <option key={kind} value={kind}>
+                  {t(`company.fields.addressKinds.${kind}`)}
+                </option>
+              ))}
+            </select>
+          </Field>
+        </Panel>
 
         <Panel title={t("company.sections.contact")}>
           <div className="grid grid-cols-2 gap-3">
@@ -429,6 +459,38 @@ export function CompanyPage() {
               {input.logo && (
                 <Button className="mt-2" onClick={() => { patch({ logo: null }); }}>
                   {t("company.fields.logoRemove")}
+                </Button>
+              )}
+            </div>
+          </div>
+        </Panel>
+
+        <Panel title={t("company.sections.logoMr")} description={t("company.sections.logoMrHelp")}>
+          <div className="flex items-start gap-4">
+            {input.logoMr ? (
+              <img
+                src={`data:${input.logoMr.mediaType};base64,${input.logoMr.dataBase64}`}
+                alt={t("company.fields.logoMrPreview")}
+                className="h-16 max-w-40 rounded border border-zinc-200 bg-white object-contain p-1"
+              />
+            ) : (
+              <div className="grid h-16 w-16 place-items-center rounded border border-dashed border-zinc-300 text-zinc-400">
+                {t("company.fields.logoEmpty")}
+              </div>
+            )}
+            <div className="min-w-0 flex-1">
+              <Field id={`${formId}-logo-mr`} label={t("company.fields.logoMr")} error={logoMrError}>
+                <input
+                  id={`${formId}-logo-mr`}
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp"
+                  onChange={(event) => { onLogo(event.target.files?.[0], "logoMr"); }}
+                  className="block w-full text-zinc-700 file:mr-3 file:h-8 file:rounded file:border-0 file:bg-zinc-100 file:px-3 file:text-[13px]"
+                />
+              </Field>
+              {input.logoMr && (
+                <Button className="mt-2" onClick={() => { patch({ logoMr: null }); }}>
+                  {t("company.fields.logoMrRemove")}
                 </Button>
               )}
             </div>

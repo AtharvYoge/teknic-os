@@ -1,4 +1,5 @@
 mod paths;
+pub mod relocate;
 
 pub use paths::{ensure_directories, layout, machine_root, resolve_root, AppPaths, DATA_ROOT_ENV};
 

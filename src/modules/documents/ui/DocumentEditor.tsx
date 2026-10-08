@@ -590,6 +590,20 @@ export function DocumentEditor({
                   ? t("documents.fields.taxInter")
                   : t("documents.fields.taxUnknown")}
             </p>
+            <Field id={`${formId}-issuer-address`} label={t("documents.fields.issuerAddress")} error={errorAt("issuerAddressKind")}>
+              <select
+                id={`${formId}-issuer-address`}
+                value={input.issuerAddressKind}
+                onChange={(event) => {
+                  patch({ issuerAddressKind: event.target.value });
+                }}
+                className={controlClass(Boolean(errorAt("issuerAddressKind")))}
+              >
+                <option value="">{t("documents.fields.issuerAddressDefault")}</option>
+                <option value="REGISTERED">{t("documents.fields.addressKinds.REGISTERED")}</option>
+                <option value="PLANT">{t("documents.fields.addressKinds.PLANT")}</option>
+              </select>
+            </Field>
           </div>
         </Panel>
 

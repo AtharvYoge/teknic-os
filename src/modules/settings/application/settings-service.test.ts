@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import { column, selectRows } from "@/core/database";
 import { createMigratedDatabase } from "@/test/database";
+import { fixedAccess } from "@/modules/identity/access";
 import { createSettingsService, type SettingValue } from "..";
 
 function setup() {
@@ -68,5 +69,19 @@ describe("SettingsService", () => {
     const { db, settings } = setup();
     await db.execute("INSERT INTO app_settings (key, value) VALUES ('ui.language', '\"klingon\"')");
     expect(await settings.get("ui.language")).toBe("en");
+  });
+
+  it("lets only the owner change the AI provider settings, while staff can still change the language", async () => {
+    const db = createMigratedDatabase();
+    const staff = createSettingsService(db, undefined, fixedAccess({ id: "s", displayName: "Staff", role: "STAFF", active: true }));
+    const owner = createSettingsService(db, undefined, fixedAccess({ id: "o", displayName: "Owner", role: "OWNER", active: true }));
+
+    await expect(staff.set("ai.baseUrl", "https://provider.example.com/v1")).rejects.toMatchObject({ code: "NOT_AUTHORIZED" });
+    expect(await staff.get("ai.baseUrl")).toBe("");
+    await staff.set("ui.language", "mr");
+    expect(await staff.get("ui.language")).toBe("mr");
+
+    await owner.set("ai.baseUrl", "https://provider.example.com/v1");
+    expect(await staff.get("ai.baseUrl")).toBe("https://provider.example.com/v1");
   });
 });

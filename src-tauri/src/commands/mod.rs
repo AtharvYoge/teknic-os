@@ -6,3 +6,4 @@ pub mod files;
 pub mod ocr;
 pub mod pdf;
 pub mod startup;
+pub mod storage;

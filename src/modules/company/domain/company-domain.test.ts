@@ -4,6 +4,8 @@ import { inspectLogo } from "./logo";
 import {
   companyAuditValue,
   emptyCompanyInput,
+  profileToInput,
+  resolveAddressKind,
   toIssuerSnapshot,
   type CompanyProfile,
   type PostalAddress,
@@ -42,8 +44,10 @@ function profile(over: Partial<CompanyProfile> = {}): CompanyProfile {
     signatoryName: "A. Sample",
     signatoryDesignation: "Director",
     logo: { mediaType: "image/png", dataBase64: PNG },
+    logoMr: null,
     registeredAddress: address,
     plantAddress: null,
+    defaultAddressKind: null,
     phone: "020-4000-0000",
     email: "accounts@example.com",
     bankAccount: null,
@@ -122,7 +126,7 @@ describe("issuer snapshot", () => {
     if (current.registeredAddress) current.registeredAddress.line1 = "Somewhere else";
     current.logo = null;
 
-    expect(snapshot.schemaVersion).toBe(1);
+    expect(snapshot.schemaVersion).toBe(2);
     expect(snapshot.capturedAt).toBe("2030-04-02T00:00:00.000Z");
     expect(snapshot.legalName).toBe("Sample Industries");
     expect(snapshot.registeredAddress?.line1).toBe("Plot 1");
@@ -135,5 +139,38 @@ describe("issuer snapshot", () => {
     expect(JSON.stringify(audit)).not.toContain(PNG);
     expect(audit.logo?.mediaType).toBe("image/png");
     expect(audit.logo?.byteLength).toBeGreaterThan(0);
+  });
+
+  it("keeps the Marathi logo bytes out of the audit payload too", () => {
+    const audit = companyAuditValue(profile({ logoMr: { mediaType: "image/png", dataBase64: PNG } }));
+    expect(JSON.stringify(audit)).not.toContain(PNG);
+    expect(audit.logoMr?.byteLength).toBeGreaterThan(0);
+  });
+});
+
+describe("issuer address choice", () => {
+  const plant: PostalAddress = { ...address, line1: "Plot 7", city: "Chakan" };
+
+  it("uses the chosen address, then the company default, then the registered address", () => {
+    const both = profile({ plantAddress: plant });
+    expect(resolveAddressKind(both, "PLANT")).toBe("PLANT");
+    expect(resolveAddressKind({ ...both, defaultAddressKind: "PLANT" }, null)).toBe("PLANT");
+    expect(resolveAddressKind(both, null)).toBe("REGISTERED");
+  });
+
+  it("falls back to whichever address exists, or none", () => {
+    expect(resolveAddressKind(profile(), "PLANT")).toBe("REGISTERED");
+    expect(resolveAddressKind(profile({ registeredAddress: null, plantAddress: plant }), "REGISTERED")).toBe("PLANT");
+    expect(resolveAddressKind(profile({ registeredAddress: null }), null)).toBeNull();
+  });
+
+  it("records the address and the Marathi logo in a version 2 snapshot", () => {
+    const snapshot = toIssuerSnapshot(profile({ plantAddress: plant, logoMr: { mediaType: "image/png", dataBase64: PNG } }), "2030-04-02T00:00:00.000Z", "PLANT");
+    expect(snapshot).toMatchObject({ schemaVersion: 2, addressKind: "PLANT", logoMr: { dataBase64: PNG } });
+  });
+
+  it("defaults an older profile without a stored choice to the address it has", () => {
+    expect(profileToInput(profile()).defaultAddressKind).toBe("REGISTERED");
+    expect(profileToInput(profile({ registeredAddress: null, plantAddress: plant })).defaultAddressKind).toBe("PLANT");
   });
 });

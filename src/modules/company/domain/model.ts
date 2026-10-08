@@ -6,7 +6,8 @@ import { inspectLogo, type CompanyLogo, type LogoMediaType } from "./logo";
  * Current company profile, and the snapshot a finalized document will freeze.
  *
  * `CompanyProfile` is whatever the tables hold today. Editing it changes the next document only.
- * `IssuerSnapshot` is a detached copy (schemaVersion 1) of the details that were printed.
+ * `IssuerSnapshot` is a detached copy of the details that were printed. schemaVersion 2 adds the
+ * address chosen for the document and the Marathi logo; version 1 snapshots still parse and render.
  * A document version will store that JSON and render from it, never from these tables.
  */
 
@@ -15,6 +16,10 @@ export type DocumentType = (typeof DOCUMENT_TYPES)[number];
 
 /** The screen edits one set of terms and writes it to every document type. Quotation is what it shows. */
 export const DISPLAYED_DOCUMENT_TYPE: DocumentType = "QUOTATION";
+
+/** Company addresses a document can print. Labels come from i18n, never from the template. */
+export const ADDRESS_KINDS = ["REGISTERED", "PLANT"] as const;
+export type AddressKind = (typeof ADDRESS_KINDS)[number];
 
 export interface AddressInput {
   line1: string;
@@ -45,8 +50,12 @@ export interface CompanyInput {
   signatoryName: string;
   signatoryDesignation: string;
   logo: CompanyLogo | null;
+  /** Optional logo for Marathi documents. Without it Marathi documents use `logo`. */
+  logoMr: CompanyLogo | null;
   registeredAddress: AddressInput;
   plantAddress: AddressInput;
+  /** Address new documents print unless the draft chooses another. */
+  defaultAddressKind: AddressKind;
   phone: string;
   email: string;
   bank: BankInput;
@@ -93,8 +102,10 @@ export interface CompanyProfile {
   signatoryName: string | null;
   signatoryDesignation: string | null;
   logo: CompanyLogo | null;
+  logoMr: CompanyLogo | null;
   registeredAddress: PostalAddress | null;
   plantAddress: PostalAddress | null;
+  defaultAddressKind: AddressKind | null;
   phone: string | null;
   email: string | null;
   bankAccount: BankAccount | null;
@@ -128,7 +139,7 @@ const logoSchema = z.object({
 
 /** The JSON a finalized document version will store. Versioned so later fields can be added. */
 export const issuerSnapshotSchema = z.object({
-  schemaVersion: z.literal(1),
+  schemaVersion: z.union([z.literal(1), z.literal(2)]),
   capturedAt: z.string(),
   companyId: z.string(),
   legalName: z.string(),
@@ -143,6 +154,10 @@ export const issuerSnapshotSchema = z.object({
   logo: logoSchema.nullable(),
   registeredAddress: addressSchema.nullable(),
   plantAddress: addressSchema.nullable(),
+  /** v2: the address printed on this document. Absent (v1) means the old layout: registered + works. */
+  addressKind: z.enum(ADDRESS_KINDS).nullable().optional(),
+  /** v2: Marathi logo, only when one was configured. */
+  logoMr: logoSchema.nullable().optional(),
   phone: z.string().nullable(),
   email: z.string().nullable(),
   bankAccount: bankSchema.nullable(),
@@ -184,8 +199,10 @@ export function emptyCompanyInput(): CompanyInput {
     signatoryName: "",
     signatoryDesignation: "",
     logo: null,
+    logoMr: null,
     registeredAddress: { ...EMPTY_ADDRESS },
     plantAddress: { ...EMPTY_ADDRESS },
+    defaultAddressKind: "REGISTERED",
     phone: "",
     email: "",
     bank: { ...EMPTY_BANK },
@@ -221,8 +238,10 @@ export function profileToInput(profile: CompanyProfile): CompanyInput {
     signatoryName: profile.signatoryName ?? "",
     signatoryDesignation: profile.signatoryDesignation ?? "",
     logo: profile.logo,
+    logoMr: profile.logoMr,
     registeredAddress: addressToInput(profile.registeredAddress),
     plantAddress: addressToInput(profile.plantAddress),
+    defaultAddressKind: profile.defaultAddressKind ?? (profile.registeredAddress || !profile.plantAddress ? "REGISTERED" : "PLANT"),
     phone: profile.phone ?? "",
     email: profile.email ?? "",
     bank: profile.bankAccount
@@ -241,10 +260,26 @@ export function profileToInput(profile: CompanyProfile): CompanyInput {
   };
 }
 
+/**
+ * The address a document prints: the draft's choice, else the company default, else the
+ * registered office. A choice whose address is not filled in falls back to the one that is.
+ */
+export function resolveAddressKind(profile: Pick<CompanyProfile, "registeredAddress" | "plantAddress" | "defaultAddressKind">, requested: AddressKind | null): AddressKind | null {
+  const wanted = requested ?? profile.defaultAddressKind ?? "REGISTERED";
+  const has = (kind: AddressKind) => (kind === "REGISTERED" ? profile.registeredAddress : profile.plantAddress) !== null;
+  if (has(wanted)) return wanted;
+  const other: AddressKind = wanted === "REGISTERED" ? "PLANT" : "REGISTERED";
+  return has(other) ? other : null;
+}
+
+function copyLogo(logo: CompanyLogo | null) {
+  return logo ? { mediaType: logo.mediaType, dataBase64: logo.dataBase64 } : null;
+}
+
 /** A new object. Mutating the profile afterwards does not change it. */
-export function toIssuerSnapshot(profile: CompanyProfile, capturedAt: string): IssuerSnapshot {
+export function toIssuerSnapshot(profile: CompanyProfile, capturedAt: string, addressKind: AddressKind | null = null): IssuerSnapshot {
   const snapshot: IssuerSnapshot = {
-    schemaVersion: 1,
+    schemaVersion: 2,
     capturedAt,
     companyId: profile.id,
     legalName: profile.legalName,
@@ -256,9 +291,11 @@ export function toIssuerSnapshot(profile: CompanyProfile, capturedAt: string): I
     tagline: profile.tagline,
     signatoryName: profile.signatoryName,
     signatoryDesignation: profile.signatoryDesignation,
-    logo: profile.logo ? { mediaType: profile.logo.mediaType, dataBase64: profile.logo.dataBase64 } : null,
+    logo: copyLogo(profile.logo),
     registeredAddress: profile.registeredAddress ? { ...profile.registeredAddress } : null,
     plantAddress: profile.plantAddress ? { ...profile.plantAddress } : null,
+    addressKind: resolveAddressKind(profile, addressKind),
+    logoMr: copyLogo(profile.logoMr),
     phone: profile.phone,
     email: profile.email,
     bankAccount: profile.bankAccount ? { ...profile.bankAccount } : null,
@@ -282,8 +319,10 @@ export interface CompanyAuditValue {
   signatoryName: string | null;
   signatoryDesignation: string | null;
   logo: { mediaType: LogoMediaType; byteLength: number } | null;
+  logoMr: { mediaType: LogoMediaType; byteLength: number } | null;
   registeredAddress: PostalAddress | null;
   plantAddress: PostalAddress | null;
+  defaultAddressKind: AddressKind | null;
   phone: string | null;
   email: string | null;
   bankAccount: BankAccount | null;
@@ -293,6 +332,7 @@ export interface CompanyAuditValue {
 /** Audit payload. The logo bytes are not repeated; only the type and size are. */
 export function companyAuditValue(profile: CompanyProfile): CompanyAuditValue {
   const logo = profile.logo ? inspectLogo(profile.logo) : null;
+  const logoMr = profile.logoMr ? inspectLogo(profile.logoMr) : null;
   return {
     id: profile.id,
     legalName: profile.legalName,
@@ -305,8 +345,10 @@ export function companyAuditValue(profile: CompanyProfile): CompanyAuditValue {
     signatoryName: profile.signatoryName,
     signatoryDesignation: profile.signatoryDesignation,
     logo: profile.logo && logo?.ok ? { mediaType: profile.logo.mediaType, byteLength: logo.byteLength } : null,
+    logoMr: profile.logoMr && logoMr?.ok ? { mediaType: profile.logoMr.mediaType, byteLength: logoMr.byteLength } : null,
     registeredAddress: profile.registeredAddress ? { ...profile.registeredAddress } : null,
     plantAddress: profile.plantAddress ? { ...profile.plantAddress } : null,
+    defaultAddressKind: profile.defaultAddressKind,
     phone: profile.phone,
     email: profile.email,
     bankAccount: profile.bankAccount,
@@ -326,8 +368,10 @@ export interface NormalizedCompany {
   signatoryName: string | null;
   signatoryDesignation: string | null;
   logo: CompanyLogo | null;
+  logoMr: CompanyLogo | null;
   registeredAddress: PostalAddress | null;
   plantAddress: PostalAddress | null;
+  defaultAddressKind: AddressKind | null;
   phone: string | null;
   email: string | null;
   bankAccount: BankAccount | null;

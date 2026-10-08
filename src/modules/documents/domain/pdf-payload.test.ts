@@ -92,6 +92,7 @@ const document: CommercialDocument = {
     declaration: null,
     notes: null,
     jurisdiction: "Pune",
+    issuerAddressKind: null,
     roundingAdjustmentPaise: 0,
     totals: {
       subtotalPaise: 85_000_000,

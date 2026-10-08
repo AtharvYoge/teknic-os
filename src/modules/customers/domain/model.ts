@@ -76,9 +76,16 @@ export interface CustomerListItem {
   isActive: boolean;
 }
 
+/** A possible duplicate shown before creating a customer. Never merged automatically. */
 export interface CustomerNameMatch {
   id: string;
   name: string;
+  gstin: string | null;
+  /** Billing city, to tell two same-name customers apart. */
+  city: string | null;
+  isActive: boolean;
+  /** The normalized names are identical, not merely similar. */
+  exactName: boolean;
 }
 
 export interface CustomerAlias {

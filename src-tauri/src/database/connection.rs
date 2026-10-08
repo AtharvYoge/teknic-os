@@ -191,6 +191,35 @@ impl Database {
         }
     }
 
+    /// Holds the webview connection idle while `work` runs, so no write lands mid-copy.
+    /// On success the connection is closed with `closed_reason` until the app restarts: the data
+    /// now lives elsewhere. On failure the connection stays open and usable.
+    pub fn quiesce_then_close<T>(
+        &self,
+        closed_reason: &str,
+        work: impl FnOnce(&Path) -> HostResult<T>,
+    ) -> HostResult<T> {
+        let mut guard = self.lock()?;
+        match guard.connection.as_ref() {
+            Some(connection) if !connection.is_autocommit() => {
+                connection.execute_batch("ROLLBACK")?;
+            }
+            Some(_) => {}
+            None => {
+                return Err(HostError::unavailable(
+                    guard
+                        .open_error
+                        .clone()
+                        .unwrap_or_else(|| "database is not open".into()),
+                ))
+            }
+        }
+        let result = work(&self.path)?;
+        guard.connection = None;
+        guard.open_error = Some(closed_reason.to_string());
+        Ok(result)
+    }
+
     pub fn select(&self, sql: &str, params: &[JsonValue]) -> HostResult<Vec<JsonValue>> {
         let values = params
             .iter()
@@ -223,6 +252,7 @@ impl Database {
         self.with_connection_mut(|connection, access| {
             auth::refresh(connection, access)?;
             auth::decide(access, sql, true)?;
+            auth::decide_params(access, sql, &params)?;
             auth::stamp_audit(access, sql, &mut params)?;
             let values = params
                 .iter()

@@ -9,6 +9,7 @@
   "issuer": {
     "name": "Sample Industries",
     "tradeName": null,
+    "legalName": null,
     "tagline": null,
     "lines": ["Plot 1", "Pune - 411000", "Maharashtra (27)"],
     "hasLogo": false

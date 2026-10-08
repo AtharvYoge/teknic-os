@@ -47,6 +47,10 @@ function providerError(error: unknown): CopilotError {
   const message = error instanceof Error ? error.message : "";
   if (message === "timeout") return new CopilotError("PROVIDER_TIMEOUT", "copilot.timeout");
   if (message === "not_configured") return new CopilotError("NOT_CONFIGURED", "copilot.notConfigured");
+  if (message === "unauthorized") return new CopilotError("PROVIDER_UNAVAILABLE", "copilot.failure.unauthorized");
+  if (message === "address") return new CopilotError("PROVIDER_UNAVAILABLE", "copilot.failure.address");
+  if (message === "rate_limited") return new CopilotError("PROVIDER_UNAVAILABLE", "copilot.failure.rate_limited");
+  if (message === "store") return new CopilotError("PROVIDER_UNAVAILABLE", "copilot.failure.store");
   if (message === "unavailable") return new CopilotError("PROVIDER_UNAVAILABLE", "copilot.providerFailed");
   return new CopilotError("PROVIDER_FAILED", "copilot.providerFailed");
 }

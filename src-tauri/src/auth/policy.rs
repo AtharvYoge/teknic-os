@@ -102,6 +102,54 @@ fn set_clause(sql: &str) -> Option<String> {
     Some(after[..end].to_string())
 }
 
+/// BEGIN/COMMIT/ROLLBACK/SAVEPOINT/RELEASE. They change no rows on their own, and the frontend
+/// wraps every write (including the language preference on the sign-in screen) in one.
+fn is_transaction_control(lower: &str) -> bool {
+    let first = lower
+        .trim_start()
+        .split(|c: char| !c.is_ascii_alphabetic())
+        .next()
+        .unwrap_or("");
+    matches!(
+        first,
+        "begin" | "commit" | "end" | "rollback" | "savepoint" | "release"
+    )
+}
+
+/// Settings only the owner may change. The key is a bound parameter, so it is checked here.
+const OWNER_SETTING_PREFIXES: &[&str] = &["ai."];
+
+/// Refuses a write of an owner-only setting by anyone but the owner.
+pub fn decide_params(mode: &AccessMode, sql: &str, params: &[serde_json::Value]) -> HostResult<()> {
+    let owner = match mode {
+        AccessMode::Unrestricted => return Ok(()),
+        AccessMode::SignedIn(user) => user.role == "OWNER",
+        AccessMode::Locked => false,
+    };
+    if owner {
+        return Ok(());
+    }
+    let lower = sql.to_ascii_lowercase();
+    if !mentions(&lower, "app_settings") {
+        return Ok(());
+    }
+    let protected = params.iter().any(|param| {
+        param.as_str().is_some_and(|text| {
+            OWNER_SETTING_PREFIXES
+                .iter()
+                .any(|prefix| text.starts_with(prefix))
+        })
+    });
+    if protected
+        || OWNER_SETTING_PREFIXES
+            .iter()
+            .any(|prefix| lower.contains(&format!("'{prefix}")))
+    {
+        return Err(forbidden("this setting is limited to the owner"));
+    }
+    Ok(())
+}
+
 /// `writing` is false for a select. Unrestricted connections are not gated.
 pub fn decide(mode: &AccessMode, sql: &str, writing: bool) -> HostResult<()> {
     if matches!(mode, AccessMode::Unrestricted) {
@@ -109,7 +157,10 @@ pub fn decide(mode: &AccessMode, sql: &str, writing: bool) -> HostResult<()> {
     }
     let compact = sql.split_whitespace().collect::<Vec<_>>().join(" ");
     let lower = compact.to_ascii_lowercase();
-    if lower.contains("password_hash") {
+    if lower.contains("password_hash")
+        || lower.contains("recovery_hash")
+        || lower.contains("session_hash")
+    {
         return Err(forbidden("the password hash is not readable"));
     }
     match mode {
@@ -117,6 +168,9 @@ pub fn decide(mode: &AccessMode, sql: &str, writing: bool) -> HostResult<()> {
         AccessMode::Locked => {
             if BUSINESS_TABLES.iter().any(|table| mentions(&lower, table)) {
                 return Err(forbidden("sign in before using company data"));
+            }
+            if writing && is_transaction_control(&lower) {
+                return Ok(());
             }
             if writing && !mentions(&lower, "app_settings") {
                 return Err(forbidden("sign in before changing company data"));

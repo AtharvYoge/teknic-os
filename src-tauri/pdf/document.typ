@@ -33,6 +33,7 @@
   [
     #text(size: 14pt, weight: "bold", d.issuer.name)
     #if d.issuer.tradeName != none [ \ #d.issuer.tradeName]
+    #if d.issuer.at("legalName", default: none) != none [ \ #text(size: 7.5pt, fill: muted, d.issuer.legalName)]
     #if d.issuer.tagline != none [ \ #text(fill: muted, d.issuer.tagline)]
     #v(2pt)
     #text(size: 7.5pt, lines(d.issuer.lines))

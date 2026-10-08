@@ -44,8 +44,22 @@ pub fn restrict_to_data_access(connection: &Connection) -> HostResult<()> {
     Ok(())
 }
 
+/// Credential columns. Only Rust-owned maintenance connections read or write them.
+const SECRET_COLUMNS: &[&str] = &["password_hash", "recovery_hash", "session_hash"];
+
 fn authorize_data_access(context: AuthContext<'_>) -> Authorization {
     let allowed = match context.action {
+        AuthAction::Read {
+            table_name,
+            column_name,
+        }
+        | AuthAction::Update {
+            table_name,
+            column_name,
+        } if table_name.eq_ignore_ascii_case("users") => !SECRET_COLUMNS
+            .iter()
+            .any(|secret| secret.eq_ignore_ascii_case(column_name)),
+        AuthAction::Insert { table_name } if table_name.eq_ignore_ascii_case("users") => false,
         AuthAction::Select
         | AuthAction::Read { .. }
         | AuthAction::Insert { .. }

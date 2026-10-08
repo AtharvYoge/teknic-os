@@ -116,6 +116,57 @@ function addressStarted(address: CustomerAddressInput): boolean {
 }
 
 /** Create and edit. The canonical name is the only required field. */
+/**
+ * Shown before creating a customer whose name matches others. The user decides: open the
+ * existing record, go back and edit, or create a separate customer. Nothing is merged.
+ */
+function DuplicateWarning({
+  matches,
+  gstin,
+  onEdit,
+  onCreateAnyway,
+}: {
+  matches: readonly CustomerNameMatch[];
+  gstin: string | null;
+  onEdit: () => void;
+  onCreateAnyway: () => void;
+}) {
+  const { t } = useTranslation();
+  const sameGstin = gstin !== null && matches.some((match) => match.gstin === gstin);
+  return (
+    <div
+      role="alertdialog"
+      aria-label={t("customers.duplicate.title")}
+      className={`rounded-md px-4 py-3 ${sameGstin ? "border-2 border-red-400 bg-red-50 text-red-950" : "border border-amber-300 bg-amber-50 text-amber-950"}`}
+    >
+      <p className="font-medium">{sameGstin ? t("customers.duplicate.sameGstin") : t("customers.duplicate.title")}</p>
+      <p className="mt-1 text-[13px]">{t("customers.duplicate.explain")}</p>
+      <ul className="mt-2 divide-y divide-black/10">
+        {matches.map((match) => (
+          <li key={match.id} className="flex flex-wrap items-center gap-x-4 gap-y-1 py-2 text-[13px]">
+            <span className="min-w-48 font-medium">{match.name}</span>
+            <span className="font-mono">{match.gstin ?? t("customers.duplicate.noGstin")}</span>
+            <span>{match.city ?? t("customers.noValue")}</span>
+            <span>{match.isActive ? t("customers.active") : t("customers.inactive")}</span>
+            {gstin !== null && match.gstin === gstin && <span className="font-semibold text-red-800">{t("customers.duplicate.gstinMatch")}</span>}
+            <Link to={`/customers/${match.id}`} className="font-medium text-brand-700">
+              {t("customers.duplicate.useExisting")}
+            </Link>
+          </li>
+        ))}
+      </ul>
+      <div className="mt-3 flex flex-wrap gap-2">
+        <Button type="button" onClick={onEdit}>
+          {t("customers.duplicate.edit")}
+        </Button>
+        <Button type="button" variant="primary" onClick={onCreateAnyway}>
+          {t("customers.duplicate.createAnyway")}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
 export function CustomerFormPage() {
   const { customerId } = useParams();
   const navigate = useNavigate();
@@ -132,6 +183,7 @@ export function CustomerFormPage() {
   const [fieldErrors, setFieldErrors] = useState<readonly FieldError[]>([]);
   const [duplicate, setDuplicate] = useState<CustomerDuplicateError | null>(null);
   const [similar, setSimilar] = useState<readonly CustomerNameMatch[]>([]);
+  const [possibleDuplicates, setPossibleDuplicates] = useState<readonly CustomerNameMatch[] | null>(null);
   const [error, setError] = useState<AppError | null>(null);
   const [missing, setMissing] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -239,10 +291,18 @@ export function CustomerFormPage() {
     setAliasDraft("");
   };
 
-  const save = async () => {
+  const save = async (createAnyway = false) => {
     setSaving(true);
     clearResult();
+    setPossibleDuplicates(null);
     try {
+      if (!customerId && !createAnyway) {
+        const matches = await customers.similarNames(input.name).catch(() => []);
+        if (matches.length > 0) {
+          setPossibleDuplicates(matches);
+          return;
+        }
+      }
       const savedCustomer = customerId ? await customers.update(customerId, input) : await customers.create(input);
       setSaved(true);
       setActive(savedCustomer.isActive);
@@ -421,8 +481,20 @@ export function CustomerFormPage() {
       />
 
       <div className="flex flex-col gap-4">
+        {possibleDuplicates && (
+          <DuplicateWarning
+            matches={possibleDuplicates}
+            gstin={compact}
+            onEdit={() => {
+              setPossibleDuplicates(null);
+            }}
+            onCreateAnyway={() => {
+              void save(true);
+            }}
+          />
+        )}
         {duplicate && (
-          <div role="alert" className="rounded-md border border-amber-300 bg-amber-50 px-4 py-3 text-amber-950">
+          <div role="alert" className="rounded-md border-2 border-red-400 bg-red-50 px-4 py-3 text-red-950">
             <p>{t(duplicate.messageKey, duplicate.params)}</p>
             <Link to={`/customers/${duplicate.existingId}`} className="mt-2 inline-block font-medium text-brand-700">
               {t("customers.openExisting")}

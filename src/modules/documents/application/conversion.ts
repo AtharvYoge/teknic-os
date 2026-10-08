@@ -98,6 +98,7 @@ export async function convertDocument(
         declaration: version.declaration,
         notes: version.notes,
         jurisdiction: version.jurisdiction,
+        issuerAddressKind: version.issuerSnapshot?.addressKind ?? version.issuerAddressKind,
         roundingAdjustmentPaise: 0,
         lines,
         advances: complete

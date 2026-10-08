@@ -20,6 +20,8 @@ export type Permission =
   | "document.numbering"
   | "historical.review"
   | "backup"
+  | "settings.ai"
+  | "storage.move"
   | "users.manage";
 
 const STAFF_PERMISSIONS = new Set<Permission>(["document.draft", "historical.review"]);

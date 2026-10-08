@@ -12,6 +12,11 @@ export function SessionProvider({ value, children }: { value: SessionValue; chil
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;
 }
 
+/** For screens that also render outside a session (component tests, first-run screens). */
+export function useOptionalSession(): SessionValue | null {
+  return useContext(SessionContext);
+}
+
 export function useSession(): SessionValue {
   const value = useContext(SessionContext);
   if (!value) throw new Error("useSession must be used inside a signed-in screen.");

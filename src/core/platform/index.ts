@@ -1,5 +1,22 @@
-export { authCreateUser, authListUsers, authLogin, authLogout, authSession, authSetupOwner, authSetActive, authStatus, AuthFailure } from "./auth";
-export type { AuthFailureCode, AuthStatus, ListedUser, SignedInUser } from "./auth";
+export {
+  authAccount,
+  authChangePassword,
+  authCreateUser,
+  authListUsers,
+  authLogin,
+  authLogout,
+  authNewRecoveryKey,
+  authRecover,
+  authResetPassword,
+  authSession,
+  authSetupOwner,
+  authSetActive,
+  authStatus,
+  AuthFailure,
+} from "./auth";
+export type { AuthFailureCode, AuthStatus, ListedUser, SignedInUser, WithRecoveryKey } from "./auth";
+export { moveDataFolder, restartApp, StorageFailure } from "./storage";
+export type { RelocationReport, StorageFailureCode } from "./storage";
 export { createBusinessBackup, inspectBusinessBackup, restoreBusinessBackup, BackupFailure } from "./backup";
 export type { BackupFailureCode, BackupReport, InspectedBackup, RestoreReport } from "./backup";
 export { getAppVersion, invokeCommand, isTauri } from "./tauri";
@@ -9,8 +26,8 @@ export type { HistoricalOcrPage } from "./ocr";
 export type { ListedHistoricalFile } from "./files";
 export { tauriPdfRenderer } from "./pdf";
 export type { PdfRenderRequest } from "./pdf";
-export { aiCredentialClear, aiCredentialConfigured, aiCredentialSet, completeAi } from "./ai";
-export type { AiCompletionRequest } from "./ai";
+export { aiCredentialClear, aiCredentialConfigured, aiCredentialSet, aiCredentialStatus, aiFailureOf, completeAi } from "./ai";
+export type { AiCompletionRequest, AiCredentialStatus, AiFailure } from "./ai";
 export { hostErrorSchema } from "./host-error";
 export type { HostError, StartupStage } from "./host-error";
 export { appPathsSchema, getStartupStatus, startupErrorFromHost, startupStatusSchema } from "./startup";

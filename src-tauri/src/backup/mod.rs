@@ -111,7 +111,7 @@ fn hex_encode(bytes: &[u8]) -> String {
     out
 }
 
-fn sha256_file(path: &Path) -> HostResult<String> {
+pub(crate) fn sha256_file(path: &Path) -> HostResult<String> {
     let mut file = File::open(path)?;
     let mut hasher = Sha256::new();
     let mut buffer = [0_u8; 65_536];
@@ -216,7 +216,7 @@ fn relative_archive_path(path: &str) -> HostResult<PathBuf> {
     Ok(out)
 }
 
-fn copy_tree(
+pub(crate) fn copy_tree(
     from: &Path,
     to: &Path,
     archive_prefix: &str,
@@ -282,7 +282,7 @@ impl Drop for Staging {
     }
 }
 
-fn snapshot_database(source: &Path, destination: &Path) -> HostResult<()> {
+pub(crate) fn snapshot_database(source: &Path, destination: &Path) -> HostResult<()> {
     if let Some(parent) = destination.parent() {
         fs::create_dir_all(parent)?;
     }

@@ -9,6 +9,7 @@
   "issuer": {
     "name": "Sample Industries",
     "tradeName": null,
+    "legalName": null,
     "tagline": "Synthetic tagline",
     "lines": ["Plot 1, Synthetic Estate", "Pune - 411000", "Maharashtra (27)", "Email: accounts@example.com"],
     "hasLogo": false

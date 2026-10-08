@@ -34,7 +34,8 @@ typst = "0.15.1"
 typst-layout = "0.15.1"
 typst-pdf = "0.15.1"
 ureq = "2.12"
-keyring = "3"
+# Without a platform feature keyring 3 uses an in-memory mock and forgets the key at once.
+keyring = { version = "3", features = ["windows-native", "apple-native"] }
 
 [target.'cfg(windows)'.dependencies]
 # Windows.Media.Ocr and Windows.Data.Pdf ship with Windows 10/11. No Python, no cloud call,
@@ -47,6 +48,7 @@ windows = { version = "0.62", features = [
   "Media_Ocr",
   "Storage_Streams",
   "Win32_Foundation",
+  "Win32_Storage_FileSystem",
   "Win32_System_Com",
 ] }
 

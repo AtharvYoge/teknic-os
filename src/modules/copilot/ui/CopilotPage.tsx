@@ -14,7 +14,34 @@ import {
   type CopilotSession,
   type PreviewCard,
 } from "@/core/copilot";
+import { useOptionalSession } from "@/app/session-context";
 import { createCopilotGateway } from "../application/gateway";
+import { readinessKey } from "./AiSettingsPanel";
+import { useAiStatus } from "./ai-status";
+
+/** Why Teknic AI cannot answer, and what to do. The rest of TEKNIC OS works without it. */
+function AiStatusNotice() {
+  const { t } = useTranslation();
+  const status = useAiStatus();
+  const session = useOptionalSession();
+  if (status.readiness === "ready" || status.readiness === "loading") return null;
+  const owner = !session || session.user.role === "OWNER";
+  return (
+    <div role="status" className="rounded border border-amber-200 bg-amber-50 p-3 text-[13px] text-amber-900">
+      <p className="font-medium">{t(readinessKey(status.readiness))}</p>
+      <p className="mt-1">{t("copilot.notConfigured")}</p>
+      {owner ? (
+        status.readiness !== "desktopOnly" && (
+          <Link className="mt-2 inline-block underline" to="/settings#ai-settings">
+            {t("copilot.status.configure")}
+          </Link>
+        )
+      ) : (
+        <p className="mt-1">{t("copilot.status.askOwner")}</p>
+      )}
+    </div>
+  );
+}
 
 function PriceNote({ preview }: { preview: PreviewCard }) {
   const { t } = useTranslation();
@@ -138,6 +165,8 @@ export function CopilotPage({ provider }: { provider?: AIProvider }) {
           </Button>
         }
       />
+
+      {!provider && <AiStatusNotice />}
 
       <div className="space-y-3" aria-live="polite">
         {turns.map((message, index) => (

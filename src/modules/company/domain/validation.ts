@@ -151,12 +151,17 @@ export function parseCompanyInput(input: CompanyInput): NormalizedCompany {
   const emailRaw = blank(input.email);
   if (emailRaw !== "" && !isEmail(emailRaw)) add("email", "email");
 
-  let logo: NormalizedCompany["logo"] = null;
-  if (input.logo) {
-    const inspected = inspectLogo(input.logo);
-    if (!inspected.ok) add("logo", inspected.problem);
-    else logo = { mediaType: input.logo.mediaType, dataBase64: input.logo.dataBase64 };
-  }
+  const logoOf = (value: NormalizedCompany["logo"] | undefined, path: string): NormalizedCompany["logo"] => {
+    if (!value) return null;
+    const inspected = inspectLogo(value);
+    if (!inspected.ok) {
+      add(path, inspected.problem);
+      return null;
+    }
+    return { mediaType: value.mediaType, dataBase64: value.dataBase64 };
+  };
+  const logo = logoOf(input.logo, "logo");
+  const logoMr = logoOf(input.logoMr, "logoMr");
 
   const documentText: DocumentText = {
     terms: clipped(input.terms, 8000, "terms"),
@@ -182,8 +187,10 @@ export function parseCompanyInput(input: CompanyInput): NormalizedCompany {
     signatoryName,
     signatoryDesignation,
     logo,
+    logoMr,
     registeredAddress,
     plantAddress,
+    defaultAddressKind: input.defaultAddressKind,
     phone: phoneRaw === "" ? null : phoneRaw,
     email: emailRaw === "" ? null : emailRaw,
     bankAccount,

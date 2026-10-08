@@ -24,7 +24,11 @@ export type SignedInUser = z.infer<typeof signedInUserSchema>;
 export type AuthStatus = z.infer<typeof authStatusSchema>;
 export type ListedUser = z.infer<typeof listedUserSchema>;
 
-export type AuthFailureCode = "credentials" | "inactive" | "forbidden" | "setup" | "password" | "username" | "unavailable";
+export const recoveredSchema = z.object({ user: signedInUserSchema, recoveryKey: z.string().min(1) });
+export type WithRecoveryKey = z.infer<typeof recoveredSchema>;
+
+export type AuthFailureCode = "credentials" | "inactive" | "forbidden" | "setup" | "password" | "username" | "recovery" | "unavailable";
+const FAILURE_CODES: readonly AuthFailureCode[] = ["credentials", "inactive", "forbidden", "setup", "password", "username", "recovery"];
 
 export class AuthFailure extends Error {
   readonly code: AuthFailureCode;
@@ -39,12 +43,8 @@ export class AuthFailure extends Error {
 function failure(cause: unknown): AuthFailure {
   const host = hostErrorSchema.safeParse(cause);
   const message = host.success ? host.data.message : "";
-  const match = /^auth\.(credentials|inactive|forbidden|setup|password|username):/.exec(message);
-  const code = match?.[1];
-  if (code === "credentials" || code === "inactive" || code === "forbidden" || code === "setup" || code === "password" || code === "username") {
-    return new AuthFailure(code, cause);
-  }
-  return new AuthFailure("unavailable", cause);
+  const code = FAILURE_CODES.find((candidate) => message.startsWith(`auth.${candidate}:`));
+  return new AuthFailure(code ?? "unavailable", cause);
 }
 
 async function call<T>(command: string, args: Record<string, unknown>, schema: z.ZodType<T>): Promise<T> {
@@ -61,12 +61,35 @@ export function authStatus(): Promise<AuthStatus> {
   return call("auth_status", {}, authStatusSchema);
 }
 
-export function authSetupOwner(displayName: string, username: string, password: string): Promise<SignedInUser> {
-  return call("auth_setup_owner", { displayName, username, password }, signedInUserSchema);
+/** Creates the first owner. The recovery key is shown once and is not stored readably anywhere. */
+export function authSetupOwner(displayName: string, username: string, password: string): Promise<WithRecoveryKey> {
+  return call("auth_setup_owner", { displayName, username, password }, recoveredSchema);
 }
 
-export function authLogin(username: string, password: string): Promise<SignedInUser> {
-  return call("auth_login", { username, password }, signedInUserSchema);
+/** `remember` keeps this Windows user signed in on this PC until sign-out or a password change. */
+export function authLogin(username: string, password: string, remember = false): Promise<SignedInUser> {
+  return call("auth_login", { username, password, remember }, signedInUserSchema);
+}
+
+/** Forgotten owner password. Returns the owner, signed in, and a new recovery key. */
+export function authRecover(username: string, recoveryKey: string, next: string): Promise<WithRecoveryKey> {
+  return call("auth_recover", { username, recoveryKey, next }, recoveredSchema);
+}
+
+export function authChangePassword(current: string, next: string): Promise<void> {
+  return call("auth_change_password", { current, next }, z.null().or(z.undefined()).transform(() => undefined));
+}
+
+export function authNewRecoveryKey(password: string): Promise<string> {
+  return call("auth_new_recovery_key", { password }, z.string().min(1));
+}
+
+export function authAccount(): Promise<{ recoveryKeySet: boolean }> {
+  return call("auth_account", {}, z.object({ recoveryKeySet: z.boolean() }));
+}
+
+export function authResetPassword(userId: string, next: string): Promise<ListedUser> {
+  return call("auth_reset_password", { userId, next }, listedUserSchema);
 }
 
 export function authLogout(): Promise<void> {

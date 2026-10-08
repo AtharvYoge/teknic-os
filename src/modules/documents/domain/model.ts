@@ -1,6 +1,6 @@
 import type { GstStateCode } from "@/core/india";
 import type { Discount, TaxType } from "@/core/money";
-import type { DOCUMENT_TYPES, IssuerSnapshot } from "@/modules/company";
+import type { AddressKind, DOCUMENT_TYPES, IssuerSnapshot } from "@/modules/company";
 import type { CustomerSnapshot } from "@/modules/customers";
 
 /**
@@ -68,6 +68,8 @@ export interface DocumentDraftInput {
   declaration: string;
   notes: string;
   jurisdiction: string;
+  /** Company address printed on the document: "REGISTERED", "PLANT", or "" for the company default. */
+  issuerAddressKind: string;
   /** Explicit round-off in rupees, may be negative. "" is none. */
   roundingAdjustment: string;
   lines: readonly DraftLineInput[];
@@ -108,6 +110,8 @@ export interface NormalizedDraft {
   declaration: string | null;
   notes: string | null;
   jurisdiction: string | null;
+  /** Null: the company default at finalization. */
+  issuerAddressKind: AddressKind | null;
   roundingAdjustmentPaise: number;
   lines: readonly NormalizedLine[];
   advances: readonly NormalizedAdvance[];
@@ -172,6 +176,8 @@ export interface DocumentVersion {
   declaration: string | null;
   notes: string | null;
   jurisdiction: string | null;
+  /** The draft's address choice. A finalized version prints `issuerSnapshot.addressKind` instead. */
+  issuerAddressKind: AddressKind | null;
   roundingAdjustmentPaise: number;
   totals: DocumentTotals | null;
   finalizedAt: string | null;
@@ -256,6 +262,7 @@ export function emptyDraftInput(documentDate: string): DocumentDraftInput {
     declaration: "",
     notes: "",
     jurisdiction: "",
+    issuerAddressKind: "",
     roundingAdjustment: "",
     lines: [],
     advances: [],

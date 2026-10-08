@@ -7,6 +7,9 @@ const completionSchema = z.object({
   toolCalls: z.array(z.object({ id: z.string(), name: z.string(), arguments: z.unknown() })),
 });
 
+const credentialStatusSchema = z.object({ keyConfigured: z.boolean(), storeAvailable: z.boolean() });
+export type AiCredentialStatus = z.infer<typeof credentialStatusSchema>;
+
 export interface AiCompletionRequest {
   baseUrl: string;
   model: string;
@@ -15,12 +18,23 @@ export interface AiCompletionRequest {
   tools: readonly { name: string; description: string; parameters: unknown }[];
 }
 
-function providerError(cause: unknown): Error {
+/**
+ * Safe failure categories from the Rust host. The provider's own message never reaches the page,
+ * because it can echo the key.
+ */
+export const AI_FAILURES = ["not_configured", "unauthorized", "address", "rate_limited", "timeout", "store", "forbidden", "unavailable"] as const;
+export type AiFailure = (typeof AI_FAILURES)[number];
+
+export function aiFailureOf(cause: unknown): AiFailure {
+  if (cause instanceof Error && (AI_FAILURES as readonly string[]).includes(cause.message)) return cause.message as AiFailure;
   const host = hostErrorSchema.safeParse(cause);
   const message = host.success ? host.data.message : "";
-  if (message === "timeout") return new Error("timeout", { cause });
-  if (message === "not_configured") return new Error("not_configured", { cause });
-  return new Error("unavailable", { cause });
+  if (message.startsWith("auth.forbidden")) return "forbidden";
+  return (AI_FAILURES as readonly string[]).includes(message) ? (message as AiFailure) : "unavailable";
+}
+
+function providerError(cause: unknown): Error {
+  return new Error(aiFailureOf(cause), { cause });
 }
 
 /** Desktop-only. The API key is read inside the Rust host and is not part of this payload. */
@@ -34,15 +48,21 @@ export async function completeAi(request: AiCompletionRequest): Promise<z.infer<
   }
 }
 
-export async function aiCredentialConfigured(): Promise<boolean> {
-  if (!isTauri()) return false;
+/** Whether a key is saved (never the key) and whether the OS credential store answered. */
+export async function aiCredentialStatus(): Promise<AiCredentialStatus> {
+  if (!isTauri()) return { keyConfigured: false, storeAvailable: false };
   try {
-    return z.boolean().parse(await invokeCommand<unknown>("ai_credential_status"));
+    return credentialStatusSchema.parse(await invokeCommand<unknown>("ai_credential_status"));
   } catch (cause) {
     throw providerError(cause);
   }
 }
 
+export async function aiCredentialConfigured(): Promise<boolean> {
+  return (await aiCredentialStatus()).keyConfigured;
+}
+
+/** Owner only (checked in Rust). The key goes to the OS credential store and is not returned. */
 export async function aiCredentialSet(secret: string): Promise<void> {
   if (!isTauri()) throw new Error("not_configured");
   try {

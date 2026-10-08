@@ -231,7 +231,21 @@ Migration 8 adds `users` and `audit_logs.actor_name`. It does not change company
 
 `actor_name` is nullable display text copied onto the audit row at write time, so a later rename does not rewrite history. The session is not stored in SQLite. A restored database does not sign anyone in by itself.
 
-### 6.9 Settings
+### 6.9 Identity and presentation (migration 9)
+
+Migration 9 is additive. Existing rows keep their values; new columns are nullable.
+
+| Column | Notes |
+|---|---|
+| `users.recovery_hash` | Argon2id hash of the owner recovery key. Never plaintext; unreadable from the page. |
+| `users.session_hash` | SHA-256 hex of the keep-signed-in token (the token is in the OS credential store). Cleared on sign-out, password change and deactivation. |
+| `companies.default_address_kind` | `REGISTERED`, `PLANT` or null (null means registered, or the only address). |
+| `companies.logo_mr_media_type`, `logo_mr_data` | Optional Marathi logo, same rules as the main logo. Both or neither. |
+| `document_versions.issuer_address_kind` | The address chosen on a draft (null means the company default). The finalized snapshot records the resolved choice. |
+
+Finalized versions are not touched. `ai.*` rows in `app_settings` can be written only by the owner.
+
+### 6.10 Settings
 
 `app_settings` (per installation: UI language, backup retention) vs typed company tables (per company). Both
 validated in code.

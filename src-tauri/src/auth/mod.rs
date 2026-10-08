@@ -17,7 +17,7 @@ use serde::Serialize;
 use crate::error::{HostError, HostResult};
 use crate::time::UtcTimestamp;
 
-pub use policy::decide;
+pub use policy::{decide, decide_params};
 
 static USER_SEQUENCE: AtomicU32 = AtomicU32::new(0);
 
@@ -295,7 +295,9 @@ pub fn set_active(
         }
     }
     let changes = connection.execute(
-        "UPDATE users SET is_active = ?1, updated_at = ?2 WHERE id = ?3",
+        "UPDATE users SET is_active = ?1, updated_at = ?2,
+                session_hash = CASE WHEN ?1 = 1 THEN session_hash END
+         WHERE id = ?3",
         params![i64::from(active), now.iso(), user_id],
     )?;
     if changes != 1 {
@@ -338,6 +340,288 @@ pub fn status(connection: &Connection, mode: &AccessMode) -> HostResult<AuthStat
             _ => None,
         },
     })
+}
+
+// ---------------------------------------------------------------------------------------------
+// Password change, local recovery and "keep me signed in".
+// ---------------------------------------------------------------------------------------------
+
+/// Crockford base32 without I, L, O, U: easy to read back from paper.
+const RECOVERY_ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+
+fn random_bytes<const N: usize>() -> [u8; N] {
+    use argon2::password_hash::rand_core::RngCore;
+    let mut bytes = [0u8; N];
+    OsRng.fill_bytes(&mut bytes);
+    bytes
+}
+
+/// 32 characters (160 bits) in groups of four, e.g. `7K3M-...`. Shown once, stored as Argon2id.
+fn new_recovery_key() -> String {
+    let bytes = random_bytes::<20>();
+    let mut bits: u64 = 0;
+    let mut count = 0;
+    let mut out = String::with_capacity(39);
+    let mut written = 0;
+    for byte in bytes {
+        bits = (bits << 8) | u64::from(byte);
+        count += 8;
+        while count >= 5 {
+            count -= 5;
+            let index = ((bits >> count) & 31) as usize;
+            if written > 0 && written % 4 == 0 {
+                out.push('-');
+            }
+            out.push(RECOVERY_ALPHABET[index] as char);
+            written += 1;
+        }
+    }
+    out
+}
+
+fn normalize_recovery_key(key: &str) -> String {
+    key.chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .map(|c| c.to_ascii_uppercase())
+        .collect()
+}
+
+fn hash_recovery_key(key: &str) -> HostResult<String> {
+    let salt = SaltString::generate(&mut OsRng);
+    Argon2::default()
+        .hash_password(normalize_recovery_key(key).as_bytes(), &salt)
+        .map(|hash| hash.to_string())
+        .map_err(|_| auth_error("recovery", "the recovery key could not be saved"))
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+fn token_hash(token: &str) -> String {
+    use sha2::{Digest, Sha256};
+    hex(&Sha256::digest(token.as_bytes()))
+}
+
+fn same(a: &str, b: &str) -> bool {
+    a.len() == b.len()
+        && a.bytes()
+            .zip(b.bytes())
+            .fold(0u8, |acc, (x, y)| acc | (x ^ y))
+            == 0
+}
+
+/// Replaces the user's recovery key and returns the new one. The old key stops working.
+pub fn issue_recovery_key(
+    connection: &Connection,
+    user_id: &str,
+    now: UtcTimestamp,
+) -> HostResult<String> {
+    let key = new_recovery_key();
+    let changes = connection.execute(
+        "UPDATE users SET recovery_hash = ?1, updated_at = ?2 WHERE id = ?3 AND role = 'OWNER'",
+        params![hash_recovery_key(&key)?, now.iso(), user_id],
+    )?;
+    if changes != 1 {
+        return Err(auth_error("forbidden", "only an owner has a recovery key"));
+    }
+    Ok(key)
+}
+
+pub fn has_recovery_key(connection: &Connection, user_id: &str) -> HostResult<bool> {
+    let count: i64 = connection.query_row(
+        "SELECT COUNT(*) FROM users WHERE id = ?1 AND recovery_hash IS NOT NULL",
+        [user_id],
+        |row| row.get(0),
+    )?;
+    Ok(count == 1)
+}
+
+fn stored_password_hash(connection: &Connection, user_id: &str) -> HostResult<String> {
+    connection
+        .query_row(
+            "SELECT password_hash FROM users WHERE id = ?1 AND is_active = 1",
+            [user_id],
+            |row| row.get(0),
+        )
+        .map_err(|_| auth_error("inactive", "this account is inactive"))
+}
+
+/// Sets a new password hash and ends every remembered session of that user.
+fn store_password(
+    connection: &Connection,
+    user_id: &str,
+    password: &str,
+    now: UtcTimestamp,
+) -> HostResult<()> {
+    let hash = hash_password(password)?;
+    let changes = connection.execute(
+        "UPDATE users SET password_hash = ?1, session_hash = NULL, updated_at = ?2 WHERE id = ?3",
+        params![hash, now.iso(), user_id],
+    )?;
+    if changes != 1 {
+        return Err(auth_error("setup", "that user does not exist"));
+    }
+    Ok(())
+}
+
+/// The signed-in user changes their own password. The current password is required.
+pub fn change_password(
+    connection: &Connection,
+    user_id: &str,
+    current: &str,
+    next: &str,
+    now: UtcTimestamp,
+) -> HostResult<()> {
+    let encoded = stored_password_hash(connection, user_id)?;
+    if !password_matches(current, &encoded) {
+        return Err(auth_error("credentials", "the current password is wrong"));
+    }
+    store_password(connection, user_id, next, now)
+}
+
+/// The owner sets a new password for another user (a staff member who forgot theirs).
+pub fn reset_password(
+    connection: &Connection,
+    user_id: &str,
+    next: &str,
+    now: UtcTimestamp,
+) -> HostResult<ListedUser> {
+    store_password(connection, user_id, next, now)?;
+    load_listed(connection, user_id)
+}
+
+/// Forgotten owner password: the recovery key written down at setup replaces it.
+/// Returns the signed-in owner and a fresh recovery key; the used key stops working.
+pub fn recover_owner(
+    connection: &Connection,
+    username: &str,
+    recovery_key: &str,
+    next: &str,
+    now: UtcTimestamp,
+) -> HostResult<(SignedInUser, String)> {
+    let username = normalize_username(username).unwrap_or_default();
+    let found = connection
+        .query_row(
+            "SELECT id, display_name, username, recovery_hash, is_active FROM users
+             WHERE username = ?1 AND role = 'OWNER'",
+            [&username],
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, Option<String>>(3)?,
+                    row.get::<_, i64>(4)?,
+                ))
+            },
+        )
+        .ok();
+    let normalized = normalize_recovery_key(recovery_key);
+    let refused = || auth_error("recovery", "the username or recovery key is wrong");
+    let Some((id, display_name, username, Some(encoded), active)) = found else {
+        let _ = password_matches(
+            &normalized,
+            &hash_recovery_key("sample-key").unwrap_or_default(),
+        );
+        return Err(refused());
+    };
+    if !password_matches(&normalized, &encoded) {
+        return Err(refused());
+    }
+    if active != 1 {
+        return Err(auth_error("inactive", "this account is inactive"));
+    }
+    store_password(connection, &id, next, now)?;
+    let key = issue_recovery_key(connection, &id, now)?;
+    Ok((
+        SignedInUser {
+            id,
+            display_name,
+            username,
+            role: "OWNER".into(),
+            active: true,
+        },
+        key,
+    ))
+}
+
+/// Keeps this user signed in on this PC: a random token in the OS credential store, its hash in
+/// the database. Neither the password nor its hash is stored. One remembered PC per user.
+pub fn remember(
+    connection: &Connection,
+    user_id: &str,
+    store: &dyn crate::ai::SecretStore,
+) -> HostResult<()> {
+    let token = hex(&random_bytes::<32>());
+    connection.execute(
+        "UPDATE users SET session_hash = ?1 WHERE id = ?2 AND is_active = 1",
+        params![token_hash(&token), user_id],
+    )?;
+    store
+        .set(&format!("{user_id}:{token}"))
+        .map_err(|_| HostError::unavailable("the credential store is not available"))
+}
+
+/// Signs in from a remembered token, or returns None and forgets a token that no longer matches.
+pub fn resume(
+    connection: &Connection,
+    store: &dyn crate::ai::SecretStore,
+) -> HostResult<Option<SignedInUser>> {
+    let Ok(Some(saved)) = store.get() else {
+        return Ok(None);
+    };
+    let Some((user_id, token)) = saved.split_once(':') else {
+        let _ = store.clear();
+        return Ok(None);
+    };
+    let row = connection
+        .query_row(
+            "SELECT display_name, username, role, is_active, session_hash FROM users WHERE id = ?1",
+            [user_id],
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, i64>(3)?,
+                    row.get::<_, Option<String>>(4)?,
+                ))
+            },
+        )
+        .ok();
+    match row {
+        Some((display_name, username, role, 1, Some(stored)))
+            if same(&stored, &token_hash(token)) =>
+        {
+            Ok(Some(SignedInUser {
+                id: user_id.to_string(),
+                display_name,
+                username,
+                role,
+                active: true,
+            }))
+        }
+        _ => {
+            let _ = store.clear();
+            Ok(None)
+        }
+    }
+}
+
+/// Sign-out: the token in this PC's store and its hash in the database both stop working.
+pub fn forget(
+    connection: &Connection,
+    user_id: &str,
+    store: &dyn crate::ai::SecretStore,
+) -> HostResult<()> {
+    connection.execute(
+        "UPDATE users SET session_hash = NULL WHERE id = ?1",
+        [user_id],
+    )?;
+    store
+        .clear()
+        .map_err(|_| HostError::unavailable("the credential store is not available"))
 }
 
 /// Overwrites the actor columns on the canonical audit insert. The page cannot choose them.

@@ -23,7 +23,7 @@ export interface AppServices {
 export function createServices(db: SqlDatabase, pdfRenderer?: PdfRenderer, access: Access = openAccess()): AppServices {
   return {
     db,
-    settings: createSettingsService(db),
+    settings: createSettingsService(db, undefined, access),
     company: createCompanyService(db, undefined, undefined, undefined, access),
     customers: createCustomerService(db, undefined, undefined, undefined, access),
     products: createProductService(db, undefined, undefined, undefined, access),

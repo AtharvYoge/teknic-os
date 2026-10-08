@@ -4,6 +4,7 @@ import { companyStateName, resources, type Language } from "@/i18n";
 import { documentNotEditable } from "../domain/errors";
 import type { CommercialDocument } from "../domain/model";
 import { buildPdfPayload, type PdfPayload } from "../domain/pdf-payload";
+import { issuerLogo } from "../domain/presentation";
 import { requireDocument, type DocumentDeps } from "./context";
 
 /** What the Rust host needs to lay out one PDF. The data is already formatted text. */
@@ -47,13 +48,13 @@ export async function pdfPayload(deps: DocumentDeps, id: string, language: Langu
   return payloadOf(await loadIssued(deps, id), language);
 }
 
-/** Renders after the read transaction has finished. The logo comes from the stored issuer snapshot. */
+/** Renders after the read transaction has finished. The logo comes from the stored issuer snapshot (Marathi logo on Marathi PDFs when one was captured). */
 export async function generatePdf(deps: DocumentDeps, renderer: PdfRenderer, id: string, language: Language): Promise<string> {
   const document = await loadIssued(deps, id);
   const payload = payloadOf(document, language);
   return renderer.render({
     fileName: fileNameFor(payload.number, language),
     data: JSON.stringify(payload),
-    logo: document.version.issuerSnapshot?.logo ?? null,
+    logo: document.version.issuerSnapshot ? issuerLogo(document.version.issuerSnapshot, language) : null,
   });
 }

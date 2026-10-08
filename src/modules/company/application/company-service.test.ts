@@ -154,4 +154,16 @@ describe("CompanyService", () => {
     expect(cleared.logo).toBeNull();
     expect(cleared.bankAccount).toBeNull();
   });
+
+  it("stores and reloads the Marathi logo and default address, and removes the Marathi logo on request", async () => {
+    const { company } = setup();
+    const plant = { line1: "Plot 7", line2: "", line3: "", city: "Chakan", state: "Maharashtra", stateCode: "27", pincode: "410501" };
+    const saved = await company.save(input({ plantAddress: plant, defaultAddressKind: "PLANT", logoMr: { mediaType: "image/png", dataBase64: PNG } }));
+    expect(saved).toMatchObject({ defaultAddressKind: "PLANT", logoMr: { mediaType: "image/png", dataBase64: PNG }, logo: null });
+    expect(await company.current()).toEqual(saved);
+
+    const cleared = await company.save({ ...profileToInput(saved), logoMr: null });
+    expect(cleared.logoMr).toBeNull();
+    expect(cleared.defaultAddressKind).toBe("PLANT");
+  });
 });

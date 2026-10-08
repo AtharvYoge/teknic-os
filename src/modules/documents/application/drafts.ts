@@ -113,6 +113,7 @@ function draftWrite(draft: NormalizedDraft, context: DraftContext, result: Docum
     declaration: draft.declaration,
     notes: draft.notes,
     jurisdiction: draft.jurisdiction,
+    issuerAddressKind: draft.issuerAddressKind,
     roundingAdjustmentPaise: draft.roundingAdjustmentPaise,
     totals: result ? totalsOf(result) : null,
   };
@@ -294,6 +295,7 @@ export async function draftDefaults(deps: DocumentDeps): Promise<DocumentDraftIn
     declaration: text?.declaration ?? "",
     notes: text?.notes ?? "",
     jurisdiction: text?.jurisdiction ?? "",
+    issuerAddressKind: company?.defaultAddressKind ?? "",
   };
 }
 

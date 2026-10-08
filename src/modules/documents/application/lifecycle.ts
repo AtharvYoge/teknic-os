@@ -73,7 +73,7 @@ export async function finalizeDocument(deps: DocumentDeps, id: string): Promise<
       );
 
       const finalizedAt = deps.clock.now();
-      const issuer = toIssuerSnapshot(company, finalizedAt);
+      const issuer = toIssuerSnapshot(company, finalizedAt, version.issuerAddressKind);
       const buyer = toCustomerSnapshot(customer, finalizedAt);
       const fiscalYear = fiscalYearOf(version.documentDate);
       const series = await repository.series(document.type);

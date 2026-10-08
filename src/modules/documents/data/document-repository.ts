@@ -2,7 +2,7 @@ import { z } from "zod";
 import { column, selectOptional, selectRows, type SqlExecutor } from "@/core/database";
 import { AppError } from "@/core/errors";
 import { isGstStateCode, type GstStateCode } from "@/core/india";
-import { DOCUMENT_TYPES, issuerSnapshotSchema } from "@/modules/company";
+import { ADDRESS_KINDS, DOCUMENT_TYPES, issuerSnapshotSchema, type AddressKind } from "@/modules/company";
 import { customerSnapshotSchema } from "@/modules/customers";
 import {
   DOCUMENT_STATUSES,
@@ -60,6 +60,7 @@ const versionRow = z.object({
   declaration: column.text().nullable(),
   notes: column.text().nullable(),
   jurisdiction: column.text().nullable(),
+  issuer_address_kind: z.enum(ADDRESS_KINDS).nullable(),
   rounding_adjustment_paise: column.paise(),
   subtotal_paise: nullableTotal,
   discount_paise: nullableTotal,
@@ -176,6 +177,7 @@ export interface DraftVersionWrite {
   declaration: string | null;
   notes: string | null;
   jurisdiction: string | null;
+  issuerAddressKind: AddressKind | null;
   roundingAdjustmentPaise: number;
   totals: DocumentTotals | null;
 }
@@ -313,7 +315,8 @@ function relatedOf(row: z.output<typeof relatedRow>): RelatedDocument {
 
 const VERSION_COLUMNS = `id, version_no, is_final, document_date, valid_until, due_date, payment_terms, customer_reference,
   customer_reference_date, internal_reference, place_of_supply_state_code, company_state_code, tax_type, customer_name,
-  customer_gstin, issuer_snapshot, customer_snapshot, terms, declaration, notes, jurisdiction, rounding_adjustment_paise,
+  customer_gstin, issuer_snapshot, customer_snapshot, terms, declaration, notes, jurisdiction, issuer_address_kind,
+  rounding_adjustment_paise,
   subtotal_paise, discount_paise, taxable_paise, cgst_paise, sgst_paise, igst_paise, total_tax_paise, grand_total_paise,
   total_advance_paise, balance_due_paise, finalized_at`;
 
@@ -348,6 +351,7 @@ function draftParams(write: DraftVersionWrite): (string | number | null)[] {
     write.declaration,
     write.notes,
     write.jurisdiction,
+    write.issuerAddressKind,
     write.roundingAdjustmentPaise,
     t?.subtotalPaise ?? null,
     t?.discountPaise ?? null,
@@ -364,7 +368,7 @@ function draftParams(write: DraftVersionWrite): (string | number | null)[] {
 
 const DRAFT_COLUMNS = `document_date, valid_until, due_date, payment_terms, customer_reference, customer_reference_date,
   internal_reference, place_of_supply_state_code, company_state_code, tax_type, customer_name, customer_gstin, terms,
-  declaration, notes, jurisdiction, rounding_adjustment_paise, subtotal_paise, discount_paise, taxable_paise, cgst_paise,
+  declaration, notes, jurisdiction, issuer_address_kind, rounding_adjustment_paise, subtotal_paise, discount_paise, taxable_paise, cgst_paise,
   sgst_paise, igst_paise, total_tax_paise, grand_total_paise, total_advance_paise, balance_due_paise`;
 
 const DRAFT_NAMES = DRAFT_COLUMNS.split(",").map((name) => name.trim());
@@ -406,6 +410,7 @@ export function createDocumentRepository(db: SqlExecutor): DocumentRepository {
       declaration: row.declaration,
       notes: row.notes,
       jurisdiction: row.jurisdiction,
+      issuerAddressKind: row.issuer_address_kind,
       roundingAdjustmentPaise: row.rounding_adjustment_paise,
       totals: totalsOf(row),
       finalizedAt: row.finalized_at,

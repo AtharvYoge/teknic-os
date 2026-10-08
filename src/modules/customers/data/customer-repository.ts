@@ -48,9 +48,15 @@ const aliasRow = z.object({
   alias: column.text(),
 });
 
+const idNameRow = z.object({ id: column.text(), name: column.text() });
+
 const matchRow = z.object({
   id: column.text(),
   name: column.text(),
+  gstin: column.text().nullable(),
+  city: column.text().nullable(),
+  is_active: column.boolean(),
+  exact_name: column.boolean(),
 });
 
 const listRow = z.object({
@@ -93,8 +99,8 @@ export interface CustomerRepository {
   update(id: string, customer: NormalizedCustomer): Promise<void>;
   replaceDetails(customerId: string, details: CustomerDetails): Promise<void>;
   setActive(id: string, active: boolean): Promise<void>;
-  findByGstin(gstin: string, exceptId: string | null): Promise<CustomerNameMatch | null>;
-  findByPan(pan: string, exceptId: string | null): Promise<CustomerNameMatch | null>;
+  findByGstin(gstin: string, exceptId: string | null): Promise<{ id: string; name: string } | null>;
+  findByPan(pan: string, exceptId: string | null): Promise<{ id: string; name: string } | null>;
   insertAlias(customerId: string, alias: StoredAlias): Promise<void>;
   deleteAlias(customerId: string, normalized: string): Promise<void>;
   /** Deterministic local search. A later search module can replace this method only. */
@@ -287,7 +293,7 @@ export function createCustomerRepository(db: SqlExecutor): CustomerRepository {
     findByGstin(gstin, exceptId) {
       return selectOptional(
         db,
-        matchRow,
+        idNameRow,
         "SELECT id, name FROM customers WHERE gstin = ?1 AND (?2 IS NULL OR id != ?2)",
         [gstin, exceptId],
       );
@@ -296,7 +302,7 @@ export function createCustomerRepository(db: SqlExecutor): CustomerRepository {
     findByPan(pan, exceptId) {
       return selectOptional(
         db,
-        matchRow,
+        idNameRow,
         "SELECT id, name FROM customers WHERE pan = ?1 AND (?2 IS NULL OR id != ?2)",
         [pan, exceptId],
       );
@@ -348,20 +354,30 @@ export function createCustomerRepository(db: SqlExecutor): CustomerRepository {
 
     async similarNames(normalizedName, exceptId) {
       if (normalizedName.length < 4) return [];
-      return selectRows(
+      const rows = await selectRows(
         db,
         matchRow,
-        `SELECT id, name FROM customers
-         WHERE (?2 IS NULL OR id != ?2)
+        `SELECT c.id, c.name, c.gstin, b.city, c.is_active, c.name_normalized = ?1 AS exact_name FROM customers c
+         LEFT JOIN customer_addresses b ON b.customer_id = c.id AND b.kind = 'BILLING'
+         WHERE (?2 IS NULL OR c.id != ?2)
            AND (
-             name_normalized = ?1
-             OR instr(name_normalized, ?1) > 0
-             OR (length(name_normalized) >= 4 AND instr(?1, name_normalized) > 0)
+             c.name_normalized = ?1
+             OR instr(c.name_normalized, ?1) > 0
+             OR (length(c.name_normalized) >= 4 AND instr(?1, c.name_normalized) > 0)
+             OR EXISTS (SELECT 1 FROM customer_aliases a WHERE a.customer_id = c.id AND a.alias_normalized = ?1)
            )
-         ORDER BY name COLLATE NOCASE, id
+         ORDER BY c.name_normalized = ?1 DESC, c.name COLLATE NOCASE, c.id
          LIMIT 5`,
         [normalizedName, exceptId],
       );
+      return rows.map((row) => ({
+        id: row.id,
+        name: row.name,
+        gstin: row.gstin,
+        city: row.city,
+        isActive: row.is_active,
+        exactName: row.exact_name,
+      }));
     },
   };
 }
