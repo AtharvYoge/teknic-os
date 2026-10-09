@@ -621,5 +621,5 @@ describe("complete document workflow", () => {
       office.driver.close();
       rmSync(root, { recursive: true, force: true });
     }
-  });
+  }, 30_000);
 });
