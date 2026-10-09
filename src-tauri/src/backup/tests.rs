@@ -195,7 +195,7 @@ fn backup_then_destroy_then_restore_then_continue() {
     let report =
         create_backup(&office.paths, &destination, "0.1.0", at(1_700_000_111_042)).unwrap();
     assert_eq!(report.integrity, "ok");
-    assert_eq!(report.schema_version, 11);
+    assert_eq!(report.schema_version, 12);
     assert!(report.file_count >= 2);
     let manifest: Manifest =
         serde_json::from_str(&fs::read_to_string(report.path.join("manifest.json")).unwrap())
@@ -249,7 +249,7 @@ fn backup_then_destroy_then_restore_then_continue() {
     )
     .unwrap();
     assert_eq!(restored.integrity, "ok");
-    assert_eq!(restored.schema_version, 11);
+    assert_eq!(restored.schema_version, 12);
     assert!(restored.migrated_from.is_none());
     assert!(restored.safety_backup.is_some());
 
@@ -562,7 +562,7 @@ fn an_older_backup_is_migrated_after_restore() {
     )
     .unwrap();
     assert_eq!(restored.migrated_from, Some(1));
-    assert_eq!(restored.schema_version, 11);
+    assert_eq!(restored.schema_version, 12);
     let connection = open_connection(&current.database_file).unwrap();
     let companies: i64 = connection
         .query_row("SELECT COUNT(*) FROM companies", [], |row| row.get(0))
@@ -573,7 +573,7 @@ fn an_older_backup_is_migrated_after_restore() {
             row.get(0)
         })
         .unwrap();
-    assert_eq!(version, 11);
+    assert_eq!(version, 12);
 }
 
 fn exec_on(paths: &AppPaths, sql: &str) {
@@ -581,4 +581,147 @@ fn exec_on(paths: &AppPaths, sql: &str) {
         .unwrap()
         .execute_batch(sql)
         .unwrap();
+}
+
+#[test]
+fn customer_folder_exports_follow_the_document_and_survive_a_restore() {
+    use crate::filesystem::customers::export_document;
+    let office = office();
+    seed(&office);
+    let connection = open_connection(&office.paths.database_file).unwrap();
+    let generated = office.paths.generated.join("QTN_2026-27_001.pdf");
+    let quotation = export_document(
+        &connection,
+        &office.paths.customers,
+        &nid(5),
+        "QTN/2026-27/001",
+        &generated,
+        "QTN_2026-27_001.pdf",
+    )
+    .unwrap();
+    let folder = office
+        .paths
+        .customers
+        .join(format!("Sample Customer - {}", nid(1)));
+    assert_eq!(
+        quotation,
+        folder.join("Quotations").join("QTN_2026-27_001.pdf")
+    );
+
+    fs::write(
+        office.paths.generated.join("INV_2026-27_001.pdf"),
+        b"%PDF- invoice",
+    )
+    .unwrap();
+    let invoice = export_document(
+        &connection,
+        &office.paths.customers,
+        &nid(8),
+        "INV/2026-27/001",
+        &office.paths.generated.join("INV_2026-27_001.pdf"),
+        "INV_2026-27_001.pdf",
+    )
+    .unwrap();
+    assert_eq!(
+        invoice,
+        folder.join("Tax Invoices").join("INV_2026-27_001.pdf")
+    );
+    assert!(folder.join("Proforma Invoices").is_dir());
+
+    fs::write(
+        office.paths.generated.join("QTN_2026-27_002-cancelled.pdf"),
+        b"%PDF- cancelled",
+    )
+    .unwrap();
+    let cancelled = export_document(
+        &connection,
+        &office.paths.customers,
+        &nid(13),
+        "QTN/2026-27/002",
+        &office.paths.generated.join("QTN_2026-27_002-cancelled.pdf"),
+        "QTN_2026-27_002-cancelled.pdf",
+    )
+    .unwrap();
+    assert_eq!(
+        cancelled,
+        folder
+            .join("Quotations")
+            .join("QTN_2026-27_002-cancelled.pdf")
+    );
+
+    // A number that is not the stored one, or a draft, is refused and nothing is written.
+    assert!(export_document(
+        &connection,
+        &office.paths.customers,
+        &nid(5),
+        "QTN/2026-27/999",
+        &generated,
+        "QTN_x.pdf"
+    )
+    .is_err());
+    exec(
+        &office.paths,
+        &format!("INSERT INTO documents (id, document_type, customer_id) VALUES ('{}', 'QUOTATION', '{}')", nid(30), nid(1)),
+    );
+    assert!(export_document(
+        &connection,
+        &office.paths.customers,
+        &nid(30),
+        "QTN/2026-27/001",
+        &generated,
+        "QTN_y.pdf"
+    )
+    .is_err());
+    assert!(!folder.join("Quotations").join("QTN_x.pdf").exists());
+
+    // A renamed customer keeps the folder; earlier copies stay where they were.
+    exec(
+        &office.paths,
+        &format!(
+            "UPDATE customers SET name = 'Sample Customer Renamed' WHERE id = '{}'",
+            nid(1)
+        ),
+    );
+    let again = export_document(
+        &connection,
+        &office.paths.customers,
+        &nid(5),
+        "QTN/2026-27/001",
+        &generated,
+        "QTN_2026-27_001.pdf",
+    )
+    .unwrap();
+    assert_eq!(again, quotation);
+    drop(connection);
+
+    // Restore replaces the database and generated/, and leaves the customer folders alone.
+    let destination = office._temp.path().join("usb-drive");
+    let report =
+        create_backup(&office.paths, &destination, "0.1.0", at(1_700_000_111_042)).unwrap();
+    let database = Database::open(&office.paths.database_file).unwrap();
+    restore_backup(
+        &database,
+        &office.paths,
+        &report.path,
+        MIGRATIONS,
+        at(1_700_000_222_000),
+        false,
+    )
+    .unwrap();
+    assert_eq!(fs::read(&invoice).unwrap(), b"%PDF- invoice");
+    assert!(quotation.is_file());
+    let connection = open_connection(&office.paths.database_file).unwrap();
+    assert_eq!(
+        export_document(
+            &connection,
+            &office.paths.customers,
+            &nid(5),
+            "QTN/2026-27/001",
+            &generated,
+            "QTN_2026-27_001.pdf"
+        )
+        .unwrap(),
+        quotation
+    );
+    assert!(validate_destination(&office.paths, &office.paths.customers.join("backup")).is_err());
 }

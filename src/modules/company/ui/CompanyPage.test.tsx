@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { I18nextProvider } from "react-i18next";
 import { describe, expect, it } from "vitest";
@@ -112,5 +112,33 @@ describe("Company profile screen", () => {
       termsByType: { QUOTATION: "Valid for 30 days.\nPrices ex-works.", PROFORMA_INVOICE: "50% advance.", TAX_INVOICE: null },
     });
   });
-});
 
+  it("sets the logo choice, logo size, text size and bank default within their limits", async () => {
+    const { services } = await renderCompany();
+    const user = userEvent.setup();
+    await user.type(await screen.findByLabelText("Legal name"), "Sample Industries");
+
+    const bank = screen.getByRole("checkbox", { name: "Show bank details on documents" });
+    expect(bank).toBeChecked();
+    await user.click(bank);
+    const logo = screen.getByLabelText("Logo on documents");
+    expect(logo).toHaveValue("AUTO");
+    await user.selectOptions(logo, "BOTH");
+
+    const logoSize = screen.getByLabelText("Logo size");
+    expect(logoSize).toHaveAttribute("min", "10");
+    expect(logoSize).toHaveAttribute("max", "30");
+    expect(logoSize).toHaveValue("18");
+    fireEvent.change(logoSize, { target: { value: "30" } });
+    expect(logoSize).toHaveAttribute("aria-valuetext", "30 mm");
+    const textSize = screen.getByLabelText("Text size");
+    expect(textSize).toHaveAttribute("min", "85");
+    expect(textSize).toHaveAttribute("max", "125");
+    fireEvent.change(textSize, { target: { value: "85" } });
+    expect(textSize).toHaveAttribute("aria-valuetext", "85%");
+
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByRole("status")).toHaveTextContent("Saved");
+    expect(await services.company.current()).toMatchObject({ logoDisplay: "BOTH", logoHeightMm: 30, fontScalePercent: 85, showBankDetails: false });
+  }, 30_000);
+});

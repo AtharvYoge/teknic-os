@@ -3,7 +3,16 @@ import { summarizeByHsn } from "@/core/money";
 import type { en } from "@/i18n/locales/en";
 import type { Language } from "@/i18n/languages";
 import type { CommercialDocument } from "./model";
-import { DEFAULT_PRESENTATION, issuerAddressKind, issuerHeader, issuerLogo, signatureCompanyName, type DocumentPresentation } from "./presentation";
+import {
+  DEFAULT_PRESENTATION,
+  documentLayout,
+  issuerAddressKind,
+  issuerHeader,
+  issuerLogos,
+  showsBankDetails,
+  signatureCompanyName,
+  type DocumentPresentation,
+} from "./presentation";
 
 /**
  * What the PDF template prints, as plain strings, built ONLY from a finalized version.
@@ -29,6 +38,8 @@ export interface PdfPayload {
   number: string;
   date: string;
   cancelled: string | null;
+  /** Text scale (1 = the original 8.5 pt body) and logo height in mm, from the finalized snapshot. */
+  layout: { fontScale: number; logoHeightMm: number };
   issuer: { name: string; tradeName: string | null; legalName: string | null; tagline: string | null; lines: string[]; hasLogo: boolean };
   billTo: { heading: string; name: string; lines: string[] };
   shipTo: { heading: string; name: string; lines: string[] };
@@ -65,6 +76,7 @@ export interface PdfPayload {
   sections: { title: string; text: string }[];
   /** Printed on its own page after the signature. Null when the document has no terms. */
   terms: { title: string; text: string } | null;
+  /** Null when the document hides bank details or no account was captured. */
   bank: { title: string; rows: PdfRow[] } | null;
   signatory: { forCompany: string; name: string | null; designation: string | null; label: string };
   footer: string;
@@ -266,7 +278,7 @@ export function buildPdfPayload(
     { title: labels.jurisdiction, text: version.jurisdiction },
   ].filter((section): section is { title: string; text: string } => section.text !== null && section.text !== "");
 
-  const bank = issuer.bankAccount;
+  const bank = showsBankDetails(issuer) ? issuer.bankAccount : null;
   return {
     language,
     documentId: document.id,
@@ -275,13 +287,14 @@ export function buildPdfPayload(
     number: document.displayNumber,
     date: date(version.documentDate),
     cancelled: document.status === "CANCELLED" ? labels.cancelled : null,
+    layout: documentLayout(issuer),
     issuer: {
       name: header.name,
       tradeName: header.tradeName,
       legalName: header.legalName,
       tagline: issuer.tagline,
       lines: issuerLines,
-      hasLogo: issuerLogo(issuer, language, presentation) !== null,
+      hasLogo: issuerLogos(issuer, language, presentation).length > 0,
     },
     billTo: { heading: labels.billTo, name: buyer.name, lines: buyerLines },
     shipTo: { heading: labels.shipTo, name: buyer.name, lines: addressLines(shipping) },

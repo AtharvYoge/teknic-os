@@ -3,7 +3,7 @@ export type { DocumentService } from "./application/document-service";
 export type { DocumentClock } from "./application/context";
 export type { DraftPreview } from "./application/drafts";
 export type { NumberingRow, NumberingUpdate } from "./application/numbering";
-export type { PdfRenderer, PdfRenderRequest } from "./application/pdf";
+export type { PdfRenderer, PdfRenderRequest, RenderedPdf } from "./application/pdf";
 export { createDocumentRepository } from "./data/document-repository";
 export type { DocumentRepository } from "./data/document-repository";
 export {

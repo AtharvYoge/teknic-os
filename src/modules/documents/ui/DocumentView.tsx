@@ -1,7 +1,7 @@
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useNavigate } from "react-router";
-import { FileDown } from "lucide-react";
+import { FileDown, FolderOpen } from "lucide-react";
 import { useServices } from "@/app/app-context";
 import { useIsOwner } from "@/app/session-context";
 import { useFormat } from "@/app/use-format";
@@ -13,6 +13,7 @@ import { formatQuantity } from "@/core/format";
 import { parseQuantityMilli } from "@/core/money";
 import { logger } from "@/core/logging";
 import { LANGUAGE_NATIVE_NAMES, SUPPORTED_LANGUAGES, asLanguage, companyStateName, type Language } from "@/i18n";
+import type { RenderedPdf } from "../application/pdf";
 import type { CommercialDocument, ConvertibleLine } from "../domain/model";
 import { CONVERSION_TARGET } from "../domain/numbering";
 import { DocumentValidationError, type FieldError } from "../domain/validation";
@@ -66,7 +67,9 @@ export function DocumentView({
   const target = document.status === "FINALIZED" ? CONVERSION_TARGET[document.type] : null;
 
   const [pdfLanguage, setPdfLanguage] = useState<Language>(language);
-  const [pdfPath, setPdfPath] = useState<string | null>(null);
+  const [pdf, setPdf] = useState<RenderedPdf | null>(null);
+  const [autoPdfFailed, setAutoPdfFailed] = useState(false);
+  const autoExport = useRef(notice === "finalized");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<AppError | null>(null);
   const [fieldErrors, setFieldErrors] = useState<readonly FieldError[]>([]);
@@ -116,8 +119,29 @@ export function DocumentView({
 
   const generate = () =>
     run("PDF generation failed", async () => {
-      setPdfPath(await documents.generatePdf(document.id, pdfLanguage));
+      setAutoPdfFailed(false);
+      const rendered = await documents.generatePdf(document.id, pdfLanguage);
+      if (rendered.exportError) logger.warn("Customer folder copy failed", { detail: rendered.exportError });
+      setPdf(rendered);
     });
+
+  // A newly finalized document is saved as a PDF straight away, in the screen language, and copied
+  // into its customer's folder. A failure leaves the finalized document as it is.
+  useEffect(() => {
+    if (!autoExport.current) return;
+    autoExport.current = false;
+    void documents.generatePdf(document.id, language).then(
+      (rendered) => {
+        if (rendered.exportError) logger.warn("Customer folder copy failed", { detail: rendered.exportError });
+        setPdf(rendered);
+      },
+      (cause: unknown) => {
+        const appError = toAppError(cause);
+        logger.warn("Automatic PDF after finalization failed", { code: appError.code, detail: appError.detail });
+        setAutoPdfFailed(true);
+      },
+    );
+  }, [documents, document.id, language]);
 
   const cancel = () =>
     run("Document cancellation failed", async () => {
@@ -400,21 +424,33 @@ export function DocumentView({
               <FileDown className="size-4" aria-hidden />
               {t("documents.actions.generatePdf")}
             </Button>
-            {pdfPath && (
+            {pdf && (
               <Button
                 onClick={() => {
-                  void run("Opening PDF failed", () => documents.openPdf(pdfPath));
+                  void run("Opening PDF failed", () => documents.openPdf(pdf.path));
                 }}
               >
                 {t("documents.actions.openPdf")}
               </Button>
             )}
+            {document.customerId && (
+              <Button
+                onClick={() => {
+                  const customerId = document.customerId;
+                  if (customerId) void run("Opening customer folder failed", () => documents.openCustomerFolder(customerId));
+                }}
+              >
+                <FolderOpen className="size-4" aria-hidden />
+                {t("documents.actions.openCustomerFolder")}
+              </Button>
+            )}
           </div>
-          {pdfPath && (
-            <p role="status" className="mt-2 break-all text-brand-700">
-              {t("documents.pdfSaved", { path: pdfPath })}
-            </p>
-          )}
+          <div aria-live="polite" className="mt-2 flex flex-col gap-1 break-all">
+            {pdf && <p className="text-brand-700">{t("documents.pdfSaved", { path: pdf.path })}</p>}
+            {pdf?.exportPath && <p className="text-brand-700">{t("documents.pdfExported", { path: pdf.exportPath })}</p>}
+            {pdf?.exportError && <p className="text-amber-800">{t("documents.pdfExportFailed")}</p>}
+            {autoPdfFailed && <p className="text-amber-800">{t("documents.pdfAutoFailed")}</p>}
+          </div>
         </Panel>
 
         {target && (

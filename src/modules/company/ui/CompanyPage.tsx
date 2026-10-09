@@ -12,6 +12,9 @@ import { MAX_LOGO_BYTES, type CompanyLogo, type LogoMediaType } from "../domain/
 import {
   ADDRESS_KINDS,
   DOCUMENT_TYPES,
+  FONT_SCALE_PERCENT,
+  LOGO_DISPLAYS,
+  LOGO_HEIGHT_MM,
   emptyCompanyInput,
   profileToInput,
   type AddressInput,
@@ -57,6 +60,8 @@ function message(t: (key: `company.validation.${CompanyValidationCode}`) => stri
       return t("company.validation.logoSize");
     case "logoContent":
       return t("company.validation.logoContent");
+    case "range":
+      return t("company.validation.range");
     default: {
       const exhaustive: never = code;
       return exhaustive;
@@ -412,6 +417,20 @@ export function CompanyPage() {
 
         <Panel title={t("company.sections.bank")} description={t("company.sections.bankHelp")}>
           <div className="grid grid-cols-2 gap-3">
+            <div className="col-span-2">
+              <label className="flex items-center gap-2 text-zinc-800">
+                <input
+                  type="checkbox"
+                  checked={input.showBankDetails}
+                  onChange={(event) => { patch({ showBankDetails: event.target.checked }); }}
+                  aria-describedby={`${formId}-show-bank-hint`}
+                />
+                {t("company.fields.showBankDetails")}
+              </label>
+              <p id={`${formId}-show-bank-hint`} className="mt-1 text-zinc-500">
+                {t("company.fields.showBankDetailsHint")}
+              </p>
+            </div>
             <Field id={`${formId}-bank`} label={t("company.fields.bankName")} error={errorAt("bank.bankName")}>
               <input id={`${formId}-bank`} value={input.bank.bankName} onChange={(event) => { patch({ bank: { ...input.bank, bankName: event.target.value } }); }} className={controlClass(Boolean(errorAt("bank.bankName")))} />
             </Field>
@@ -571,6 +590,80 @@ export function CompanyPage() {
                 </Button>
               )}
             </div>
+          </div>
+        </Panel>
+
+        <Panel title={t("company.sections.appearance")} description={t("company.sections.appearanceHelp")}>
+          <div className="grid grid-cols-2 gap-3">
+            <Field id={`${formId}-logo-display`} label={t("company.fields.logoDisplay")} error={errorAt("logoDisplay")} className="col-span-2">
+              <select
+                id={`${formId}-logo-display`}
+                value={input.logoDisplay}
+                onChange={(event) => {
+                  const value = LOGO_DISPLAYS.find((option) => option === event.target.value);
+                  if (value) patch({ logoDisplay: value });
+                }}
+                aria-describedby={`${formId}-logo-display-hint`}
+                className={controlClass(false)}
+              >
+                {LOGO_DISPLAYS.map((option) => (
+                  <option key={option} value={option}>
+                    {t(`company.fields.logoDisplays.${option}`)}
+                  </option>
+                ))}
+              </select>
+              <p id={`${formId}-logo-display-hint`} className="mt-1 text-zinc-500">
+                {t("company.fields.logoDisplayHint")}
+              </p>
+            </Field>
+            <Field id={`${formId}-logo-height`} label={t("company.fields.logoHeight")} error={errorAt("logoHeightMm")}>
+              <div className="flex items-center gap-3">
+                <input
+                  id={`${formId}-logo-height`}
+                  type="range"
+                  min={LOGO_HEIGHT_MM.min}
+                  max={LOGO_HEIGHT_MM.max}
+                  step={1}
+                  value={input.logoHeightMm}
+                  onChange={(event) => {
+                    patch({ logoHeightMm: Number(event.target.value) });
+                  }}
+                  aria-describedby={`${formId}-logo-height-hint`}
+                  aria-valuetext={t("company.fields.logoHeightValue", { value: input.logoHeightMm })}
+                  className="grow"
+                />
+                <span aria-hidden className="w-14 text-right tabular-nums">
+                  {t("company.fields.logoHeightValue", { value: input.logoHeightMm })}
+                </span>
+              </div>
+              <p id={`${formId}-logo-height-hint`} className="mt-1 text-zinc-500">
+                {t("company.fields.logoHeightHint", { min: LOGO_HEIGHT_MM.min, max: LOGO_HEIGHT_MM.max, value: LOGO_HEIGHT_MM.default })}
+              </p>
+            </Field>
+            <Field id={`${formId}-font-scale`} label={t("company.fields.fontScale")} error={errorAt("fontScalePercent")}>
+              <div className="flex items-center gap-3">
+                <input
+                  id={`${formId}-font-scale`}
+                  type="range"
+                  min={FONT_SCALE_PERCENT.min}
+                  max={FONT_SCALE_PERCENT.max}
+                  step={5}
+                  value={input.fontScalePercent}
+                  onChange={(event) => {
+                    patch({ fontScalePercent: Number(event.target.value) });
+                  }}
+                  aria-describedby={`${formId}-font-scale-hint`}
+                  aria-valuetext={t("company.fields.fontScaleValue", { value: input.fontScalePercent })}
+                  className="grow"
+                />
+                <span aria-hidden className="w-14 text-right tabular-nums">
+                  {t("company.fields.fontScaleValue", { value: input.fontScalePercent })}
+                </span>
+              </div>
+              <p id={`${formId}-font-scale-hint`} className="mt-1 text-zinc-500">
+                {t("company.fields.fontScaleHint", { min: FONT_SCALE_PERCENT.min, max: FONT_SCALE_PERCENT.max })}
+              </p>
+            </Field>
           </div>
         </Panel>
       </div>

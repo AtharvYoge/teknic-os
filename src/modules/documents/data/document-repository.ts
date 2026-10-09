@@ -62,6 +62,7 @@ const versionRow = z.object({
   notes: column.text().nullable(),
   jurisdiction: column.text().nullable(),
   issuer_address_kind: z.enum(ADDRESS_KINDS).nullable(),
+  show_bank_details: column.boolean().nullable(),
   rounding_adjustment_paise: column.paise(),
   subtotal_paise: nullableTotal,
   discount_paise: nullableTotal,
@@ -180,6 +181,7 @@ export interface DraftVersionWrite {
   notes: string | null;
   jurisdiction: string | null;
   issuerAddressKind: AddressKind | null;
+  showBankDetails: boolean | null;
   roundingAdjustmentPaise: number;
   totals: DocumentTotals | null;
 }
@@ -320,7 +322,7 @@ function relatedOf(row: z.output<typeof relatedRow>): RelatedDocument {
 const VERSION_COLUMNS = `id, version_no, is_final, document_date, valid_until, due_date, payment_terms, customer_reference,
   customer_reference_date, internal_reference, place_of_supply_state_code, company_state_code, tax_type, customer_name,
   customer_gstin, issuer_snapshot, customer_snapshot, terms, declaration, notes, jurisdiction, issuer_address_kind,
-  rounding_adjustment_paise,
+  show_bank_details, rounding_adjustment_paise,
   subtotal_paise, discount_paise, taxable_paise, cgst_paise, sgst_paise, igst_paise, total_tax_paise, grand_total_paise,
   total_advance_paise, balance_due_paise, finalized_at`;
 
@@ -356,6 +358,7 @@ function draftParams(write: DraftVersionWrite): (string | number | null)[] {
     write.notes,
     write.jurisdiction,
     write.issuerAddressKind,
+    write.showBankDetails === null ? null : write.showBankDetails ? 1 : 0,
     write.roundingAdjustmentPaise,
     t?.subtotalPaise ?? null,
     t?.discountPaise ?? null,
@@ -372,7 +375,7 @@ function draftParams(write: DraftVersionWrite): (string | number | null)[] {
 
 const DRAFT_COLUMNS = `document_date, valid_until, due_date, payment_terms, customer_reference, customer_reference_date,
   internal_reference, place_of_supply_state_code, company_state_code, tax_type, customer_name, customer_gstin, terms,
-  declaration, notes, jurisdiction, issuer_address_kind, rounding_adjustment_paise, subtotal_paise, discount_paise, taxable_paise, cgst_paise,
+  declaration, notes, jurisdiction, issuer_address_kind, show_bank_details, rounding_adjustment_paise, subtotal_paise, discount_paise, taxable_paise, cgst_paise,
   sgst_paise, igst_paise, total_tax_paise, grand_total_paise, total_advance_paise, balance_due_paise`;
 
 const DRAFT_NAMES = DRAFT_COLUMNS.split(",").map((name) => name.trim());
@@ -415,6 +418,7 @@ export function createDocumentRepository(db: SqlExecutor): DocumentRepository {
       notes: row.notes,
       jurisdiction: row.jurisdiction,
       issuerAddressKind: row.issuer_address_kind,
+      showBankDetails: row.show_bank_details,
       roundingAdjustmentPaise: row.rounding_adjustment_paise,
       totals: totalsOf(row),
       finalizedAt: row.finalized_at,
@@ -729,6 +733,7 @@ export function createDocumentRepository(db: SqlExecutor): DocumentRepository {
            AND (?3 IS NULL OR d.status = ?3)
            AND (?4 IS NULL OR v.document_date >= ?4)
            AND (?5 IS NULL OR v.document_date <= ?5)
+           AND (?7 IS NULL OR d.customer_id = ?7)
          ORDER BY v.document_date DESC, d.created_at DESC, d.id DESC
          LIMIT ${SEARCH_LIMIT}`,
         [
@@ -738,6 +743,7 @@ export function createDocumentRepository(db: SqlExecutor): DocumentRepository {
           filters.dateFrom.trim() === "" ? null : filters.dateFrom.trim(),
           filters.dateTo.trim() === "" ? null : filters.dateTo.trim(),
           filters.trashed ? 1 : 0,
+          filters.customerId ?? null,
         ],
       );
       return rows.map(

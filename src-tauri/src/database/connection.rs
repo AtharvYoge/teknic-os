@@ -125,6 +125,22 @@ impl Database {
         }
     }
 
+    /// Runs a fixed host query (never webview SQL) for any signed-in user. Locked: refused.
+    pub fn read_signed_in<T>(
+        &self,
+        query: impl FnOnce(&Connection) -> HostResult<T>,
+    ) -> HostResult<T> {
+        self.with_connection_mut(|connection, access| {
+            auth::refresh(connection, access)?;
+            if matches!(access, AccessMode::Locked) {
+                return Err(HostError::invalid_argument(
+                    "auth.forbidden: sign in before using company data",
+                ));
+            }
+            query(connection)
+        })
+    }
+
     fn lock(&self) -> HostResult<MutexGuard<'_, Slot>> {
         self.slot
             .lock()

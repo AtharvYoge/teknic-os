@@ -13,6 +13,7 @@ import { createDocumentRepository } from "../data/document-repository";
 import { emptySearch, type DocumentDraftInput, type DraftLineInput } from "../domain/model";
 import { DocumentValidationError } from "../domain/validation";
 import { createDocumentService } from "./document-service";
+import type { PdfRenderRequest, PdfRenderer } from "./pdf";
 
 function gstin(parts: readonly string[]): string {
   const body = parts.join("");
@@ -445,6 +446,123 @@ describe("search", () => {
     expect(await ids({ status: "FINALIZED" })).toEqual([quote.id]);
     expect(await ids({ dateFrom: "2030-05-01", dateTo: "2030-05-31" })).toEqual([quote.id]);
     expect(await ids({ query: "%" })).toEqual([]);
+  });
+});
+
+const PNG_EN = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+const PNG_MR = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+const SAMPLE_BANK = { bankName: "Sample Bank", branch: "Pune", accountName: "Sample Industries", accountNumber: "000000000000", ifsc: ["SAMP", "0", "001234"].join("") };
+
+describe("document appearance and bank details", () => {
+  const appearance = {
+    ...emptyCompanyInput(),
+    legalName: "Sample Industries",
+    gstin: COMPANY_GSTIN,
+    stateCode: "27",
+    termsByType: termsForEveryType("Synthetic terms"),
+    logo: { mediaType: "image/png" as const, dataBase64: PNG_EN },
+    logoMr: { mediaType: "image/png" as const, dataBase64: PNG_MR },
+    bank: SAMPLE_BANK,
+  };
+
+  it("captures logos, sizes and the bank choice at finalization and keeps them when the settings change", async () => {
+    const s = await setup();
+    await s.services.company.save({ ...appearance, logoDisplay: "BOTH", logoHeightMm: 26, fontScalePercent: 115, showBankDetails: true });
+    const rendered: PdfRenderRequest[] = [];
+    const renderer: PdfRenderer = {
+      render: (request) => {
+        rendered.push(request);
+        return Promise.resolve({ path: `C:\\TeknicOS\\generated\\${request.fileName}`, exportPath: null, exportError: null });
+      },
+      open: () => Promise.resolve(),
+    };
+    const documents = createDocumentService(s.db, { clock: { ulid: createUlid, now: () => s.instant.value } }, renderer);
+    const draft = await documents.createDraft("QUOTATION", await draftFor(s, s.interCustomerId, [await cutterLine(s)]));
+    const finalized = await documents.finalize(draft.id);
+    expect(finalized.version.issuerSnapshot).toMatchObject({ logoDisplay: "BOTH", logoHeightMm: 26, fontScalePercent: 115, showBankDetails: true });
+    const payload = await documents.pdfPayload(draft.id, "mr");
+    expect(payload.layout).toEqual({ fontScale: 1.15, logoHeightMm: 26 });
+    expect(payload.bank).not.toBeNull();
+    await documents.generatePdf(draft.id, "mr");
+
+    await s.services.company.save({ ...appearance, logoMr: null, logoDisplay: "EN", logoHeightMm: 10, fontScalePercent: 85, showBankDetails: false });
+    expect((await documents.get(draft.id)).version).toEqual(finalized.version);
+    expect(await documents.pdfPayload(draft.id, "mr")).toEqual(payload);
+    await documents.generatePdf(draft.id, "mr");
+    expect(rendered).toHaveLength(2);
+    expect(rendered[1]).toEqual(rendered[0]);
+    expect(rendered[0]?.logos.map((logo) => logo.dataBase64)).toEqual([PNG_EN, PNG_MR]);
+    expect(rendered[0]?.fileName).toBe("QTN_2030-31_001-mr.pdf");
+
+    // A document finalized after the change uses the new settings.
+    const later = await documents.finalize((await documents.createDraft("QUOTATION", await draftFor(s, s.interCustomerId, [await cutterLine(s)]))).id);
+    const laterPayload = await documents.pdfPayload(later.id, "en");
+    expect(laterPayload.layout).toEqual({ fontScale: 0.85, logoHeightMm: 10 });
+    expect(laterPayload.bank).toBeNull();
+    expect(laterPayload.totals).toEqual((await documents.pdfPayload(draft.id, "en")).totals);
+  });
+
+  it("lets a draft show or hide bank details without changing the company default", async () => {
+    const s = await setup();
+    await s.services.company.save({ ...appearance, showBankDetails: true });
+    const make = async (showBankDetails: string) =>
+      s.documents.createDraft("QUOTATION", await draftFor(s, s.interCustomerId, [await cutterLine(s)], { showBankDetails }));
+
+    const hidden = await make("HIDE");
+    expect(hidden.version.showBankDetails).toBe(false);
+    const shown = await make("SHOW");
+    const byDefault = await make("");
+    expect(byDefault.version.showBankDetails).toBeNull();
+
+    await s.documents.finalize(hidden.id);
+    expect((await s.documents.pdfPayload(hidden.id, "en")).bank).toBeNull();
+    expect((await s.services.company.current())?.showBankDetails).toBe(true);
+    await s.documents.finalize(byDefault.id);
+    expect((await s.documents.pdfPayload(byDefault.id, "en")).bank).not.toBeNull();
+
+    await s.services.company.save({ ...appearance, showBankDetails: false });
+    await s.documents.finalize(shown.id);
+    expect((await s.documents.pdfPayload(shown.id, "en")).bank?.rows.map((row) => row.value)).toContain("000000000000");
+
+    // Enabled, but no account: nothing is printed.
+    await s.services.company.save({ ...appearance, bank: { ...SAMPLE_BANK, bankName: "", accountName: "", accountNumber: "", ifsc: "", branch: "" } });
+    const noAccount = await s.documents.finalize((await make("SHOW")).id);
+    expect(noAccount.version.issuerSnapshot?.bankAccount).toBeNull();
+    expect((await s.documents.pdfPayload(noAccount.id, "en")).bank).toBeNull();
+  });
+
+  it("starts a converted document on the company default and leaves the source's choice alone", async () => {
+    const s = await setup();
+    await s.services.company.save({ ...appearance, showBankDetails: true });
+    const quote = await s.documents.finalize(
+      (await s.documents.createDraft("QUOTATION", await draftFor(s, s.interCustomerId, [await cutterLine(s)], { showBankDetails: "HIDE" }))).id,
+    );
+    const line = quote.version.lines[0];
+    if (!line) throw new Error("missing line");
+    const pi = await s.documents.convert(quote.id, [{ sourceLineId: line.id, quantityMilli: 1000 }]);
+    expect(pi.version.showBankDetails).toBeNull();
+    expect((await s.documents.get(quote.id)).version).toEqual(quote.version);
+    await s.documents.finalize(pi.id);
+    expect((await s.documents.pdfPayload(pi.id, "en")).bank).not.toBeNull();
+    expect((await s.documents.pdfPayload(quote.id, "en")).bank).toBeNull();
+  });
+
+  it("lists one customer's documents, leaving out Trash and keeping cancelled ones", async () => {
+    const s = await setup();
+    const issue = async (customerId: string, type: "QUOTATION" | "TAX_INVOICE") =>
+      s.documents.finalize((await s.documents.createDraft(type, await draftFor(s, customerId, [await cutterLine(s)]))).id);
+    const quote = await issue(s.interCustomerId, "QUOTATION");
+    const invoice = await issue(s.interCustomerId, "TAX_INVOICE");
+    const trashed = await issue(s.interCustomerId, "QUOTATION");
+    const other = await issue(s.intraCustomerId, "QUOTATION");
+    await s.documents.cancel(invoice.id, "Synthetic reason");
+    await s.documents.moveToTrash(trashed.id);
+
+    const register = await s.documents.search({ ...emptySearch(), customerId: s.interCustomerId });
+    expect(register.map((row) => row.id).sort()).toEqual([quote.id, invoice.id].sort());
+    expect(register.find((row) => row.id === invoice.id)).toMatchObject({ type: "TAX_INVOICE", status: "CANCELLED", displayNumber: "INV/2030-31/001" });
+    expect((await s.documents.search({ ...emptySearch(), customerId: s.intraCustomerId })).map((row) => row.id)).toEqual([other.id]);
+    expect((await s.documents.search({ ...emptySearch(), customerId: s.interCustomerId, trashed: true })).map((row) => row.id)).toEqual([trashed.id]);
   });
 });
 

@@ -146,6 +146,15 @@ function addressKindOf(value: string | undefined, fields: FieldError[]): Normali
   return null;
 }
 
+/** "" or a missing value means the company setting, resolved at finalization. */
+function bankChoiceOf(value: string | undefined, fields: FieldError[]): boolean | null {
+  const text = (value ?? "").trim();
+  if (text === "") return null;
+  if (text === "SHOW" || text === "HIDE") return text === "SHOW";
+  fields.push({ path: "showBankDetails", code: "required" });
+  return null;
+}
+
 export function parseDraftInput(input: DocumentDraftInput): NormalizedDraft {
   const fields: FieldError[] = [];
 
@@ -198,6 +207,7 @@ export function parseDraftInput(input: DocumentDraftInput): NormalizedDraft {
     notes: optional(input.notes, "notes", 8000, fields),
     jurisdiction: optional(input.jurisdiction, "jurisdiction", 200, fields),
     issuerAddressKind: addressKindOf(input.issuerAddressKind, fields),
+    showBankDetails: bankChoiceOf(input.showBankDetails, fields),
     roundingAdjustmentPaise: roundingAdjustmentPaise ?? 0,
     lines,
     advances,

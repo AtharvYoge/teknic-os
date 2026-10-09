@@ -27,6 +27,19 @@ export function termsForEveryType<T>(value: T): TermsByType<T> {
   return { QUOTATION: value, PROFORMA_INVOICE: value, TAX_INVOICE: value };
 }
 
+/**
+ * Which logo client documents print. AUTO: the Marathi logo on Marathi documents when there is
+ * one, else the main logo. EN / MR: only that logo. BOTH: side by side. A chosen logo that was
+ * never uploaded is simply left out.
+ */
+export const LOGO_DISPLAYS = ["AUTO", "EN", "MR", "BOTH"] as const;
+export type LogoDisplay = (typeof LOGO_DISPLAYS)[number];
+
+/** Printed logo height (mm). The stored image is never resized. Limits match the database CHECK. */
+export const LOGO_HEIGHT_MM = { min: 10, default: 18, max: 30 } as const;
+/** Overall document text size, percent of the original 8.5 pt. Limits match the database CHECK. */
+export const FONT_SCALE_PERCENT = { min: 85, default: 100, max: 125 } as const;
+
 /** Company addresses a document can print. Labels come from i18n, never from the template. */
 export const ADDRESS_KINDS = ["REGISTERED", "PLANT"] as const;
 export type AddressKind = (typeof ADDRESS_KINDS)[number];
@@ -66,6 +79,11 @@ export interface CompanyInput {
   logo: CompanyLogo | null;
   /** Optional logo for Marathi documents. Without it Marathi documents use `logo`. */
   logoMr: CompanyLogo | null;
+  logoDisplay: LogoDisplay;
+  logoHeightMm: number;
+  fontScalePercent: number;
+  /** Company default; a draft may choose otherwise. */
+  showBankDetails: boolean;
   registeredAddress: AddressInput;
   plantAddress: AddressInput;
   /** Address new documents print unless the draft chooses another. */
@@ -124,6 +142,10 @@ export interface CompanyProfile {
   signatoryDesignation: string | null;
   logo: CompanyLogo | null;
   logoMr: CompanyLogo | null;
+  logoDisplay: LogoDisplay;
+  logoHeightMm: number;
+  fontScalePercent: number;
+  showBankDetails: boolean;
   registeredAddress: PostalAddress | null;
   plantAddress: PostalAddress | null;
   defaultAddressKind: AddressKind | null;
@@ -185,6 +207,14 @@ export const issuerSnapshotSchema = z.object({
   addressKind: z.enum(ADDRESS_KINDS).nullable().optional(),
   /** v2: Marathi logo, only when one was configured. */
   logoMr: logoSchema.nullable().optional(),
+  /** Absent on older snapshots: AUTO. */
+  logoDisplay: z.enum(LOGO_DISPLAYS).optional(),
+  /** Absent on older snapshots: the original 18 mm. */
+  logoHeightMm: z.int().min(LOGO_HEIGHT_MM.min).max(LOGO_HEIGHT_MM.max).optional(),
+  /** Absent on older snapshots: 100 (the original sizes). */
+  fontScalePercent: z.int().min(FONT_SCALE_PERCENT.min).max(FONT_SCALE_PERCENT.max).optional(),
+  /** The resolved choice for this document. Absent on older snapshots: shown when there is an account. */
+  showBankDetails: z.boolean().optional(),
   phone: z.string().nullable(),
   /** Second company phone. Absent on snapshots taken before it existed. */
   phone2: z.string().nullable().optional(),
@@ -231,6 +261,10 @@ export function emptyCompanyInput(): CompanyInput {
     signatoryDesignation: "",
     logo: null,
     logoMr: null,
+    logoDisplay: "AUTO",
+    logoHeightMm: LOGO_HEIGHT_MM.default,
+    fontScalePercent: FONT_SCALE_PERCENT.default,
+    showBankDetails: true,
     registeredAddress: { ...EMPTY_ADDRESS },
     plantAddress: { ...EMPTY_ADDRESS },
     defaultAddressKind: "REGISTERED",
@@ -273,6 +307,10 @@ export function profileToInput(profile: CompanyProfile): CompanyInput {
     signatoryDesignation: profile.signatoryDesignation ?? "",
     logo: profile.logo,
     logoMr: profile.logoMr,
+    logoDisplay: profile.logoDisplay,
+    logoHeightMm: profile.logoHeightMm,
+    fontScalePercent: profile.fontScalePercent,
+    showBankDetails: profile.showBankDetails,
     registeredAddress: addressToInput(profile.registeredAddress),
     plantAddress: addressToInput(profile.plantAddress),
     defaultAddressKind: profile.defaultAddressKind ?? (profile.registeredAddress || !profile.plantAddress ? "REGISTERED" : "PLANT"),
@@ -317,13 +355,15 @@ function copyLogo(logo: CompanyLogo | null) {
 
 /**
  * A new object. Mutating the profile afterwards does not change it. `terms` is the default for
- * `documentType`; the document version stores the terms actually printed.
+ * `documentType`; the document version stores the terms actually printed. `showBankDetails` is the
+ * draft's choice; null takes the company setting. Appearance settings are frozen with it.
  */
 export function toIssuerSnapshot(
   profile: CompanyProfile,
   capturedAt: string,
   addressKind: AddressKind | null = null,
   documentType: DocumentType = DISPLAYED_DOCUMENT_TYPE,
+  showBankDetails: boolean | null = null,
 ): IssuerSnapshot {
   const snapshot: IssuerSnapshot = {
     schemaVersion: 2,
@@ -345,6 +385,10 @@ export function toIssuerSnapshot(
     plantAddress: profile.plantAddress ? { ...profile.plantAddress } : null,
     addressKind: resolveAddressKind(profile, addressKind),
     logoMr: copyLogo(profile.logoMr),
+    logoDisplay: profile.logoDisplay,
+    logoHeightMm: profile.logoHeightMm,
+    fontScalePercent: profile.fontScalePercent,
+    showBankDetails: showBankDetails ?? profile.showBankDetails,
     phone: profile.phone,
     phone2: profile.phone2,
     email: profile.email,
@@ -372,6 +416,10 @@ export interface CompanyAuditValue {
   signatoryDesignation: string | null;
   logo: { mediaType: LogoMediaType; byteLength: number } | null;
   logoMr: { mediaType: LogoMediaType; byteLength: number } | null;
+  logoDisplay: LogoDisplay;
+  logoHeightMm: number;
+  fontScalePercent: number;
+  showBankDetails: boolean;
   registeredAddress: PostalAddress | null;
   plantAddress: PostalAddress | null;
   defaultAddressKind: AddressKind | null;
@@ -402,6 +450,10 @@ export function companyAuditValue(profile: CompanyProfile): CompanyAuditValue {
     signatoryDesignation: profile.signatoryDesignation,
     logo: profile.logo && logo?.ok ? { mediaType: profile.logo.mediaType, byteLength: logo.byteLength } : null,
     logoMr: profile.logoMr && logoMr?.ok ? { mediaType: profile.logoMr.mediaType, byteLength: logoMr.byteLength } : null,
+    logoDisplay: profile.logoDisplay,
+    logoHeightMm: profile.logoHeightMm,
+    fontScalePercent: profile.fontScalePercent,
+    showBankDetails: profile.showBankDetails,
     registeredAddress: profile.registeredAddress ? { ...profile.registeredAddress } : null,
     plantAddress: profile.plantAddress ? { ...profile.plantAddress } : null,
     defaultAddressKind: profile.defaultAddressKind,
@@ -429,6 +481,10 @@ export interface NormalizedCompany {
   signatoryDesignation: string | null;
   logo: CompanyLogo | null;
   logoMr: CompanyLogo | null;
+  logoDisplay: LogoDisplay;
+  logoHeightMm: number;
+  fontScalePercent: number;
+  showBankDetails: boolean;
   registeredAddress: PostalAddress | null;
   plantAddress: PostalAddress | null;
   defaultAddressKind: AddressKind | null;

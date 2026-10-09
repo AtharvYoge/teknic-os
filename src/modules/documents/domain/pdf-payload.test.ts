@@ -2,8 +2,11 @@ import { describe, expect, it } from "vitest";
 import english from "../../../../src-tauri/pdf/fixtures/payload-en.json";
 import marathi from "../../../../src-tauri/pdf/fixtures/payload-mr.json";
 import { resources } from "@/i18n";
+import { FONT_SCALE_PERCENT, LOGO_HEIGHT_MM, type IssuerSnapshot } from "@/modules/company";
+import { fileNameFor } from "../application/pdf";
 import type { CommercialDocument } from "./model";
 import { buildPdfPayload } from "./pdf-payload";
+import { documentLayout, issuerLogos, showsBankDetails } from "./presentation";
 
 /** Key structure only: the Rust template tests render these fixtures, so they must match what TypeScript sends. */
 function shape(value: unknown): unknown {
@@ -94,6 +97,7 @@ const document: CommercialDocument = {
     notes: null,
     jurisdiction: "Pune",
     issuerAddressKind: null,
+    showBankDetails: null,
     roundingAdjustmentPaise: 0,
     totals: {
       subtotalPaise: 85_000_000,
@@ -167,5 +171,78 @@ describe("PDF payload", () => {
     const labels = resources.en.translation;
     const draft: CommercialDocument = { ...document, status: "DRAFT", version: { ...document.version, isFinal: false } };
     expect(() => buildPdfPayload(draft, "en", labels.documents.pdf, labels.products.units, (code) => code)).toThrow(RangeError);
+  });
+
+  const EN_LOGO = { mediaType: "image/png" as const, dataBase64: "RU5HTElTSA==" };
+  const MR_LOGO = { mediaType: "image/png" as const, dataBase64: "TUFSQVRISQ==" };
+  const baseIssuer = document.version.issuerSnapshot;
+  if (!baseIssuer) throw new Error("fixture needs an issuer");
+  const issuer = (partial: Partial<IssuerSnapshot>): IssuerSnapshot => ({ ...baseIssuer, ...partial });
+  const withIssuer = (partial: Partial<IssuerSnapshot>): CommercialDocument => ({
+    ...document,
+    version: { ...document.version, issuerSnapshot: issuer(partial) },
+  });
+  const build = (doc: CommercialDocument, language: "en" | "mr" = "en") => {
+    const labels = resources[language].translation;
+    return buildPdfPayload(doc, language, labels.documents.pdf, labels.products.units, (code) => code);
+  };
+
+  it("chooses English, Marathi or both logos, English first, and leaves out a logo that was never uploaded", () => {
+    const both = issuer({ logo: EN_LOGO, logoMr: MR_LOGO });
+    expect(issuerLogos({ ...both, logoDisplay: "EN" }, "mr")).toEqual([EN_LOGO]);
+    expect(issuerLogos({ ...both, logoDisplay: "MR" }, "en")).toEqual([MR_LOGO]);
+    expect(issuerLogos({ ...both, logoDisplay: "BOTH" }, "en")).toEqual([EN_LOGO, MR_LOGO]);
+    expect(issuerLogos({ ...both, logoDisplay: "BOTH" }, "mr")).toEqual([EN_LOGO, MR_LOGO]);
+    expect(issuerLogos({ ...both, logoDisplay: "AUTO" }, "mr")).toEqual([MR_LOGO]);
+    expect(issuerLogos({ ...both, logoDisplay: "AUTO" }, "en")).toEqual([EN_LOGO]);
+
+    expect(issuerLogos(issuer({ logo: EN_LOGO, logoMr: null, logoDisplay: "BOTH" }), "en")).toEqual([EN_LOGO]);
+    expect(issuerLogos(issuer({ logo: null, logoMr: MR_LOGO, logoDisplay: "BOTH" }), "en")).toEqual([MR_LOGO]);
+    expect(issuerLogos(issuer({ logo: EN_LOGO, logoMr: null, logoDisplay: "MR" }), "mr")).toEqual([]);
+    expect(issuerLogos(issuer({ logo: null, logoMr: null, logoDisplay: "BOTH" }), "en")).toEqual([]);
+    // Snapshots from before the choice existed keep the language rule.
+    expect(issuerLogos(issuer({ logo: EN_LOGO, logoMr: MR_LOGO }), "mr")).toEqual([MR_LOGO]);
+
+    expect(build(withIssuer({ logo: null, logoMr: null, logoDisplay: "BOTH" })).issuer.hasLogo).toBe(false);
+    expect(build(withIssuer({ logo: null, logoMr: MR_LOGO, logoDisplay: "EN" })).issuer.hasLogo).toBe(false);
+    expect(build(withIssuer({ logo: EN_LOGO, logoMr: MR_LOGO, logoDisplay: "BOTH" }), "mr").issuer.hasLogo).toBe(true);
+  });
+
+  it("carries the captured font scale and logo height, and the original sizes for older snapshots", () => {
+    expect(build(document).layout).toEqual({ fontScale: 1, logoHeightMm: LOGO_HEIGHT_MM.default });
+    for (const [fontScalePercent, logoHeightMm] of [
+      [FONT_SCALE_PERCENT.min, LOGO_HEIGHT_MM.min],
+      [FONT_SCALE_PERCENT.default, LOGO_HEIGHT_MM.default],
+      [FONT_SCALE_PERCENT.max, LOGO_HEIGHT_MM.max],
+    ] as const) {
+      const doc = withIssuer({ fontScalePercent, logoHeightMm });
+      expect(documentLayout(issuer({ fontScalePercent, logoHeightMm }))).toEqual({ fontScale: fontScalePercent / 100, logoHeightMm });
+      expect(build(doc, "en").layout).toEqual(build(doc, "mr").layout);
+      // The scale changes how text is drawn, never what it says.
+      expect(build(doc).totals).toEqual(build(document).totals);
+      expect(build(doc).amountInWords).toEqual(build(document).amountInWords);
+    }
+  });
+
+  it("prints bank details only when the document allows it and an account was captured", () => {
+    const values = (doc: CommercialDocument, language: "en" | "mr" = "en") => build(doc, language).bank?.rows.map((row) => row.value);
+    const shown = withIssuer({ showBankDetails: true });
+    expect(values(shown)).toEqual(["Sample Bank, Pune", "Sample Industries", "000000000000", "SYNTHETIC"]);
+    expect(build(withIssuer({ showBankDetails: false })).bank).toBeNull();
+    expect(build(withIssuer({ showBankDetails: true, bankAccount: null })).bank).toBeNull();
+    // Older snapshots without the choice keep showing the account they captured.
+    expect(build(document).bank).not.toBeNull();
+    expect(showsBankDetails(issuer({ showBankDetails: undefined }))).toBe(true);
+    expect(values(shown, "mr")).toEqual(values(shown));
+    expect(build(shown, "en").bank?.title).toBe(resources.en.translation.documents.pdf.bank);
+    expect(build(shown, "mr").bank?.title).toBe(resources.mr.translation.documents.pdf.bank);
+    expect(resources.mr.translation.documents.pdf.bank).not.toBe(resources.en.translation.documents.pdf.bank);
+  });
+
+  it("names PDF files from the document number, language and cancellation", () => {
+    expect(fileNameFor("QTN/2030-31/001", "en")).toBe("QTN_2030-31_001.pdf");
+    expect(fileNameFor("QTN/2030-31/001", "mr")).toBe("QTN_2030-31_001-mr.pdf");
+    expect(fileNameFor("INV/2030-31/004", "en", true)).toBe("INV_2030-31_004-cancelled.pdf");
+    expect(fileNameFor("INV/2030-31/004", "mr", true)).toBe("INV_2030-31_004-mr-cancelled.pdf");
   });
 });

@@ -44,6 +44,7 @@ export type ErrorCode =
   | "DOCUMENT_CONVERSION_INVALID"
   | "DOCUMENT_NOT_TRASHABLE"
   | "PDF_FAILED"
+  | "FOLDER_FAILED"
   | "NOT_AUTHORIZED";
 
 export type ErrorMessageKey = `errors.${keyof typeof en.errors}`;

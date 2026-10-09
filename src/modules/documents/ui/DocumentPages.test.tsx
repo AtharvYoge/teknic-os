@@ -43,15 +43,21 @@ async function expectSummary(label: string, value: string) {
   });
 }
 
-async function renderDocuments(hash = "#/documents") {
+async function renderDocuments(hash = "#/documents", overrides: Partial<PdfRenderer> = {}) {
   window.location.hash = hash;
   const rendered: PdfRenderRequest[] = [];
+  const openedFolders: string[] = [];
   const renderer: PdfRenderer = {
     render: (request) => {
       rendered.push(request);
-      return Promise.resolve(`C:\\TeknicOS\\generated\\${request.fileName}`);
+      return Promise.resolve({ path: `C:\\TeknicOS\\generated\\${request.fileName}`, exportPath: null, exportError: null });
     },
     open: () => Promise.resolve(),
+    openCustomerFolder: (customerId) => {
+      openedFolders.push(customerId);
+      return Promise.resolve();
+    },
+    ...overrides,
   };
   const services = createServices(createMigratedDatabase(), renderer);
   await services.company.save({
@@ -80,7 +86,7 @@ async function renderDocuments(hash = "#/documents") {
       <App app={{ services, runtime }} />
     </I18nextProvider>,
   );
-  return { services, rendered, customer, product };
+  return { services, rendered, openedFolders, customer, product };
 }
 
 describe("Document screens", () => {
@@ -289,4 +295,95 @@ describe("Document screens", () => {
     await user.click(within(row).getByRole("button", { name: "Save numbering" }));
     expect(await within(row).findByText(/TQ\/\d{4}-\d{2}\/001/)).toBeInTheDocument();
   });
+
+  it("saves the PDF and its customer-folder copy as soon as a document is finalized, and reports a copy that failed", async () => {
+    let attempt = 0;
+    const { services, customer, product } = await renderDocuments("#/documents", {
+      render: (request) => {
+        attempt += 1;
+        const path = `C:\\TeknicOS\\generated\\${request.fileName}`;
+        if (attempt === 1) {
+          return Promise.resolve({ path, exportPath: `C:\\TeknicOS\\Customers\\Sample Customer - ${customer.id}\\Quotations\\${request.fileName}`, exportError: null });
+        }
+        if (attempt === 2) return Promise.resolve({ path, exportPath: null, exportError: "customer folder: synthetic failure" });
+        return Promise.reject(new Error("synthetic render failure"));
+      },
+    });
+    const user = userEvent.setup();
+    const draftOf = async () =>
+      services.documents.createDraft("QUOTATION", {
+        ...(await services.documents.newDraft("QUOTATION")),
+        customerId: customer.id,
+        lines: [await services.documents.lineFromProduct(product.id)],
+      });
+    const finalizeOnScreen = async (id: string) => {
+      window.location.hash = `#/documents/${id}`;
+      await user.click(await screen.findByRole("button", { name: "Finalize" }));
+      await user.click(screen.getByRole("button", { name: "Confirm finalization" }));
+      expect(await screen.findByText(/Finalized as QTN\//)).toBeInTheDocument();
+    };
+
+    const first = await draftOf();
+    await finalizeOnScreen(first.id);
+    expect(await screen.findByText(/PDF saved: C:\\TeknicOS\\generated\\QTN_\d{4}-\d{2}_001\.pdf/)).toBeInTheDocument();
+    expect(await screen.findByText(new RegExp(`Copy in the customer's folder: .*Sample Customer - ${customer.id}.*Quotations.*QTN_\\d{4}-\\d{2}_001\\.pdf`))).toBeInTheDocument();
+
+    const second = await draftOf();
+    await finalizeOnScreen(second.id);
+    expect(await screen.findByText(/its copy in the customer's folder could not be made/)).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect((await services.documents.get(second.id)).status).toBe("FINALIZED");
+
+    const third = await draftOf();
+    await finalizeOnScreen(third.id);
+    expect(await screen.findByText(/Its PDF could not be created automatically/)).toBeInTheDocument();
+    expect((await services.documents.get(third.id)).displayNumber).toMatch(/QTN\/\d{4}-\d{2}\/003/);
+  }, 30_000);
+
+  it("lists the customer's documents on the customer screen and opens the customer folder", async () => {
+    const { services, openedFolders, customer, product } = await renderDocuments();
+    const issue = async (type: "QUOTATION" | "TAX_INVOICE") =>
+      services.documents.finalize(
+        (
+          await services.documents.createDraft(type, {
+            ...(await services.documents.newDraft(type)),
+            customerId: customer.id,
+            lines: [await services.documents.lineFromProduct(product.id)],
+          })
+        ).id,
+      );
+    const quote = await issue("QUOTATION");
+    const invoice = await issue("TAX_INVOICE");
+    const trashed = await issue("QUOTATION");
+    await services.documents.cancel(invoice.id, "Synthetic reason");
+    await services.documents.moveToTrash(trashed.id);
+
+    window.location.hash = `#/customers/${customer.id}`;
+    const user = userEvent.setup();
+    const register = await screen.findByRole("table", { name: "Documents for this customer" });
+    const rows = within(register).getAllByRole("row").slice(1);
+    expect(rows).toHaveLength(2);
+    const invoiceRow = within(register).getByRole("link", { name: invoice.displayNumber ?? "" }).closest("tr");
+    if (!invoiceRow) throw new Error("invoice row missing");
+    expect(invoiceRow).toHaveTextContent("Tax Invoice");
+    expect(invoiceRow).toHaveTextContent("Cancelled");
+    expect(within(register).getByRole("link", { name: quote.displayNumber ?? "" })).toBeInTheDocument();
+    expect(within(register).queryByRole("link", { name: trashed.displayNumber ?? "" })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Open customer folder" }));
+    expect(openedFolders).toEqual([customer.id]);
+  }, 30_000);
+
+  it("lets a draft hide bank details without changing the company default", async () => {
+    const { services } = await renderDocuments("#/documents/new/QUOTATION");
+    const user = userEvent.setup();
+    const choice = await screen.findByLabelText("Bank details on this document");
+    expect(choice).toHaveValue("");
+    await user.selectOptions(choice, "HIDE");
+    await user.click(screen.getByRole("button", { name: "Save draft" }));
+    expect(await screen.findByRole("status")).toHaveTextContent("Draft saved");
+    const [draft] = await services.documents.search(emptySearch());
+    expect((await services.documents.get(draft?.id ?? "")).version.showBankDetails).toBe(false);
+    expect((await services.company.current())?.showBankDetails).toBe(true);
+  }, 30_000);
 });

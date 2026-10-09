@@ -7,7 +7,8 @@
 //!   data/teknic.db   SQLite database
 //!   documents/       working area for document files
 //!   originals/       vault copies of imported files (source files are never moved or modified)
-//!   generated/       PDFs produced by TEKNIC OS
+//!   generated/       PDFs produced by TEKNIC OS (the canonical copies)
+//!   Customers/       per-customer copies of finalized PDFs (see `customers`)
 //!   backups/         database backups (pre-migration copies in backups/pre-migration/)
 //! Logs are per Windows user, in the OS log directory managed by the log plugin.
 
@@ -64,6 +65,7 @@ pub struct AppPaths {
     pub documents: PathBuf,
     pub originals: PathBuf,
     pub generated: PathBuf,
+    pub customers: PathBuf,
     pub backups: PathBuf,
     pub logs: PathBuf,
     pub root_source: RootSource,
@@ -125,6 +127,7 @@ pub fn layout(root: PathBuf, root_source: RootSource, logs: PathBuf) -> AppPaths
         documents: root.join("documents"),
         originals: root.join("originals"),
         generated: root.join("generated"),
+        customers: root.join(super::customers::CUSTOMERS_FOLDER),
         backups: root.join("backups"),
         logs,
         root,
@@ -139,6 +142,7 @@ pub fn ensure_directories(paths: &AppPaths) -> HostResult<()> {
         &paths.documents,
         &paths.originals,
         &paths.generated,
+        &paths.customers,
         &paths.backups,
         &paths.logs,
     ] {
@@ -247,6 +251,7 @@ mod tests {
             &paths.documents,
             &paths.originals,
             &paths.generated,
+            &paths.customers,
             &paths.backups,
             &paths.logs,
         ] {

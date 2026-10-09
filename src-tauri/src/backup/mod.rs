@@ -178,6 +178,7 @@ pub fn validate_destination(paths: &AppPaths, destination: &Path) -> HostResult<
         canonical(&paths.generated)?,
         canonical(&paths.originals)?,
         canonical(&paths.documents)?,
+        canonical(&paths.customers)?,
     ];
     if destination == root
         || protected
@@ -186,7 +187,7 @@ pub fn validate_destination(paths: &AppPaths, destination: &Path) -> HostResult<
     {
         return Err(backup_error(
             "destination",
-            "a backup cannot be written inside the live database, documents, originals or generated folders",
+            "a backup cannot be written inside the live database, documents, originals, generated or Customers folders",
         ));
     }
     let mut ancestor = Some(destination.as_path());

@@ -69,7 +69,7 @@ async function setup(company: Partial<CompanyInput> = {}) {
     {
       render: (request) => {
         rendered.push(request);
-        return Promise.resolve(`C:\\generated\\${request.fileName}`);
+        return Promise.resolve({ path: `C:\\generated\\${request.fileName}`, exportPath: null, exportError: null });
       },
       open: () => Promise.resolve(),
     },
@@ -212,14 +212,14 @@ describe("display name and logos", () => {
     const quote = await s.finalized("QUOTATION", s.intraId);
     await s.documents.generatePdf(quote.id, "mr");
     await s.documents.generatePdf(quote.id, "en");
-    expect(s.rendered.map((request) => request.logo?.dataBase64)).toEqual([PNG_MR, PNG_EN]);
+    expect(s.rendered.map((request) => request.logos.map((logo) => logo.dataBase64))).toEqual([[PNG_MR], [PNG_EN]]);
   });
 
   it("falls back to the main logo for Marathi when there is no Marathi logo", async () => {
     const s = await setup({ logoMr: null });
     const quote = await s.finalized("QUOTATION", s.intraId);
     await s.documents.generatePdf(quote.id, "mr");
-    expect(s.rendered[0]?.logo?.dataBase64).toBe(PNG_EN);
+    expect(s.rendered[0]?.logos.map((logo) => logo.dataBase64)).toEqual([PNG_EN]);
     expect((await s.documents.pdfPayload(quote.id, "mr")).issuer.hasLogo).toBe(true);
   });
 });

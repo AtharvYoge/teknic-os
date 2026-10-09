@@ -8,6 +8,7 @@ import { createServices, type RuntimeInfo } from "@/app/services";
 import { gstinChecksum } from "@/core/india";
 import { createI18n } from "@/i18n";
 import { emptyCustomerInput } from "@/modules/customers";
+import type { PdfRenderer } from "@/modules/documents";
 import { createMigratedDatabase } from "@/test/database";
 
 const runtime: RuntimeInfo = {
@@ -33,10 +34,10 @@ function gstin(parts: readonly string[]): string {
 
 const SAMPLE_GSTIN = gstin(["27", "SAMPL", "0000", "A", "1Z"]);
 
-async function renderCustomers(hash = "#/customers") {
+async function renderCustomers(hash = "#/customers", renderer?: PdfRenderer) {
   window.location.hash = hash;
   const db = createMigratedDatabase();
-  const services = createServices(db);
+  const services = createServices(db, renderer);
   const i18n = await createI18n("en");
   render(
     <I18nextProvider i18n={i18n}>
@@ -266,4 +267,37 @@ describe("Customer master screen", () => {
     expect(await screen.findByText("No customers in Trash.")).toBeInTheDocument();
     expect((await services.customers.search("")).map((row) => row.id)).toEqual([customer.id]);
   });
+
+  it("creates the customer's document folder on save, and keeps the customer when the folder cannot be made", async () => {
+    const provisioned: string[] = [];
+    let fail = false;
+    const renderer: PdfRenderer = {
+      render: () => Promise.reject(new Error("not used")),
+      open: () => Promise.resolve(),
+      provisionCustomerFolder: (customerId) => {
+        if (fail) return Promise.reject(new Error("synthetic folder failure"));
+        provisioned.push(customerId);
+        return Promise.resolve(`C:\\TeknicOS\\Customers\\Customer - ${customerId}`);
+      },
+    };
+    const { services } = await renderCustomers("#/customers/new", renderer);
+    const user = userEvent.setup();
+    await user.type(await screen.findByLabelText("Customer name"), "Sample Folder Works");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByRole("heading", { level: 1, name: "Customer" })).toBeInTheDocument();
+    const [first] = await services.customers.search("Sample Folder Works");
+    expect(provisioned).toEqual([first?.id]);
+    expect(screen.queryByText(/document folder could not be created/)).not.toBeInTheDocument();
+    expect(await screen.findByText("No documents for this customer yet.")).toBeInTheDocument();
+
+    fail = true;
+    window.location.hash = "#/customers/new";
+    expect(await screen.findByRole("heading", { level: 1, name: "Add customer" })).toBeInTheDocument();
+    await user.type(screen.getByLabelText("Customer name"), "Lathe Traders Example");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByText(/The customer is saved, but its document folder could not be created/)).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent("Saved");
+    expect(await services.customers.search("Lathe Traders Example")).toHaveLength(1);
+    expect(provisioned).toHaveLength(1);
+  }, 30_000);
 });

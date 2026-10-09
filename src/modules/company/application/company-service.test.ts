@@ -35,6 +35,39 @@ const auditRow = z.object({
 });
 
 describe("CompanyService", () => {
+  it("stores the logo choice, logo height, text size and bank default, and refuses values outside the limits", async () => {
+    const { db, company } = setup();
+    const fresh = await company.save(input());
+    expect(fresh).toMatchObject({ logoDisplay: "AUTO", logoHeightMm: 18, fontScalePercent: 100, showBankDetails: true });
+
+    for (const [logoHeightMm, fontScalePercent] of [
+      [10, 85],
+      [30, 125],
+    ]) {
+      const saved = await company.save(input({ logoDisplay: "BOTH", logoHeightMm, fontScalePercent, showBankDetails: false }));
+      expect(saved).toMatchObject({ logoDisplay: "BOTH", logoHeightMm, fontScalePercent, showBankDetails: false });
+      expect(profileToInput(saved)).toMatchObject({ logoDisplay: "BOTH", logoHeightMm, fontScalePercent, showBankDetails: false });
+      expect(await company.issuerSnapshot()).toMatchObject({ logoDisplay: "BOTH", logoHeightMm, fontScalePercent, showBankDetails: false });
+    }
+
+    const paths = async (over: Partial<CompanyInput>) =>
+      company.save(input(over)).then(
+        () => [],
+        (error: unknown) => (error instanceof CompanyValidationError ? error.fields.map((field) => `${field.path}:${field.code}`) : ["unexpected"]),
+      );
+    expect(await paths({ logoHeightMm: 9 })).toEqual(["logoHeightMm:range"]);
+    expect(await paths({ logoHeightMm: 31 })).toEqual(["logoHeightMm:range"]);
+    expect(await paths({ logoHeightMm: 18.5 })).toEqual(["logoHeightMm:range"]);
+    expect(await paths({ fontScalePercent: 80 })).toEqual(["fontScalePercent:range"]);
+    expect(await paths({ fontScalePercent: 130 })).toEqual(["fontScalePercent:range"]);
+    expect(await paths({ logoDisplay: "SIDE" as CompanyInput["logoDisplay"] })).toEqual(["logoDisplay:required"]);
+    expect(await company.current()).toMatchObject({ logoHeightMm: 30, fontScalePercent: 125 });
+
+    // The database refuses out-of-range values even without the service.
+    await expect(db.execute("UPDATE companies SET font_scale_percent = 200")).rejects.toThrow();
+    await expect(db.execute("UPDATE companies SET logo_display = 'SIDE'")).rejects.toThrow();
+  });
+
   it("starts with no company", async () => {
     const { company } = setup();
     expect(await company.current()).toBeNull();

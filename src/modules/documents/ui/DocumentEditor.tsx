@@ -604,6 +604,20 @@ export function DocumentEditor({
                 <option value="PLANT">{t("documents.fields.addressKinds.PLANT")}</option>
               </select>
             </Field>
+            <Field id={`${formId}-bank-details`} label={t("documents.fields.showBankDetails")}>
+              <select
+                id={`${formId}-bank-details`}
+                value={input.showBankDetails}
+                onChange={(event) => {
+                  patch({ showBankDetails: event.target.value });
+                }}
+                className={controlClass(false)}
+              >
+                <option value="">{t("documents.fields.bankDetailsChoices.DEFAULT")}</option>
+                <option value="SHOW">{t("documents.fields.bankDetailsChoices.SHOW")}</option>
+                <option value="HIDE">{t("documents.fields.bankDetailsChoices.HIDE")}</option>
+              </select>
+            </Field>
           </div>
         </Panel>
 

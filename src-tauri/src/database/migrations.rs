@@ -43,6 +43,7 @@ pub static MIGRATIONS: &[Migration] = &[
     ),
     migration!(10, "contacts_and_trash", "0010_contacts_and_trash.sql"),
     migration!(11, "document_identity", "0011_document_identity.sql"),
+    migration!(12, "document_appearance", "0012_document_appearance.sql"),
 ];
 
 const CREATE_MIGRATIONS_TABLE: &str = "

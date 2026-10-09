@@ -70,6 +70,8 @@ export interface DocumentDraftInput {
   jurisdiction: string;
   /** Company address printed on the document: "REGISTERED", "PLANT", or "" for the company default. */
   issuerAddressKind: string;
+  /** Bank details on this document: "SHOW", "HIDE", or "" for the company setting. */
+  showBankDetails: string;
   /** Explicit round-off in rupees, may be negative. "" is none. */
   roundingAdjustment: string;
   lines: readonly DraftLineInput[];
@@ -112,6 +114,8 @@ export interface NormalizedDraft {
   jurisdiction: string | null;
   /** Null: the company default at finalization. */
   issuerAddressKind: AddressKind | null;
+  /** Null: the company setting at finalization. */
+  showBankDetails: boolean | null;
   roundingAdjustmentPaise: number;
   lines: readonly NormalizedLine[];
   advances: readonly NormalizedAdvance[];
@@ -178,6 +182,8 @@ export interface DocumentVersion {
   jurisdiction: string | null;
   /** The draft's address choice. A finalized version prints `issuerSnapshot.addressKind` instead. */
   issuerAddressKind: AddressKind | null;
+  /** The draft's bank-details choice. A finalized version prints `issuerSnapshot.showBankDetails` instead. */
+  showBankDetails: boolean | null;
   roundingAdjustmentPaise: number;
   totals: DocumentTotals | null;
   finalizedAt: string | null;
@@ -234,6 +240,8 @@ export interface DocumentSearch {
   dateTo: string;
   /** false: ordinary lists (Trash left out). true: only documents in Trash. */
   trashed: boolean;
+  /** Only this customer's documents (the customer document register). Null: every customer. */
+  customerId?: string | null;
 }
 
 /** A finalized source line and how much of it is still available to convert. */
@@ -268,6 +276,7 @@ export function emptyDraftInput(documentDate: string): DocumentDraftInput {
     notes: "",
     jurisdiction: "",
     issuerAddressKind: "",
+    showBankDetails: "",
     roundingAdjustment: "",
     lines: [],
     advances: [],

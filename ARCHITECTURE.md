@@ -266,7 +266,7 @@ Resolution order: env `TEKNIC_OS_DATA_ROOT` → `bootstrap.json` in the machine 
 irreversible**: the owner moves it from Settings → *Move company data* (`storage_move`,
 `src-tauri/src/filesystem/relocate.rs`). The host checks the destination (absolute, empty or new, not inside or
 around the current root, writable, enough free space on Windows), then holds the database lock, rolls back any open
-transaction, copies the database with the SQLite backup API plus `documents/`, `originals/`, `generated/` and
+transaction, copies the database with the SQLite backup API plus `documents/`, `originals/`, `generated/`, `Customers/` and
 `backups/`, and verifies every file's SHA-256 and size, the copied database's `integrity_check`, schema version,
 per-table row counts and a write. Only then is `bootstrap.json` replaced (temporary file, then rename) and the old
 connection closed; the app restarts into the new folder. The old folder is never deleted. On any failure the partial
@@ -434,7 +434,51 @@ Flow: the documents service builds a `PdfPayload` from the **stored finalized ve
 money via `core/format`, amount in words, HSN summary summed by `core/money`) → the `render_document_pdf` command
 lays it out and writes `generated/<number>.pdf` through a temporary file. This runs after the finalize transaction,
 never inside one. The template does no arithmetic and reads nothing live. `open_generated_pdf` opens only files
-under `generated/`.
+under `generated/` or `Customers/`.
+
+**Customer folders.** Every customer has a folder under the data root, created when the customer is saved
+(`customer_folder_provision`) and again whenever it is missing:
+
+```
+<data root>/Customers/<Customer Name> - <customer ID>/
+  Quotations/
+  Proforma Invoices/
+  Tax Invoices/
+```
+
+The Rust host builds every path (`src-tauri/src/filesystem/customers.rs`); the webview and the Copilot only send a
+customer or document ID. The folder's identity is the 26-character customer ID: an existing folder is found by its
+` - <ID>` suffix, so renaming a customer keeps using the folder that already holds its files, and two customers
+with the same name get different folders. The name part is made safe for Windows: `< > : " / \ | ? *` and control
+characters become `_`, whitespace collapses, it is cut to 60 characters, trailing dots and spaces go, reserved device
+names (`CON`, `NUL`, `COM1`…) get a `_` prefix, and an empty name becomes `Customer`.
+
+After `render_document_pdf` writes the canonical file under `generated/`, the host reads the document's type,
+status, number and customer from the database (it does not trust the webview), and copies the PDF into the type
+folder. The file name is the document number (`QTN_2030-31_001.pdf`, `-mr` for Marathi, `-cancelled` for a cancelled
+document). An existing file with the same bytes is left as it is, so retries and re-generation do not duplicate; a
+different file is never overwritten — the copy gets ` (2)`, ` (3)`… The copy is verified byte for byte. A failed
+copy is logged and reported on screen; the PDF under `generated/` and the finalized record are untouched. The
+documents screen saves the PDF and its copy straight after finalization, and offers *Generate PDF* again to
+retry. Documents issued before this change are not moved: generating their PDF again copies it into the folder.
+Nothing in `Customers/` is ever deleted by the application; Trash and cancellation do not remove files.
+`customer_folder_open` opens a customer's folder. Rendering, copying and opening need any signed-in user (Owner or
+Staff), the same as viewing a document.
+
+The customer screen lists the customer's documents (type, number, date, status) from the database, leaving out
+Trash and keeping cancelled ones. It is a register, not an account ledger.
+
+**Appearance.** The company chooses which logo prints (`AUTO` by language, English, Marathi or both side by side),
+the logo height (10–30 mm) and a single text scale (85–125 %); the issuer snapshot captures them at finalization
+(`DATABASE.md` §6.12). The payload carries `layout.fontScale` and `layout.logoHeightMm`; the template multiplies every
+text size by the scale (headings keep their proportions), so larger text wraps and flows onto more pages instead of
+shrinking the page. Logos are measured and narrowed to fit the 70 mm logo area, keeping their aspect ratio. Totals,
+the amount in words and the bank block are unbreakable; section titles stay with the text that follows.
+
+**Bank details.** Printed after the totals, amount in words, tax summary and advances, and before declaration,
+notes and terms, as one block that never splits across pages. They print only when the snapshot allows it (draft
+choice, else company default) and an account was captured; when hidden nothing is reserved, so no blank space or
+page appears.
 
 **Presentation foundation.** `src/modules/documents/domain/presentation.ts` defines `DocumentPresentation`
 (validated data: header name display/legal, when to print the legal-name line, logo choice by language). It decides
@@ -533,6 +577,9 @@ TEKNIC-OS-BACKUP-…/
   originals/…
   documents/…
 ```
+
+`Customers/` is not part of a backup: its PDFs are copies of files in `generated/`, which is included. Restore leaves
+`Customers/` as it is, and a backup destination inside `Customers/` is refused.
 
 `manifest.json` (format version 1) records the application version, schema version, time, database SHA-256, the
 component list, file count, total size, and a SHA-256 for every included file. It also says, in plain language, that

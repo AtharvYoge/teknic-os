@@ -8,6 +8,9 @@ export {
   DOCUMENT_TYPES,
   EMPTY_ADDRESS,
   EMPTY_BANK,
+  FONT_SCALE_PERCENT,
+  LOGO_DISPLAYS,
+  LOGO_HEIGHT_MM,
   companyAuditValue,
   emptyCompanyInput,
   issuerSnapshotSchema,
@@ -21,6 +24,7 @@ export type {
   CompanyInput,
   CompanyProfile,
   IssuerSnapshot,
+  LogoDisplay,
   PostalAddress,
   TermsByType,
 } from "./domain/model";

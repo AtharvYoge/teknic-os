@@ -114,6 +114,7 @@ function draftWrite(draft: NormalizedDraft, context: DraftContext, result: Docum
     notes: draft.notes,
     jurisdiction: draft.jurisdiction,
     issuerAddressKind: draft.issuerAddressKind,
+    showBankDetails: draft.showBankDetails,
     roundingAdjustmentPaise: draft.roundingAdjustmentPaise,
     totals: result ? totalsOf(result) : null,
   };

@@ -11,6 +11,7 @@ import { toAppError, type AppError } from "@/core/errors";
 import { GST_STATES, compactGstin, gstStateNameEn, gstinStateCode, inspectGstin, isGstStateCode } from "@/core/india";
 import { logger } from "@/core/logging";
 import { asLanguage, companyStateName } from "@/i18n";
+import { CustomerDocumentRegister } from "@/modules/documents/ui/CustomerDocumentRegister";
 import { CustomerDuplicateError } from "../domain/errors";
 import {
   customerToInput,
@@ -174,9 +175,10 @@ export function CustomerFormPage() {
   const { customerId } = useParams();
   const navigate = useNavigate();
   const location = useLocation();
-  const arrivedSaved = (location.state as { saved?: boolean } | null)?.saved === true;
+  const arrivedState = location.state as { saved?: boolean; folderFailed?: boolean } | null;
+  const arrivedSaved = arrivedState?.saved === true;
   const { t, i18n } = useTranslation();
-  const { customers } = useServices();
+  const { customers, documents } = useServices();
   const formId = useId();
   const language = asLanguage(i18n.resolvedLanguage);
   const isOwner = useIsOwner();
@@ -193,6 +195,7 @@ export function CustomerFormPage() {
   const [missing, setMissing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(arrivedSaved);
+  const [folderFailed, setFolderFailed] = useState(arrivedState?.folderFailed === true);
   const [ready, setReady] = useState(!customerId);
   const [confirming, setConfirming] = useState<"deactivate" | "reactivate" | null>(null);
   const [trashedAt, setTrashedAt] = useState<string | null>(null);
@@ -202,6 +205,7 @@ export function CustomerFormPage() {
     setSeenCustomerId(customerId);
     if (!arrivedSaved) {
       setSaved(false);
+      setFolderFailed(false);
       setFieldErrors([]);
       setDuplicate(null);
       setSimilar([]);
@@ -317,7 +321,19 @@ export function CustomerFormPage() {
       setSaved(true);
       setActive(savedCustomer.isActive);
       setInput(customerToInput(savedCustomer));
-      if (!customerId) await navigate(`/customers/${savedCustomer.id}`, { replace: true, state: { saved: true } });
+      if (!customerId) {
+        // The customer is saved first; a folder that cannot be made is reported, never undone.
+        let failedFolder = false;
+        try {
+          await documents.provisionCustomerFolder(savedCustomer.id);
+        } catch (cause) {
+          failedFolder = true;
+          const appError = toAppError(cause);
+          logger.warn("Customer folder could not be created", { code: appError.code, detail: appError.detail });
+        }
+        setFolderFailed(failedFolder);
+        await navigate(`/customers/${savedCustomer.id}`, { replace: true, state: { saved: true, folderFailed: failedFolder } });
+      }
     } catch (cause) {
       if (cause instanceof CustomerDuplicateError) setDuplicate(cause);
       else if (cause instanceof CustomerValidationError) setFieldErrors(cause.fields);
@@ -575,6 +591,9 @@ export function CustomerFormPage() {
             {t("common.saved")}
           </p>
         )}
+        {folderFailed && (
+          <p className="rounded-md border border-amber-300 bg-amber-50 px-4 py-3 text-amber-950">{t("customers.folderFailed")}</p>
+        )}
         {trashedAt !== null && (
           <div role="status" className="flex flex-wrap items-center gap-3 rounded-md border border-amber-300 bg-amber-50 px-4 py-3 text-amber-950">
             <p className="grow">{t("customers.removal.trashedBanner", { date: format.dateTime(trashedAt) })}</p>
@@ -767,6 +786,8 @@ export function CustomerFormPage() {
             />
           </Field>
         </Panel>
+
+        {customerId && <CustomerDocumentRegister customerId={customerId} />}
 
         {removal !== null && (
           <div role="alertdialog" aria-label={t("customers.removal.title", { name: input.name })} className="rounded-md border-2 border-red-300 bg-red-50 px-4 py-3 text-red-950">

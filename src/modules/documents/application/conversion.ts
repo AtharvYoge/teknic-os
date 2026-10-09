@@ -87,6 +87,7 @@ export async function convertDocument(
       const version = source.version;
       // Terms are type-specific, so the new draft takes the target type's current defaults rather
       // than the source's terms. Declaration, notes and jurisdiction carry over from the source.
+      // Bank details follow the company setting: a quotation that hid them says nothing about an invoice.
       const targetTerms = (await createCompanyRepository(tx).loadCurrent())?.termsByType[targetType] ?? null;
       const draft: NormalizedDraft = {
         customerId: source.customerId,
@@ -103,6 +104,7 @@ export async function convertDocument(
         notes: version.notes,
         jurisdiction: version.jurisdiction,
         issuerAddressKind: version.issuerSnapshot?.addressKind ?? version.issuerAddressKind,
+        showBankDetails: null,
         roundingAdjustmentPaise: 0,
         lines,
         advances: complete

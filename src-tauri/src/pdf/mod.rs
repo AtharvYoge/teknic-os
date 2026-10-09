@@ -33,6 +33,8 @@ const FONTS: [&[u8]; 4] = [
 
 /// Largest logo accepted (the company profile allows 512 KB).
 const MAX_LOGO_BYTES: usize = 1024 * 1024;
+/// The English and the Marathi logo, at most.
+const MAX_LOGOS: usize = 2;
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -47,7 +49,9 @@ pub struct PdfLogo {
 pub struct PdfRequest {
     pub file_name: String,
     pub data: String,
-    pub logo: Option<PdfLogo>,
+    /// Printed side by side in this order. Empty: no logo.
+    #[serde(default)]
+    pub logos: Vec<PdfLogo>,
 }
 
 fn file_id(path: &str) -> FileId {
@@ -62,7 +66,7 @@ struct DocumentWorld {
     main: Source,
     data_id: FileId,
     data: Bytes,
-    logo: Option<(FileId, Bytes)>,
+    logos: Vec<(FileId, Bytes)>,
     today: Option<Datetime>,
 }
 
@@ -94,10 +98,11 @@ impl World for DocumentWorld {
         if id == self.data_id {
             return Ok(self.data.clone());
         }
-        match &self.logo {
-            Some((logo_id, bytes)) if *logo_id == id => Ok(bytes.clone()),
-            _ => Err(FileError::AccessDenied),
-        }
+        self.logos
+            .iter()
+            .find(|(logo_id, _)| *logo_id == id)
+            .map(|(_, bytes)| bytes.clone())
+            .ok_or(FileError::AccessDenied)
     }
 
     fn font(&self, index: usize) -> Option<Font> {
@@ -160,7 +165,7 @@ struct Prepared {
     timestamp: Datetime,
 }
 
-fn prepare(data: &str, logo: Option<&PdfLogo>) -> HostResult<Prepared> {
+fn prepare(data: &str, logos: &[PdfLogo]) -> HostResult<Prepared> {
     let mut payload: serde_json::Value = serde_json::from_str(data).map_err(|error| {
         HostError::invalid_argument(format!("document data is not JSON: {error}"))
     })?;
@@ -179,25 +184,23 @@ fn prepare(data: &str, logo: Option<&PdfLogo>) -> HostResult<Prepared> {
             .ok_or_else(|| HostError::invalid_argument("finalizedAt is missing"))?,
     )?;
 
-    let logo = match logo {
-        Some(logo) => {
-            let bytes = base64::engine::general_purpose::STANDARD
-                .decode(logo.data_base64.as_bytes())
-                .map_err(|error| {
-                    HostError::invalid_argument(format!("logo is not base64: {error}"))
-                })?;
-            if bytes.len() > MAX_LOGO_BYTES {
-                return Err(HostError::invalid_argument("logo is too large"));
-            }
-            let path = format!("/logo.{}", logo_extension(&logo.media_type)?);
-            object.insert("logoPath".into(), serde_json::Value::String(path.clone()));
-            Some((file_id(&path), Bytes::new(bytes)))
+    if logos.len() > MAX_LOGOS {
+        return Err(HostError::invalid_argument("at most two logos"));
+    }
+    let mut paths = Vec::with_capacity(logos.len());
+    let mut files = Vec::with_capacity(logos.len());
+    for (index, logo) in logos.iter().enumerate() {
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(logo.data_base64.as_bytes())
+            .map_err(|error| HostError::invalid_argument(format!("logo is not base64: {error}")))?;
+        if bytes.len() > MAX_LOGO_BYTES {
+            return Err(HostError::invalid_argument("logo is too large"));
         }
-        None => {
-            object.insert("logoPath".into(), serde_json::Value::Null);
-            None
-        }
-    };
+        let path = format!("/logo-{index}.{}", logo_extension(&logo.media_type)?);
+        paths.push(serde_json::Value::String(path.clone()));
+        files.push((file_id(&path), Bytes::new(bytes)));
+    }
+    object.insert("logoPaths".into(), serde_json::Value::Array(paths));
 
     let fonts: Vec<Font> = FONTS
         .iter()
@@ -210,7 +213,7 @@ fn prepare(data: &str, logo: Option<&PdfLogo>) -> HostResult<Prepared> {
         main: Source::new(file_id("/document.typ"), TEMPLATE.to_owned()),
         data_id: file_id("/data.json"),
         data: Bytes::new(payload.to_string().into_bytes()),
-        logo,
+        logos: files,
         today: Some(timestamp),
     };
     Ok(Prepared {
@@ -228,8 +231,8 @@ fn compile(prepared: &Prepared) -> HostResult<PagedDocument> {
 }
 
 /// Lays out and exports one PDF. Same input, same bytes.
-pub fn render(data: &str, logo: Option<&PdfLogo>) -> HostResult<Vec<u8>> {
-    let prepared = prepare(data, logo)?;
+pub fn render(data: &str, logos: &[PdfLogo]) -> HostResult<Vec<u8>> {
+    let prepared = prepare(data, logos)?;
     let document = compile(&prepared)?;
     let options = PdfOptions {
         ident: Smart::Custom(prepared.ident.clone()),
@@ -260,7 +263,7 @@ fn checked_file_name(name: &str) -> HostResult<&str> {
 /// Writes the PDF under `generated/` through a temporary file, so a crash never leaves half a PDF.
 pub fn write_generated(generated: &Path, request: &PdfRequest) -> HostResult<PathBuf> {
     let name = checked_file_name(&request.file_name)?;
-    let bytes = render(&request.data, request.logo.as_ref())?;
+    let bytes = render(&request.data, &request.logos)?;
     std::fs::create_dir_all(generated)?;
     let destination = generated.join(name);
     let partial = generated.join(format!("{name}.partial"));
@@ -305,7 +308,7 @@ mod tests {
     }
 
     fn text_runs(data: &str) -> Vec<(String, String)> {
-        let prepared = prepare(data, None).unwrap();
+        let prepared = prepare(data, &[]).unwrap();
         let document = compile(&prepared).unwrap();
         let mut runs = Vec::new();
         for page in document.pages() {
@@ -324,7 +327,7 @@ mod tests {
 
     #[test]
     fn renders_an_english_document_with_the_stored_totals() {
-        let bytes = render(ENGLISH, None).unwrap();
+        let bytes = render(ENGLISH, &[]).unwrap();
         assert!(bytes.starts_with(b"%PDF-"));
         let text = joined(&text_runs(ENGLISH));
         for expected in [
@@ -343,7 +346,7 @@ mod tests {
 
     #[test]
     fn renders_marathi_with_the_bundled_devanagari_font() {
-        let bytes = render(MARATHI, None).unwrap();
+        let bytes = render(MARATHI, &[]).unwrap();
         assert!(bytes.starts_with(b"%PDF-"));
         let runs = text_runs(MARATHI);
         let text = joined(&runs);
@@ -362,7 +365,7 @@ mod tests {
 
     #[test]
     fn lays_out_a4_with_the_template_margins_and_a_repeated_header() {
-        let prepared = prepare(ENGLISH, None).unwrap();
+        let prepared = prepare(ENGLISH, &[]).unwrap();
         let document = compile(&prepared).unwrap();
         let page = &document.pages()[0];
         assert_eq!(page.frame.size().x, Abs::mm(210.0));
@@ -398,7 +401,7 @@ mod tests {
                 .collect(),
         );
         let long = serde_json::to_string(&value).unwrap();
-        let prepared = prepare(&long, None).unwrap();
+        let prepared = prepare(&long, &[]).unwrap();
         let document = compile(&prepared).unwrap();
         assert!(
             document.pages().len() >= 2,
@@ -426,7 +429,7 @@ mod tests {
     }
 
     fn page_texts(data: &str) -> Vec<String> {
-        let prepared = prepare(data, None).unwrap();
+        let prepared = prepare(data, &[]).unwrap();
         let document = compile(&prepared).unwrap();
         document
             .pages()
@@ -526,23 +529,14 @@ mod tests {
                 index + 1
             );
         }
-        assert_eq!(render(&data, None).unwrap(), render(&data, None).unwrap());
+        assert_eq!(render(&data, &[]).unwrap(), render(&data, &[]).unwrap());
     }
 
     #[test]
     fn the_same_document_produces_identical_bytes() {
-        assert_eq!(
-            render(ENGLISH, None).unwrap(),
-            render(ENGLISH, None).unwrap()
-        );
-        assert_eq!(
-            render(MARATHI, None).unwrap(),
-            render(MARATHI, None).unwrap()
-        );
-        assert_ne!(
-            render(ENGLISH, None).unwrap(),
-            render(MARATHI, None).unwrap()
-        );
+        assert_eq!(render(ENGLISH, &[]).unwrap(), render(ENGLISH, &[]).unwrap());
+        assert_eq!(render(MARATHI, &[]).unwrap(), render(MARATHI, &[]).unwrap());
+        assert_ne!(render(ENGLISH, &[]).unwrap(), render(MARATHI, &[]).unwrap());
     }
 
     #[test]
@@ -552,18 +546,286 @@ mod tests {
             media_type: "image/png".into(),
             data_base64: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==".into(),
         };
-        let with_logo = render(ENGLISH, Some(&logo)).unwrap();
+        let with_logo = render(ENGLISH, std::slice::from_ref(&logo)).unwrap();
         assert!(with_logo.starts_with(b"%PDF-"));
-        assert_ne!(with_logo, render(ENGLISH, None).unwrap());
+        assert_ne!(with_logo, render(ENGLISH, &[]).unwrap());
     }
 
     #[test]
     fn refuses_bad_input_instead_of_guessing() {
-        assert!(render("not json", None).is_err());
-        assert!(render(r#"{"documentId":"x"}"#, None).is_err());
+        assert!(render("not json", &[]).is_err());
+        assert!(render(r#"{"documentId":"x"}"#, &[]).is_err());
         assert!(checked_file_name("../escape.pdf").is_err());
         assert!(checked_file_name("PI_2030-31_001.pdf").is_ok());
         assert!(checked_file_name("PI.exe").is_err());
+    }
+
+    /// 80×20 px (4:1) and 20×40 px (1:2) solid PNGs.
+    const WIDE: &str = "iVBORw0KGgoAAAANSUhEUgAAAFAAAAAUCAIAAACVui2AAAAAMElEQVR42u3PAQ0AAAgDoIcwjhENbQ4nGwVI9bwSYWFhYWFhYWFhYWFhYWFhYeHrFnFEX0zkLSYTAAAAAElFTkSuQmCC";
+    const TALL: &str = "iVBORw0KGgoAAAANSUhEUgAAABQAAAAoCAIAAABxU02MAAAAJElEQVR42mM4ESVCNmIY1TyqeVTzqOZRzaOaRzWPah7VTC4CAP2tyO5Fab2wAAAAAElFTkSuQmCC";
+
+    fn png(data: &str) -> PdfLogo {
+        PdfLogo {
+            media_type: "image/png".into(),
+            data_base64: data.into(),
+        }
+    }
+
+    fn with_layout(base: &str, font_scale: f64, logo_height_mm: u32) -> String {
+        let mut value: serde_json::Value = serde_json::from_str(base).unwrap();
+        value["layout"] = json!({ "fontScale": font_scale, "logoHeightMm": logo_height_mm });
+        serde_json::to_string(&value).unwrap()
+    }
+
+    fn pages_of(data: &str, logos: &[PdfLogo]) -> Vec<Frame> {
+        let prepared = prepare(data, logos).unwrap();
+        let document = compile(&prepared).unwrap();
+        document
+            .pages()
+            .iter()
+            .map(|page| page.frame.clone())
+            .collect()
+    }
+
+    fn images(frame: &Frame, origin: Point, out: &mut Vec<(Point, typst::layout::Size)>) {
+        for (pos, item) in frame.items() {
+            let at = Point::new(origin.x + pos.x, origin.y + pos.y);
+            match item {
+                FrameItem::Image(_, size, _) => out.push((at, *size)),
+                FrameItem::Group(group) => images(&group.frame, at, out),
+                _ => {}
+            }
+        }
+    }
+
+    /// Every text run with its origin (baseline start), width and size.
+    fn text_boxes(frame: &Frame, origin: Point, out: &mut Vec<(Point, Abs, Abs, String)>) {
+        for (pos, item) in frame.items() {
+            let at = Point::new(origin.x + pos.x, origin.y + pos.y);
+            match item {
+                FrameItem::Text(text) => {
+                    out.push((at, text.width(), text.size, text.text.to_string()))
+                }
+                FrameItem::Group(group) => text_boxes(&group.frame, at, out),
+                _ => {}
+            }
+        }
+    }
+
+    #[test]
+    fn logos_keep_their_aspect_ratio_inside_the_logo_box_without_overlapping_the_header() {
+        let close = |a: f64, b: f64| (a - b).abs() < 0.05;
+        for height in [10, 18, 30] {
+            for (logos, ratios) in [
+                (vec![png(WIDE)], vec![4.0]),
+                (vec![png(TALL)], vec![0.5]),
+                (vec![png(WIDE), png(TALL)], vec![4.0, 0.5]),
+            ] {
+                let pages = pages_of(&with_layout(ENGLISH, 1.0, height), &logos);
+                let mut found = Vec::new();
+                images(&pages[0], Point::zero(), &mut found);
+                assert_eq!(found.len(), logos.len(), "height {height}");
+                found.sort_by(|a, b| a.0.x.to_raw().total_cmp(&b.0.x.to_raw()));
+                for ((_, size), ratio) in found.iter().zip(&ratios) {
+                    assert!(
+                        close(size.x / size.y, *ratio),
+                        "aspect {:?} != {ratio}",
+                        size
+                    );
+                    assert!(
+                        size.y.to_mm() <= f64::from(height) + 0.01,
+                        "taller than the box: {size:?}"
+                    );
+                }
+                for pair in found.windows(2) {
+                    assert!(
+                        pair[0].0.x + pair[0].1.x <= pair[1].0.x,
+                        "logos overlap: {pair:?}"
+                    );
+                }
+                let first = found.first().unwrap();
+                let last = found.last().unwrap();
+                assert!(first.0.x >= Abs::mm(12.9), "logo left of the margin");
+                assert!(
+                    (last.0.x + last.1.x - first.0.x).to_mm() <= 70.01,
+                    "logos wider than the box"
+                );
+                let right = last.0.x + last.1.x;
+                let bottom = found
+                    .iter()
+                    .map(|(at, size)| at.y + size.y)
+                    .fold(Abs::zero(), Abs::max);
+                let mut texts = Vec::new();
+                text_boxes(&pages[0], Point::zero(), &mut texts);
+                for (at, _, _, text) in &texts {
+                    if at.y <= bottom {
+                        assert!(
+                            at.x >= right,
+                            "{text:?} at {at:?} overlaps a logo ending at {right:?}"
+                        );
+                    }
+                }
+            }
+        }
+        // The configured height is used when the box allows it.
+        let mut found = Vec::new();
+        images(
+            &pages_of(&with_layout(ENGLISH, 1.0, 30), &[png(TALL)])[0],
+            Point::zero(),
+            &mut found,
+        );
+        assert!((found[0].1.y.to_mm() - 30.0).abs() < 0.01);
+        // Missing logos leave no image and no placeholder.
+        let mut none = Vec::new();
+        images(&pages_of(ENGLISH, &[])[0], Point::zero(), &mut none);
+        assert!(none.is_empty());
+        assert!(render(ENGLISH, &[png(WIDE), png(TALL), png(WIDE)]).is_err());
+    }
+
+    fn long_document(base: &str, font_scale: f64) -> String {
+        let mut value: serde_json::Value =
+            serde_json::from_str(&with_layout(base, font_scale, 18)).unwrap();
+        let line = value["lines"][0].clone();
+        value["lines"] = serde_json::Value::Array(
+            (0..30)
+                .map(|index| {
+                    let mut row = line.clone();
+                    row["no"] = json!((index + 1).to_string());
+                    row["description"] =
+                        json!(format!("Synthetic long description {index}: ").repeat(4));
+                    row["rate"] = json!("₹99,99,99,999.00");
+                    row["amount"] = json!("₹99,99,99,999.00");
+                    row
+                })
+                .collect(),
+        );
+        value["terms"] = json!({
+            "title": "Terms and conditions",
+            "text": (1..=60).map(|n| format!("{n}. Synthetic condition {n} applies.")).collect::<Vec<_>>().join("\n"),
+        });
+        serde_json::to_string(&value).unwrap()
+    }
+
+    #[test]
+    fn the_font_scale_sizes_all_text_and_long_documents_flow_inside_the_margins() {
+        let mut counts = Vec::new();
+        for scale in [0.85, 1.0, 1.25] {
+            for base in [ENGLISH, MARATHI] {
+                let data = long_document(base, scale);
+                let pages = pages_of(&data, &[]);
+                let width = Abs::mm(210.0);
+                let mut sizes = Vec::new();
+                for (index, page) in pages.iter().enumerate() {
+                    let mut texts = Vec::new();
+                    text_boxes(page, Point::zero(), &mut texts);
+                    for (at, run_width, size, text) in &texts {
+                        sizes.push(size.to_pt());
+                        if size.to_pt() >= 72.0 {
+                            continue; // the cancelled watermark is page art, not content
+                        }
+                        assert!(
+                            at.x >= Abs::mm(12.0),
+                            "{text:?} left of the margin on page {index}"
+                        );
+                        assert!(
+                            at.x + *run_width <= width - Abs::mm(12.0),
+                            "{text:?} past the right margin on page {index} at {scale}"
+                        );
+                        assert!(
+                            at.y <= Abs::mm(297.0) - Abs::mm(4.0),
+                            "{text:?} below the page"
+                        );
+                    }
+                }
+                let has = |pt: f64| sizes.iter().any(|size| (size - pt * scale).abs() < 0.01);
+                assert!(
+                    has(8.5) && has(7.5) && has(14.0) && has(13.0) && has(10.0) && has(7.0),
+                    "sizes at {scale}: {sizes:?}"
+                );
+                let texts = page_texts(&data);
+                let total = texts.len();
+                for (index, page) in texts.iter().enumerate() {
+                    assert!(
+                        page.ends_with(&format!("{}/{total}", index + 1)),
+                        "footer on page {}",
+                        index + 1
+                    );
+                }
+                let all = texts.concat();
+                assert!(all.contains("60.Syntheticcondition60applies."));
+                assert!(all.contains("Syntheticlongdescription29"));
+                if base == ENGLISH {
+                    counts.push(total);
+                }
+                assert_eq!(render(&data, &[]).unwrap(), render(&data, &[]).unwrap());
+            }
+        }
+        assert!(
+            counts[0] <= counts[1] && counts[1] < counts[2],
+            "larger text should take more pages: {counts:?}"
+        );
+        let marathi = text_runs(&with_layout(MARATHI, 0.85, 18));
+        assert!(marathi
+            .iter()
+            .filter(|(text, _)| text.chars().any(|c| ('\u{0900}'..='\u{097F}').contains(&c)))
+            .all(|(_, family)| family == "Noto Sans Devanagari"));
+    }
+
+    #[test]
+    fn a_payload_without_a_layout_keeps_the_original_sizes() {
+        let mut value: serde_json::Value = serde_json::from_str(ENGLISH).unwrap();
+        value.as_object_mut().unwrap().remove("layout");
+        let old = serde_json::to_string(&value).unwrap();
+        assert_eq!(
+            render(&old, &[]).unwrap(),
+            render(&with_layout(ENGLISH, 1.0, 18), &[]).unwrap()
+        );
+    }
+
+    #[test]
+    fn bank_details_sit_between_the_summary_and_the_signature_and_are_never_split() {
+        let page = &page_texts(ENGLISH)[0];
+        let bank = page.find("Bankdetails").expect("bank block");
+        assert!(page.find("RupeesOneLakhFiftyThreeThousandOnly").unwrap() < bank);
+        assert!(bank < page.find("Jurisdiction").unwrap());
+        assert!(bank < page.find("ForSampleIndustries").unwrap());
+
+        let mut value: serde_json::Value = serde_json::from_str(ENGLISH).unwrap();
+        value["bank"] = serde_json::Value::Null;
+        let hidden = serde_json::to_string(&value).unwrap();
+        let pages = page_texts(&hidden);
+        assert!(!pages.concat().contains("Bankdetails"));
+        assert!(!pages.concat().contains("SYNTHETIC"));
+        assert_eq!(
+            pages.len(),
+            page_texts(ENGLISH).len(),
+            "hiding the bank adds no page"
+        );
+
+        let line = value["lines"][0].clone();
+        let mut value: serde_json::Value = serde_json::from_str(ENGLISH).unwrap();
+        value["terms"] = serde_json::Value::Null;
+        for count in 1..=24 {
+            value["lines"] = serde_json::Value::Array(vec![line.clone(); count]);
+            let pages = page_texts(&serde_json::to_string(&value).unwrap());
+            let title = pages
+                .iter()
+                .position(|p| p.contains("Bankdetails"))
+                .unwrap();
+            let last = pages
+                .iter()
+                .position(|p| p.contains("IFSCSYNTHETIC"))
+                .unwrap();
+            assert_eq!(
+                title, last,
+                "bank block split across pages with {count} lines"
+            );
+            let signature = pages
+                .iter()
+                .position(|p| p.contains("Authorisedsignatory"))
+                .unwrap();
+            assert!(signature >= title);
+        }
     }
 
     /// Writes the fixtures to $TEKNIC_PDF_OUT for a visual review: `cargo test -- --ignored`.
@@ -572,8 +834,8 @@ mod tests {
     fn write_fixture_pdfs_for_review() {
         let out = PathBuf::from(std::env::var("TEKNIC_PDF_OUT").expect("set TEKNIC_PDF_OUT"));
         std::fs::create_dir_all(&out).unwrap();
-        std::fs::write(out.join("fixture-en.pdf"), render(ENGLISH, None).unwrap()).unwrap();
-        std::fs::write(out.join("fixture-mr.pdf"), render(MARATHI, None).unwrap()).unwrap();
+        std::fs::write(out.join("fixture-en.pdf"), render(ENGLISH, &[]).unwrap()).unwrap();
+        std::fs::write(out.join("fixture-mr.pdf"), render(MARATHI, &[]).unwrap()).unwrap();
     }
 
     #[test]
@@ -583,7 +845,7 @@ mod tests {
         let request = PdfRequest {
             file_name: "PI_2030-31_001.pdf".into(),
             data: ENGLISH.into(),
-            logo: None,
+            logos: Vec::new(),
         };
         let path = write_generated(&generated, &request).unwrap();
         assert_eq!(path, generated.join("PI_2030-31_001.pdf"));

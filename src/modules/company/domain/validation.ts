@@ -15,7 +15,7 @@ import {
   type GstStateCode,
 } from "@/core/india";
 import { inspectLogo } from "./logo";
-import { DOCUMENT_TYPES, type AddressInput, type BankInput, type CompanyInput, type NormalizedCompany, type PostalAddress, type SharedDocumentText, type TermsByType } from "./model";
+import { DOCUMENT_TYPES, FONT_SCALE_PERCENT, LOGO_DISPLAYS, LOGO_HEIGHT_MM, type AddressInput, type BankInput, type CompanyInput, type NormalizedCompany, type PostalAddress, type SharedDocumentText, type TermsByType } from "./model";
 
 export const COMPANY_VALIDATION_CODES = [
   "required",
@@ -34,6 +34,7 @@ export const COMPANY_VALIDATION_CODES = [
   "logoType",
   "logoSize",
   "logoContent",
+  "range",
 ] as const;
 
 export type CompanyValidationCode = (typeof COMPANY_VALIDATION_CODES)[number];
@@ -167,6 +168,14 @@ export function parseCompanyInput(input: CompanyInput): NormalizedCompany {
   const logo = logoOf(input.logo, "logo");
   const logoMr = logoOf(input.logoMr, "logoMr");
 
+  const whole = (value: number, limits: { min: number; max: number }, path: string): number => {
+    if (!Number.isInteger(value) || value < limits.min || value > limits.max) add(path, "range");
+    return value;
+  };
+  const logoHeightMm = whole(input.logoHeightMm, LOGO_HEIGHT_MM, "logoHeightMm");
+  const fontScalePercent = whole(input.fontScalePercent, FONT_SCALE_PERCENT, "fontScalePercent");
+  if (!LOGO_DISPLAYS.includes(input.logoDisplay)) add("logoDisplay", "required");
+
   const termsByType = Object.fromEntries(
     DOCUMENT_TYPES.map((type) => [type, clipped(input.termsByType[type], 8000, `termsByType.${type}`)]),
   ) as TermsByType<string | null>;
@@ -196,6 +205,10 @@ export function parseCompanyInput(input: CompanyInput): NormalizedCompany {
     signatoryDesignation,
     logo,
     logoMr,
+    logoDisplay: input.logoDisplay,
+    logoHeightMm,
+    fontScalePercent,
+    showBankDetails: input.showBankDetails,
     registeredAddress,
     plantAddress,
     defaultAddressKind: input.defaultAddressKind,

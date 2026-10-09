@@ -95,6 +95,8 @@ pub fn run() {
             commands::db::db_reset_session,
             commands::pdf::render_document_pdf,
             commands::pdf::open_generated_pdf,
+            commands::pdf::customer_folder_provision,
+            commands::pdf::customer_folder_open,
             commands::files::historical_list_files,
             commands::files::historical_read_file,
             commands::ocr::historical_ocr_status,

@@ -268,6 +268,8 @@ export const mr: TranslationResources = {
       logoMrHelp: "ऐच्छिक. मराठी दस्तऐवजांवर हा लोगो येतो; नसल्यास मुख्य लोगो येतो.",
       addresses: "दस्तऐवजावरील पत्ता",
       addressesHelp: "नवीन दस्तऐवजांवर कंपनीचा कोणता पत्ता छापायचा. प्रत्येक मसुदा अंतिम होण्यापूर्वी दुसरा पत्ता निवडू शकतो.",
+      appearance: "दस्तऐवजाचे स्वरूप",
+      appearanceHelp: "कोटेशन, प्रोफॉर्मा इनव्हॉइस आणि टॅक्स इनव्हॉइसवरील लोगो आणि अक्षरांचा आकार. अंतिम दस्तऐवज ज्या स्वरूपात दिले गेले तसेच राहतात.",
     },
     fields: {
       legalName: "कायदेशीर नाव",
@@ -316,6 +318,22 @@ export const mr: TranslationResources = {
       logoMrRemove: "मराठी लोगो काढा",
       defaultAddressKind: "दस्तऐवजांवरील मूळ पत्ता",
       addressKinds: { REGISTERED: "नोंदणीकृत पत्ता", PLANT: "कारखान्याचा पत्ता" },
+      showBankDetails: "दस्तऐवजांवर बँक तपशील दाखवा",
+      showBankDetailsHint: "नवीन दस्तऐवजांसाठी मूळ निवड; प्रत्येक मसुदा ते दाखवू किंवा लपवू शकतो. बँक खाते भरलेले नसल्यास काहीही छापले जात नाही.",
+      logoDisplay: "दस्तऐवजांवरील लोगो",
+      logoDisplays: {
+        AUTO: "दस्तऐवजाच्या भाषेनुसार",
+        EN: "फक्त इंग्रजी लोगो",
+        MR: "फक्त मराठी लोगो",
+        BOTH: "दोन्ही लोगो",
+      },
+      logoDisplayHint: "अपलोड न केलेला लोगो वगळला जातो; त्यासाठी रिकामी जागा छापली जात नाही.",
+      logoHeight: "लोगोचा आकार",
+      logoHeightValue: "{{value}} मिमी",
+      logoHeightHint: "शीर्षभागातील लोगोची उंची, {{min}} ते {{max}} मिमी (मानक {{value}} मिमी). रुंद लोगो लोगोच्या जागेत बसेल इतका अरुंद केला जातो; तो कधीही ताणला जात नाही.",
+      fontScale: "अक्षरांचा आकार",
+      fontScaleValue: "{{value}}%",
+      fontScaleHint: "दस्तऐवजावरील सर्व मजकूर, मानक आकाराच्या {{min}}% ते {{max}}%. मोठा मजकूर पुढील पानांवर जातो; रकमांवर परिणाम होत नाही.",
     },
     termsTabs: { QUOTATION: "कोटेशन", PROFORMA_INVOICE: "प्रोफॉर्मा इनव्हॉइस", TAX_INVOICE: "टॅक्स इनव्हॉइस" },
     termsFor: {
@@ -340,6 +358,7 @@ export const mr: TranslationResources = {
       logoType: "PNG, JPEG किंवा WebP प्रतिमा वापरा.",
       logoSize: "लोगो 512 KB किंवा त्याहून लहान असावा.",
       logoContent: "ही फाइल त्या प्रकारची वैध प्रतिमा नाही.",
+      range: "परवानगी असलेल्या मर्यादेतील मूल्य निवडा.",
     },
     stateNames: {
       "01": "जम्मू आणि काश्मीर",
@@ -457,6 +476,7 @@ export const mr: TranslationResources = {
     },
     openExisting: "असलेला ग्राहक उघडा",
     similarName: "यासारख्या नावाचा दुसरा ग्राहक आधीच आहे.",
+    folderFailed: "ग्राहक जतन झाला, पण त्याचे दस्तऐवज फोल्डर तयार करता आले नाही. या ग्राहकासाठी पुढची PDF जतन करताना किंवा ग्राहकाचे फोल्डर उघडा वापरताना ते पुन्हा तयार केले जाईल.",
     duplicate: {
       title: "या नावाचा ग्राहक आधीच आहे",
       sameGstin: "याच GSTIN चा ग्राहक आधीच आहे",
@@ -605,6 +625,12 @@ export const mr: TranslationResources = {
     empty: "अजून कोणताही दस्तऐवज नाही.",
     noMatches: "या निवडीशी जुळणारा दस्तऐवज नाही.",
     draftNumber: "मसुदा",
+    register: {
+      title: "या ग्राहकाचे दस्तऐवज",
+      help: "या ग्राहकाला दिलेली कोटेशन, प्रोफॉर्मा इनव्हॉइस आणि टॅक्स इनव्हॉइस. कचरापेटीतील दस्तऐवज यात दिसत नाहीत. हे खातेवही नाही.",
+      empty: "या ग्राहकासाठी अजून दस्तऐवज नाहीत.",
+      openFolder: "ग्राहकाचे फोल्डर उघडा",
+    },
     noValue: "—",
     sections: {
       customer: "ग्राहक",
@@ -672,6 +698,8 @@ export const mr: TranslationResources = {
       pdfLanguage: "PDF भाषा",
       issuerAddress: "कंपनीचा पत्ता",
       issuerAddressDefault: "कंपनीचा मूळ पत्ता",
+      showBankDetails: "या दस्तऐवजावर बँक तपशील",
+      bankDetailsChoices: { DEFAULT: "कंपनीची मूळ निवड", SHOW: "दाखवा", HIDE: "लपवा" },
       addressKinds: { REGISTERED: "नोंदणीकृत पत्ता", PLANT: "कारखान्याचा पत्ता" },
     },
     summary: {
@@ -711,6 +739,7 @@ export const mr: TranslationResources = {
       restore: "कचरापेटीतून परत आणा",
       generatePdf: "PDF तयार करा",
       openPdf: "PDF उघडा",
+      openCustomerFolder: "ग्राहकाचे फोल्डर उघडा",
     },
     status: "स्थिती: {{status}}",
     finalizedOn: "{{date}} रोजी अंतिम",
@@ -719,6 +748,9 @@ export const mr: TranslationResources = {
     convertedFrom: "{{number}} वरून रूपांतरित",
     convertedTo: "{{number}} मध्ये रूपांतरित",
     pdfSaved: "PDF जतन झाली: {{path}}",
+    pdfExported: "ग्राहकाच्या फोल्डरमधील प्रत: {{path}}",
+    pdfExportFailed: "PDF जतन झाली, पण ग्राहकाच्या फोल्डरमध्ये तिची प्रत करता आली नाही. दस्तऐवजात बदल झालेला नाही; पुन्हा प्रयत्नासाठी PDF तयार करा वापरा.",
+    pdfAutoFailed: "दस्तऐवज अंतिम झाला आहे. त्याची PDF आपोआप तयार करता आली नाही; पुन्हा प्रयत्नासाठी PDF तयार करा वापरा.",
     saved: "मसुदा जतन झाला",
     finalized: "{{number}} म्हणून अंतिम",
     validation: {
@@ -885,6 +917,7 @@ export const mr: TranslationResources = {
     documentConversionInvalid: "हा दस्तऐवज अशा प्रकारे रूपांतरित करता येत नाही.",
     documentNotTrashable: "फक्त अंतिम किंवा रद्द केलेला दस्तऐवज कचरापेटीत हलवता येतो. मसुदा हटवला जातो.",
     pdfFailed: "PDF तयार करता आली नाही. दस्तऐवजात कोणताही बदल झालेला नाही.",
+    customerFolderFailed: "ग्राहकाचे दस्तऐवज फोल्डर तयार करता किंवा उघडता आले नाही. ग्राहक आणि दस्तऐवजांच्या नोंदी बदललेल्या नाहीत.",
   },
 
   copilot: {

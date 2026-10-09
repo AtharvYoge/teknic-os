@@ -270,6 +270,8 @@ export const en = {
       logoMrHelp: "Optional. Marathi documents use this logo; without it they use the main logo.",
       addresses: "Address on documents",
       addressesHelp: "Which company address new documents print. Each draft can choose another before it is finalized.",
+      appearance: "Document appearance",
+      appearanceHelp: "Logo and text size on quotations, proforma invoices and tax invoices. Finalized documents keep the appearance they were issued with.",
     },
     fields: {
       legalName: "Legal name",
@@ -318,6 +320,22 @@ export const en = {
       logoMrRemove: "Remove Marathi logo",
       defaultAddressKind: "Default address on documents",
       addressKinds: { REGISTERED: "Registered address", PLANT: "Plant address" },
+      showBankDetails: "Show bank details on documents",
+      showBankDetailsHint: "Default for new documents; each draft can show or hide them. Nothing is printed when no bank account is filled in.",
+      logoDisplay: "Logo on documents",
+      logoDisplays: {
+        AUTO: "Match the document language",
+        EN: "English logo only",
+        MR: "Marathi logo only",
+        BOTH: "Both logos",
+      },
+      logoDisplayHint: "A logo that has not been uploaded is left out; no empty space is printed for it.",
+      logoHeight: "Logo size",
+      logoHeightValue: "{{value}} mm",
+      logoHeightHint: "Logo height in the header, {{min}} to {{max}} mm (standard {{value}} mm). A wide logo is narrowed to fit the logo area; it is never stretched.",
+      fontScale: "Text size",
+      fontScaleValue: "{{value}}%",
+      fontScaleHint: "All text on documents, {{min}}% to {{max}}% of the standard size. Larger text continues onto more pages; amounts are not affected.",
     },
     termsTabs: { QUOTATION: "Quotation", PROFORMA_INVOICE: "Proforma invoice", TAX_INVOICE: "Tax invoice" },
     termsFor: {
@@ -342,6 +360,7 @@ export const en = {
       logoType: "Use a PNG, JPEG or WebP image.",
       logoSize: "The logo must be 512 KB or smaller.",
       logoContent: "This file is not a valid image of that type.",
+      range: "Choose a value within the allowed range.",
     },
     stateNames: {
       "01": "Jammu and Kashmir",
@@ -459,6 +478,7 @@ export const en = {
     },
     openExisting: "Open existing customer",
     similarName: "Another customer with a similar name exists.",
+    folderFailed: "The customer is saved, but its document folder could not be created. It is created again the next time a PDF is saved for this customer, or from Open customer folder.",
     duplicate: {
       title: "A customer with this name already exists",
       sameGstin: "A customer with the same GSTIN already exists",
@@ -607,6 +627,12 @@ export const en = {
     empty: "No documents yet.",
     noMatches: "No documents match these filters.",
     draftNumber: "Draft",
+    register: {
+      title: "Documents for this customer",
+      help: "Quotations, proforma invoices and tax invoices issued to this customer. Documents in Trash are not listed. This is not an account ledger.",
+      empty: "No documents for this customer yet.",
+      openFolder: "Open customer folder",
+    },
     noValue: "—",
     sections: {
       customer: "Customer",
@@ -674,6 +700,8 @@ export const en = {
       pdfLanguage: "PDF language",
       issuerAddress: "Company address",
       issuerAddressDefault: "Company default",
+      showBankDetails: "Bank details on this document",
+      bankDetailsChoices: { DEFAULT: "Company default", SHOW: "Show", HIDE: "Hide" },
       addressKinds: { REGISTERED: "Registered address", PLANT: "Plant address" },
     },
     summary: {
@@ -713,6 +741,7 @@ export const en = {
       restore: "Restore from Trash",
       generatePdf: "Generate PDF",
       openPdf: "Open PDF",
+      openCustomerFolder: "Open customer folder",
     },
     status: "Status: {{status}}",
     finalizedOn: "Finalized {{date}}",
@@ -721,6 +750,9 @@ export const en = {
     convertedFrom: "Converted from {{number}}",
     convertedTo: "Converted to {{number}}",
     pdfSaved: "PDF saved: {{path}}",
+    pdfExported: "Copy in the customer's folder: {{path}}",
+    pdfExportFailed: "The PDF was saved, but its copy in the customer's folder could not be made. The document is unchanged; use Generate PDF to try again.",
+    pdfAutoFailed: "The document is finalized. Its PDF could not be created automatically; use Generate PDF to try again.",
     saved: "Draft saved",
     finalized: "Finalized as {{number}}",
     validation: {
@@ -887,6 +919,7 @@ export const en = {
     documentConversionInvalid: "This document cannot be converted this way.",
     documentNotTrashable: "Only a finalized or cancelled document can be moved to Trash. A draft is deleted instead.",
     pdfFailed: "The PDF could not be created. The document itself is unchanged.",
+    customerFolderFailed: "The customer's document folder could not be created or opened. Customer and document records are unchanged.",
   },
 
   copilot: {

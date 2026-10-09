@@ -1,3 +1,4 @@
+pub mod customers;
 mod paths;
 pub mod relocate;
 

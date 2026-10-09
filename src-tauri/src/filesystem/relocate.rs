@@ -23,7 +23,13 @@ use crate::database::{maintenance, migrations, open_connection, Database};
 use crate::error::{HostError, HostResult};
 
 /// Folders copied under the new root. The database is copied separately.
-const DATA_FOLDERS: &[&str] = &["documents", "originals", "generated", "backups"];
+const DATA_FOLDERS: &[&str] = &[
+    "documents",
+    "originals",
+    "generated",
+    "Customers",
+    "backups",
+];
 const PROBE_FILE: &str = ".teknic-write-test";
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -376,6 +382,12 @@ mod tests {
         )
         .unwrap();
         fs::write(paths.generated.join("QTN-0001.pdf"), b"generated pdf").unwrap();
+        let quotations = paths
+            .customers
+            .join("सॅम्पल Customer - 01TESTCUSTOMER000000000001")
+            .join("Quotations");
+        fs::create_dir_all(&quotations).unwrap();
+        fs::write(quotations.join("QTN-0001.pdf"), b"generated pdf").unwrap();
         let database = Database::open(&paths.database_file).unwrap();
         Office {
             temp,
@@ -431,6 +443,17 @@ mod tests {
         );
         assert_eq!(
             fs::read(moved.generated.join("QTN-0001.pdf")).unwrap(),
+            b"generated pdf"
+        );
+        assert_eq!(
+            fs::read(
+                moved
+                    .customers
+                    .join("सॅम्पल Customer - 01TESTCUSTOMER000000000001")
+                    .join("Quotations")
+                    .join("QTN-0001.pdf")
+            )
+            .unwrap(),
             b"generated pdf"
         );
 

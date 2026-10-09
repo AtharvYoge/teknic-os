@@ -15,6 +15,7 @@ users; see `ARCHITECTURE.md` §7). Accessed by the application only through `Sql
 | `0006_…` to `0009_…` | evidence, field review, users, identity and presentation (§6.6–6.9) | 1+ ✅ |
 | `0010_contacts_and_trash.sql` | second company phone, customer and document Trash (§6.10) | 12 ✅ |
 | `0011_document_identity.sql` | legal-name toggle and "For" name on companies (§6.11) | 12 ✅ |
+| `0012_document_appearance.sql` | logo choice and size, text size, bank-details default and per-draft choice (§6.12) | 12 ✅ |
 
 Migrations live in `src-tauri/migrations/` and are applied by the Rust host at startup. `schema_migrations` is created
 by the runner itself.
@@ -280,7 +281,29 @@ written to all three rows. Installations upgraded from schema 10 start with the 
 Issuer snapshots gain optional `showLegalName` and `signatureName`. Snapshots without them render as they were
 issued (legal-name line on tax invoices only; "For" from the legal or display name).
 
-### 6.12 Settings
+### 6.12 Document appearance (migration 12)
+
+Migration 12 adds four columns to `companies` and one to `document_versions`. Existing rows get defaults that
+print exactly as before.
+
+| Column | Notes |
+|---|---|
+| `companies.logo_display` | `'AUTO'` (default: the Marathi logo on Marathi documents when there is one, else the main logo — the earlier behaviour), `'EN'`, `'MR'` or `'BOTH'` (side by side, English first). A chosen logo that was never uploaded is left out. |
+| `companies.logo_height_mm` | Printed logo height, 10–30 mm, default 18 (the earlier height). The stored image is never changed; a wide logo is narrowed to fit the 70 mm logo area and keeps its aspect ratio. |
+| `companies.font_scale_percent` | Scale for all document text, 85–125 %, default 100. Headings keep their relative sizes; the watermark does not scale. Amounts are unaffected. |
+| `companies.show_bank_details` | Company default for printing bank details, 0 or 1, default 1. |
+| `document_versions.show_bank_details` | Per-draft choice: NULL follows the company default, 0 hides, 1 shows. A conversion starts at NULL. Finalized versions keep the value they had; the finalize trigger is unchanged. |
+
+Each value is checked by a `CHECK` constraint as well as in code. At finalization the issuer snapshot captures
+optional `logoDisplay`, `logoHeightMm`, `fontScalePercent` and `showBankDetails` (the draft's choice, else the company
+default), so later settings changes never alter an issued document. Snapshots without these fields render with the
+defaults above; bank details then print when an account was captured, as before. Bank details never print without
+an account.
+
+Customer folders (`ARCHITECTURE.md` §9.7) need no table: the folder name is derived from the customer ID, and the
+database remains the record of every document.
+
+### 6.13 Settings
 
 `app_settings` (per installation: UI language, backup retention) vs typed company tables (per company). Both
 validated in code.

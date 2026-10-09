@@ -123,6 +123,7 @@ function asDraft(document: CommercialDocument): DocumentDraftInput {
     notes: version.notes ?? "",
     jurisdiction: version.jurisdiction ?? "",
     issuerAddressKind: version.issuerAddressKind ?? "",
+    showBankDetails: "",
     roundingAdjustment: "",
     lines: version.lines.map((line) => ({
       productId: line.productId,

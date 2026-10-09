@@ -1,4 +1,4 @@
-import type { AddressKind, IssuerSnapshot } from "@/modules/company";
+import { FONT_SCALE_PERCENT, LOGO_HEIGHT_MM, type AddressKind, type IssuerSnapshot } from "@/modules/company";
 import type { DocumentType } from "./model";
 import type { Language } from "@/i18n/languages";
 
@@ -66,6 +66,42 @@ export function issuerLogo(issuer: IssuerSnapshot, language: Language, presentat
   if (presentation.logo === "none") return null;
   if (presentation.logo === "byLanguage" && language === "mr" && issuer.logoMr) return issuer.logoMr;
   return issuer.logo;
+}
+
+type SnapshotLogo = NonNullable<IssuerSnapshot["logo"]>;
+
+/**
+ * The logos a document prints, English first. The snapshot's choice decides; older snapshots
+ * (no choice recorded) use `issuerLogo`. A chosen logo that was never uploaded is left out.
+ */
+export function issuerLogos(issuer: IssuerSnapshot, language: Language, presentation: DocumentPresentation = DEFAULT_PRESENTATION): SnapshotLogo[] {
+  if (presentation.logo === "none") return [];
+  const english = issuer.logo;
+  const marathi = issuer.logoMr ?? null;
+  const present = (logos: (SnapshotLogo | null)[]) => logos.filter((logo): logo is SnapshotLogo => logo !== null);
+  switch (issuer.logoDisplay ?? "AUTO") {
+    case "EN":
+      return present([english]);
+    case "MR":
+      return present([marathi]);
+    case "BOTH":
+      return present([english, marathi]);
+    case "AUTO":
+      return present([issuerLogo(issuer, language, presentation)]);
+  }
+}
+
+/** Text scale and logo height captured with the document; older snapshots keep the original sizes. */
+export function documentLayout(issuer: IssuerSnapshot): { fontScale: number; logoHeightMm: number } {
+  return {
+    fontScale: (issuer.fontScalePercent ?? FONT_SCALE_PERCENT.default) / 100,
+    logoHeightMm: issuer.logoHeightMm ?? LOGO_HEIGHT_MM.default,
+  };
+}
+
+/** Bank details print when the document's choice allows it and an account was captured. Older snapshots: shown. */
+export function showsBankDetails(issuer: IssuerSnapshot): boolean {
+  return issuer.showBankDetails !== false && issuer.bankAccount !== null;
 }
 
 /** The address a finalized document prints, or null for a version 1 snapshot (old layout). */

@@ -4,21 +4,39 @@ import { companyStateName, resources, type Language } from "@/i18n";
 import { documentNotEditable } from "../domain/errors";
 import type { CommercialDocument } from "../domain/model";
 import { buildPdfPayload, type PdfPayload } from "../domain/pdf-payload";
-import { issuerLogo } from "../domain/presentation";
+import { issuerLogos } from "../domain/presentation";
 import { requireDocument, type DocumentDeps } from "./context";
 
 /** What the Rust host needs to lay out one PDF. The data is already formatted text. */
 export interface PdfRenderRequest {
   fileName: string;
   data: string;
-  logo: { mediaType: string; dataBase64: string } | null;
+  /** Printed side by side, in this order. At most two. */
+  logos: { mediaType: string; dataBase64: string }[];
 }
 
-/** Implemented by the platform (Typst in the Rust host). Tests pass a fake. */
+/**
+ * The canonical PDF under `generated/`, and its copy in the customer's folder. A failed copy is
+ * reported in `exportError`; the document and the canonical PDF are complete either way.
+ */
+export interface RenderedPdf {
+  path: string;
+  exportPath: string | null;
+  exportError: string | null;
+}
+
+/**
+ * Implemented by the platform (Typst and the file system in the Rust host). Tests pass a fake.
+ * The host builds every folder path from database ids; the webview never names a folder.
+ */
 export interface PdfRenderer {
-  /** Writes the PDF under the generated-documents folder and returns its path. */
-  render(request: PdfRenderRequest): Promise<string>;
+  /** Writes the PDF under the generated-documents folder and copies it into the customer's folder. */
+  render(request: PdfRenderRequest): Promise<RenderedPdf>;
   open(path: string): Promise<void>;
+  /** Creates `Customers/<name> - <id>/` and its document-type folders. Absent outside the desktop app. */
+  provisionCustomerFolder?(customerId: string): Promise<string>;
+  /** Opens the customer's folder in the file manager. Absent outside the desktop app. */
+  openCustomerFolder?(customerId: string): Promise<void>;
 }
 
 export const unavailableRenderer: PdfRenderer = {
@@ -26,8 +44,10 @@ export const unavailableRenderer: PdfRenderer = {
   open: () => Promise.resolve(),
 };
 
-function fileNameFor(displayNumber: string, language: Language): string {
-  return `${displayNumber.replace(/[^A-Za-z0-9-]+/g, "_")}${language === "en" ? "" : `-${language}`}.pdf`;
+/** `QTN_2030-31_001.pdf`, `-mr` for Marathi, `-cancelled` once cancelled (the PDF then carries the stamp). */
+export function fileNameFor(displayNumber: string, language: Language, cancelled = false): string {
+  const base = displayNumber.replace(/[^A-Za-z0-9-]+/g, "_");
+  return `${base}${language === "en" ? "" : `-${language}`}${cancelled ? "-cancelled" : ""}.pdf`;
 }
 
 async function loadIssued(deps: DocumentDeps, id: string): Promise<CommercialDocument> {
@@ -48,13 +68,13 @@ export async function pdfPayload(deps: DocumentDeps, id: string, language: Langu
   return payloadOf(await loadIssued(deps, id), language);
 }
 
-/** Renders after the read transaction has finished. The logo comes from the stored issuer snapshot (Marathi logo on Marathi PDFs when one was captured). */
-export async function generatePdf(deps: DocumentDeps, renderer: PdfRenderer, id: string, language: Language): Promise<string> {
+/** Renders after the read transaction has finished. Logos, sizes and bank choice come from the stored issuer snapshot. */
+export async function generatePdf(deps: DocumentDeps, renderer: PdfRenderer, id: string, language: Language): Promise<RenderedPdf> {
   const document = await loadIssued(deps, id);
   const payload = payloadOf(document, language);
   return renderer.render({
-    fileName: fileNameFor(payload.number, language),
+    fileName: fileNameFor(payload.number, language, document.status === "CANCELLED"),
     data: JSON.stringify(payload),
-    logo: document.version.issuerSnapshot ? issuerLogo(document.version.issuerSnapshot, language) : null,
+    logos: document.version.issuerSnapshot ? issuerLogos(document.version.issuerSnapshot, language) : [],
   });
 }

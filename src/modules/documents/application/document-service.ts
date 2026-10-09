@@ -17,7 +17,8 @@ import { convertDocument, convertibleLines } from "./conversion";
 import { draftDefaults, lineFromProduct, previewDraft, writeDraft, type DraftPreview } from "./drafts";
 import { cancelDocument, deleteDraft, finalizeDocument, moveToTrash, restoreFromTrash } from "./lifecycle";
 import { numbering, updateNumbering, type NumberingRow, type NumberingUpdate } from "./numbering";
-import { generatePdf, pdfPayload, unavailableRenderer, type PdfRenderer } from "./pdf";
+import { AppError } from "@/core/errors";
+import { generatePdf, pdfPayload, unavailableRenderer, type PdfRenderer, type RenderedPdf } from "./pdf";
 
 /**
  * The one entry point for commercial documents (UI today, a copilot later).
@@ -42,8 +43,12 @@ export interface DocumentService {
   numbering(): Promise<NumberingRow[]>;
   updateNumbering(update: NumberingUpdate): Promise<NumberingRow>;
   pdfPayload(id: string, language: Language): Promise<PdfPayload>;
-  generatePdf(id: string, language: Language): Promise<string>;
+  /** Renders the PDF and copies it into the linked customer's folder for its document type. */
+  generatePdf(id: string, language: Language): Promise<RenderedPdf>;
   openPdf(path: string): Promise<void>;
+  /** Creates the customer's document folder. Null outside the desktop app. */
+  provisionCustomerFolder(customerId: string): Promise<string | null>;
+  openCustomerFolder(customerId: string): Promise<void>;
 }
 
 export function createDocumentService(
@@ -89,5 +94,12 @@ export function createDocumentService(
     pdfPayload: (id, language) => pdfPayload(deps, id, language),
     generatePdf: (id, language) => generatePdf(deps, renderer, id, language),
     openPdf: (path) => renderer.open(path),
+    provisionCustomerFolder: async (customerId) => (renderer.provisionCustomerFolder ? renderer.provisionCustomerFolder(customerId) : null),
+    openCustomerFolder: async (customerId) => {
+      if (!renderer.openCustomerFolder) {
+        throw new AppError("PLATFORM_UNAVAILABLE", "errors.platformUnavailable", { detail: "No file manager outside the desktop app." });
+      }
+      await renderer.openCustomerFolder(customerId);
+    },
   };
 }
