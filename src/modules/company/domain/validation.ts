@@ -15,7 +15,7 @@ import {
   type GstStateCode,
 } from "@/core/india";
 import { inspectLogo } from "./logo";
-import type { AddressInput, BankInput, CompanyInput, DocumentText, NormalizedCompany, PostalAddress } from "./model";
+import { DOCUMENT_TYPES, type AddressInput, type BankInput, type CompanyInput, type NormalizedCompany, type PostalAddress, type SharedDocumentText, type TermsByType } from "./model";
 
 export const COMPANY_VALIDATION_CODES = [
   "required",
@@ -81,6 +81,7 @@ export function parseCompanyInput(input: CompanyInput): NormalizedCompany {
   const legalName = clipped(input.legalName, 200, "legalName", true) ?? "";
   const tradeName = clipped(input.tradeName, 200, "tradeName");
   const tagline = clipped(input.tagline, 200, "tagline");
+  const signatureName = clipped(input.signatureName, 200, "signatureName");
   const signatoryName = clipped(input.signatoryName, 200, "signatoryName");
   const signatoryDesignation = clipped(input.signatoryDesignation, 200, "signatoryDesignation");
 
@@ -166,8 +167,10 @@ export function parseCompanyInput(input: CompanyInput): NormalizedCompany {
   const logo = logoOf(input.logo, "logo");
   const logoMr = logoOf(input.logoMr, "logoMr");
 
-  const documentText: DocumentText = {
-    terms: clipped(input.terms, 8000, "terms"),
+  const termsByType = Object.fromEntries(
+    DOCUMENT_TYPES.map((type) => [type, clipped(input.termsByType[type], 8000, `termsByType.${type}`)]),
+  ) as TermsByType<string | null>;
+  const documentText: SharedDocumentText = {
     declaration: clipped(input.declaration, 8000, "declaration"),
     notes: clipped(input.notes, 8000, "notes"),
     jurisdiction: clipped(input.jurisdiction, 200, "jurisdiction"),
@@ -187,6 +190,8 @@ export function parseCompanyInput(input: CompanyInput): NormalizedCompany {
     udyamNumber: udyam !== null && isUdyam(udyam) ? udyam : null,
     stateCode,
     tagline,
+    showLegalName: input.showLegalName,
+    signatureName,
     signatoryName,
     signatoryDesignation,
     logo,
@@ -199,5 +204,6 @@ export function parseCompanyInput(input: CompanyInput): NormalizedCompany {
     email: emailRaw === "" ? null : emailRaw,
     bankAccount,
     documentText,
+    termsByType,
   };
 }

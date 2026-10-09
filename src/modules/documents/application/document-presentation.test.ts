@@ -2,12 +2,14 @@ import { describe, expect, it } from "vitest";
 import { gstinChecksum } from "@/core/india";
 import { createUlid } from "@/core/ids";
 import { resources } from "@/i18n";
-import { createCompanyService, emptyCompanyInput, type CompanyInput } from "@/modules/company";
+import { createCompanyService, emptyCompanyInput, type CompanyInput, type IssuerSnapshot, termsForEveryType } from "@/modules/company";
 import { createCustomerService, emptyCustomerInput } from "@/modules/customers";
 import { createProductService, emptyProductInput } from "@/modules/products";
 import { createMigratedDatabase } from "@/test/database";
 import type { DocumentType } from "../domain/model";
 import { joinedAddress } from "../domain/pdf-payload";
+import { issuerHeader, signatureCompanyName } from "../domain/presentation";
+import { versionToInput } from "../domain/text";
 import type { PdfRenderRequest } from "./pdf";
 import { createDocumentService } from "./document-service";
 
@@ -32,7 +34,7 @@ const companyInput = (over: Partial<CompanyInput> = {}): CompanyInput => ({
   stateCode: "27",
   signatoryName: "Sample Signatory",
   signatoryDesignation: "Director",
-  terms: "1. Synthetic term.",
+  termsByType: termsForEveryType("1. Synthetic term."),
   jurisdiction: "Pune",
   registeredAddress: { line1: "Office 1, Synthetic Tower", line2: "", line3: "", city: "Pune", state: "Maharashtra", stateCode: "27", pincode: "411001" },
   plantAddress: { line1: "Plot 7, Synthetic MIDC", line2: "", line3: "", city: "Chakan", state: "Maharashtra", stateCode: "27", pincode: "410501" },
@@ -80,7 +82,7 @@ async function setup(company: Partial<CompanyInput> = {}) {
     return documents.finalize(draft.id);
   }
 
-  return { db, companies, documents, finalized, rendered, intraId: intra.id, interId: inter.id };
+  return { db, companies, documents, finalized, rendered, intraId: intra.id, interId: inter.id, productId: product.id };
 }
 
 describe("issuer address on documents", () => {
@@ -147,15 +149,56 @@ describe("issuer address on documents", () => {
 });
 
 describe("display name and logos", () => {
-  it("heads documents with the display name and adds the legal name only on tax invoices", async () => {
+  it("heads every document type with the display name and prints the legal name line when enabled", async () => {
     const s = await setup();
-    const quote = await s.documents.pdfPayload((await s.finalized("QUOTATION", s.intraId)).id, "en");
-    expect(quote.issuer).toMatchObject({ name: "Sample Machines", tradeName: null, legalName: null });
-    expect(quote.signatory.forCompany).toBe("For Sample Machines");
+    for (const type of ["QUOTATION", "PROFORMA_INVOICE", "TAX_INVOICE"] as const) {
+      const payload = await s.documents.pdfPayload((await s.finalized(type, s.intraId)).id, "en");
+      expect(payload.issuer).toMatchObject({ name: "Sample Machines", tradeName: null, legalName: "Sample Industries Private Limited" });
+      expect(payload.signatory.forCompany).toBe("For Sample Industries Private Limited");
+    }
+  });
 
-    const invoice = await s.documents.pdfPayload((await s.finalized("TAX_INVOICE", s.intraId)).id, "en");
-    expect(invoice.issuer).toMatchObject({ name: "Sample Machines", legalName: "Sample Industries Private Limited" });
-    expect(invoice.signatory.forCompany).toBe("For Sample Industries Private Limited");
+  it("leaves the legal name out when disabled, and still prints the display name, GSTIN and PAN", async () => {
+    const s = await setup({ showLegalName: false });
+    for (const type of ["QUOTATION", "PROFORMA_INVOICE", "TAX_INVOICE"] as const) {
+      const id = (await s.finalized(type, s.intraId)).id;
+      for (const language of ["en", "mr"] as const) {
+        const payload = await s.documents.pdfPayload(id, language);
+        expect(payload.issuer).toMatchObject({ name: "Sample Machines", legalName: null });
+        expect(JSON.stringify(payload)).not.toContain("Sample Industries Private Limited");
+        expect(payload.issuer.lines.join("\n")).toContain(COMPANY_GSTIN);
+        expect(payload.issuer.lines.join("\n")).toContain(COMPANY_PAN);
+      }
+    }
+    const stored = await s.companies.current();
+    expect(stored).toMatchObject({ legalName: "Sample Industries Private Limited", showLegalName: false });
+  });
+
+  it("keeps the legal-name choice a document was finalized with", async () => {
+    const s = await setup();
+    const quote = await s.finalized("QUOTATION", s.intraId);
+    const before = await s.documents.pdfPayload(quote.id, "en");
+    await s.companies.save(companyInput({ showLegalName: false }));
+    expect(await s.documents.pdfPayload(quote.id, "en")).toEqual(before);
+    expect(before.issuer.legalName).toBe("Sample Industries Private Limited");
+    const later = await s.documents.pdfPayload((await s.finalized("QUOTATION", s.intraId)).id, "en");
+    expect(later.issuer.legalName).toBeNull();
+  });
+
+  it("renders older snapshots without the setting as they were issued: legal name on tax invoices only", async () => {
+    const s = await setup();
+    const quote = await s.finalized("QUOTATION", s.intraId);
+    const snapshot = quote.version.issuerSnapshot;
+    if (!snapshot) throw new Error("snapshot missing");
+    const legacy: IssuerSnapshot = { ...snapshot };
+    delete legacy.showLegalName;
+    delete legacy.signatureName;
+    const quoteHeader = issuerHeader(legacy, "QUOTATION");
+    expect(quoteHeader).toEqual({ name: "Sample Machines", tradeName: null, legalName: null });
+    expect(signatureCompanyName(legacy, quoteHeader)).toBe("Sample Machines");
+    const invoiceHeader = issuerHeader(legacy, "TAX_INVOICE");
+    expect(invoiceHeader.legalName).toBe("Sample Industries Private Limited");
+    expect(signatureCompanyName(legacy, invoiceHeader)).toBe("Sample Industries Private Limited");
   });
 
   it("uses the legal name when there is no display name", async () => {
@@ -285,9 +328,117 @@ describe("issuer address and contact lines", () => {
   });
 
   it("leaves out the terms page data when a document has no terms", async () => {
-    const s = await setup({ terms: "" });
+    const s = await setup({ termsByType: termsForEveryType("") });
     const payload = await s.documents.pdfPayload((await s.finalized("QUOTATION", s.intraId)).id, "en");
     expect(payload.terms).toBeNull();
   });
 });
 
+describe("signature block", () => {
+  it("prints the configured name after For and a different authorized signatory, in English and Marathi", async () => {
+    const s = await setup({ signatureName: "Sample Machines Works", signatoryName: "R. Sample", signatoryDesignation: "Partner" });
+    for (const type of ["QUOTATION", "PROFORMA_INVOICE", "TAX_INVOICE"] as const) {
+      const id = (await s.finalized(type, s.intraId)).id;
+      const english = await s.documents.pdfPayload(id, "en");
+      expect(english.signatory).toEqual({ forCompany: "For Sample Machines Works", name: "R. Sample", designation: "Partner", label: EN.signatory });
+      const marathi = await s.documents.pdfPayload(id, "mr");
+      expect(marathi.signatory).toEqual({ forCompany: "Sample Machines Works करिता", name: "R. Sample", designation: "Partner", label: MR.signatory });
+    }
+  });
+
+  it("falls back to the printed company name and leaves out an empty signatory", async () => {
+    const shown = await setup({ signatureName: "", signatoryName: "", signatoryDesignation: "" });
+    const withLegal = await shown.documents.pdfPayload((await shown.finalized("QUOTATION", shown.intraId)).id, "en");
+    expect(withLegal.signatory).toEqual({ forCompany: "For Sample Industries Private Limited", name: null, designation: null, label: EN.signatory });
+
+    const hidden = await setup({ signatureName: "  ", showLegalName: false, signatoryName: "" });
+    const withoutLegal = await hidden.documents.pdfPayload((await hidden.finalized("TAX_INVOICE", hidden.intraId)).id, "mr");
+    expect(withoutLegal.signatory.forCompany).toBe("Sample Machines करिता");
+    expect(withoutLegal.signatory.name).toBeNull();
+    expect(JSON.stringify(withoutLegal.signatory)).not.toContain("undefined");
+  });
+
+  it("keeps both names a document was finalized with after the settings change", async () => {
+    const s = await setup({ signatureName: "Sample Machines Works", signatoryName: "R. Sample" });
+    const invoice = await s.finalized("TAX_INVOICE", s.intraId);
+    const before = await s.documents.pdfPayload(invoice.id, "en");
+    await s.companies.save(companyInput({ signatureName: "Another Name", signatoryName: "Another Person" }));
+    expect(await s.documents.pdfPayload(invoice.id, "en")).toEqual(before);
+    expect(invoice.version.issuerSnapshot).toMatchObject({ signatureName: "Sample Machines Works", signatoryName: "R. Sample" });
+    const reopened = await s.companies.current();
+    expect(reopened).toMatchObject({ signatureName: "Another Name", signatoryName: "Another Person" });
+  });
+});
+
+describe("terms and conditions per document type", () => {
+  const perType = {
+    QUOTATION: "1. Quotation valid for 30 days.\n2. Prices ex-works.",
+    PROFORMA_INVOICE: "1. 50% advance with order.",
+    TAX_INVOICE: "1. Payment within 15 days.\n\nInterest at 18% after the due date.",
+  };
+
+  it("gives each new document its own type's terms, and one type's edit leaves the others alone", async () => {
+    const s = await setup({ termsByType: perType });
+    expect((await s.documents.newDraft("QUOTATION")).terms).toBe(perType.QUOTATION);
+    expect((await s.documents.newDraft("PROFORMA_INVOICE")).terms).toBe(perType.PROFORMA_INVOICE);
+    expect((await s.documents.newDraft("TAX_INVOICE")).terms).toBe(perType.TAX_INVOICE);
+
+    await s.companies.save(companyInput({ termsByType: { ...perType, PROFORMA_INVOICE: "1. Full advance." } }));
+    expect((await s.companies.current())?.termsByType).toEqual({ ...perType, PROFORMA_INVOICE: "1. Full advance." });
+    expect((await s.documents.newDraft("QUOTATION")).terms).toBe(perType.QUOTATION);
+    expect((await s.documents.newDraft("TAX_INVOICE")).terms).toBe(perType.TAX_INVOICE);
+  });
+
+  it("lets a draft change or clear its terms without touching the defaults, and keeps an empty draft empty", async () => {
+    const s = await setup({ termsByType: perType });
+    const base = await s.documents.newDraft("TAX_INVOICE");
+    const draft = await s.documents.createDraft("TAX_INVOICE", { ...base, customerId: s.intraId, terms: "Only for this invoice" });
+    expect(draft.version.terms).toBe("Only for this invoice");
+    expect((await s.companies.current())?.termsByType.TAX_INVOICE).toBe(perType.TAX_INVOICE);
+
+    const cleared = await s.documents.updateDraft(draft.id, { ...versionToInput(draft.customerId, draft.version), terms: "" });
+    expect(cleared.version.terms).toBeNull();
+    const reopened = await s.documents.get(draft.id);
+    expect(versionToInput(reopened.customerId, reopened.version).terms).toBe("");
+    const saved = await s.documents.updateDraft(draft.id, versionToInput(reopened.customerId, reopened.version));
+    expect(saved.version.terms).toBeNull();
+
+    await s.companies.save(companyInput({ termsByType: { ...perType, TAX_INVOICE: "Changed default" } }));
+    expect((await s.documents.get(draft.id)).version.terms).toBeNull();
+  });
+
+  it("gives a converted draft the target type's defaults, not the source's terms", async () => {
+    const s = await setup({ termsByType: perType });
+    const base = await s.documents.newDraft("QUOTATION");
+    const line = await s.documents.lineFromProduct(s.productId);
+    const quoteDraft = await s.documents.createDraft("QUOTATION", { ...base, customerId: s.intraId, terms: "Edited quotation terms", lines: [line] });
+    const quote = await s.documents.finalize(quoteDraft.id);
+    expect(quote.version.terms).toBe("Edited quotation terms");
+    const [quoteLine] = quote.version.lines;
+    if (!quoteLine) throw new Error("line missing");
+    const proforma = await s.documents.convert(quote.id, [{ sourceLineId: quoteLine.id, quantityMilli: quoteLine.quantityMilli }]);
+    expect(proforma.version.terms).toBe(perType.PROFORMA_INVOICE);
+
+    const issuedProforma = await s.documents.finalize(proforma.id);
+    const [proformaLine] = issuedProforma.version.lines;
+    if (!proformaLine) throw new Error("line missing");
+    await s.companies.save(companyInput({ termsByType: { ...perType, TAX_INVOICE: "" } }));
+    const invoice = await s.documents.convert(issuedProforma.id, [{ sourceLineId: proformaLine.id, quantityMilli: proformaLine.quantityMilli }]);
+    expect(invoice.version.terms).toBeNull();
+  });
+
+  it("freezes the printed terms on finalize, per type, in English and Marathi", async () => {
+    const s = await setup({ termsByType: perType });
+    const invoice = await s.finalized("TAX_INVOICE", s.intraId);
+    expect(invoice.version.terms).toBe(perType.TAX_INVOICE);
+    expect(invoice.version.issuerSnapshot?.terms).toBe(perType.TAX_INVOICE);
+    const english = await s.documents.pdfPayload(invoice.id, "en");
+    const marathi = await s.documents.pdfPayload(invoice.id, "mr");
+    expect(english.terms).toEqual({ title: EN.terms, text: perType.TAX_INVOICE });
+    expect(marathi.terms).toEqual({ title: MR.terms, text: perType.TAX_INVOICE });
+
+    await s.companies.save(companyInput({ termsByType: termsForEveryType("Replaced everywhere") }));
+    expect((await s.documents.get(invoice.id)).version).toEqual(invoice.version);
+    expect(await s.documents.pdfPayload(invoice.id, "en")).toEqual(english);
+  });
+});

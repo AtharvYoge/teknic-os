@@ -444,6 +444,20 @@ from the template. A future document designer produces and stores a `DocumentPre
 must not add code, calculations or live reads to the template. The same finalized version and presentation always
 give the same payload and PDF (tested).
 
+**Identity and signature.** The display name (trade name, else legal name) is always the heading. When the
+snapshot's `showLegalName` is true the legal name is printed as a smaller line under a different display name,
+on every document type; when false it is not printed anywhere on the document. Older snapshots without the field
+follow `DEFAULT_PRESENTATION` (tax invoices only). GSTIN, PAN and Udyam are printed either way. "For …" uses the
+snapshot's `signatureName`, else the legal name when it is printed, else the display name
+(`signatureCompanyName`). The signatory name under the signature comes from `signatoryName`; when it is empty
+only the "Authorised signatory" label is printed.
+
+**Terms per document type.** Each type has its own default terms in `company_document_defaults`. A new draft
+copies its type's terms once; editing the defaults later never changes existing drafts, and an emptied draft stays
+empty. A converted draft (quotation → proforma, proforma → tax invoice) takes the **target type's current
+default terms**, not the source's terms; declaration, notes and jurisdiction carry over from the source. The
+finalized version keeps the terms it was issued with.
+
 **Layout rules.** The issuer address prints as one line: the stored address lines are split on line breaks,
 trimmed and joined with commas (`joinedAddress`), and Typst wraps it. Phones (up to two, de-duplicated) and the
 e-mail go on the next line. The customer address is printed as stored. Terms and conditions are a separate

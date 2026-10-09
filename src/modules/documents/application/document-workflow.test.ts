@@ -9,7 +9,7 @@ import { gstinChecksum } from "@/core/india";
 import { createUlid } from "@/core/ids";
 import { calculateDocument, type DocumentCalculationResult } from "@/core/money";
 import { recordAudit, type NewAuditRecord } from "@/modules/audit";
-import { createCompanyService, emptyCompanyInput, type CompanyService } from "@/modules/company";
+import { createCompanyService, emptyCompanyInput, type CompanyService, termsForEveryType } from "@/modules/company";
 import { createCustomerService, emptyCustomerInput, type CustomerService } from "@/modules/customers";
 import { createProductService, emptyProductInput, type ProductService } from "@/modules/products";
 import { migrationSql } from "@/test/database";
@@ -190,7 +190,7 @@ describe("complete document workflow", () => {
         signatoryDesignation: "Director",
         logo: { mediaType: "image/png", dataBase64: PNG },
         registeredAddress: address,
-        terms: "Synthetic terms",
+        termsByType: termsForEveryType("Synthetic terms"),
         declaration: "Synthetic declaration",
         jurisdiction: "Sample City",
       });
@@ -385,7 +385,7 @@ describe("complete document workflow", () => {
         stateCode: "27",
         signatoryName: "Other Signatory",
         logo: null,
-        terms: "Replacement terms",
+        termsByType: termsForEveryType("Replacement terms"),
         registeredAddress: { ...address, line1: "Other Plot" },
       });
       await office.customers.update(customer.id, {
@@ -429,7 +429,7 @@ describe("complete document workflow", () => {
         gstRateBp: 1800,
         approvedPricePaise: 85_000_000,
       });
-      expect(pi.version.terms).toBe("Revised synthetic terms");
+      expect(pi.version.terms).toBe("Replacement terms");
       expect(pi.version.advances).toHaveLength(1);
       expect(pi.version.issuerSnapshot).toBeNull();
       expect((await office.documents.get(finalized.id)).version).toEqual(finalized.version);

@@ -11,10 +11,12 @@ import { asLanguage, companyStateName } from "@/i18n";
 import { MAX_LOGO_BYTES, type CompanyLogo, type LogoMediaType } from "../domain/logo";
 import {
   ADDRESS_KINDS,
+  DOCUMENT_TYPES,
   emptyCompanyInput,
   profileToInput,
   type AddressInput,
   type CompanyInput,
+  type DocumentType,
 } from "../domain/model";
 import { CompanyValidationError, type CompanyValidationCode, type FieldError } from "../domain/validation";
 
@@ -125,6 +127,7 @@ export function CompanyPage() {
   const [logoMrProblem, setLogoMrProblem] = useState<CompanyValidationCode | null>(null);
   const [pending, setPending] = useState(false);
   const [saved, setSaved] = useState(false);
+  const [termsType, setTermsType] = useState<DocumentType>("QUOTATION");
 
   useEffect(() => {
     let cancelled = false;
@@ -304,6 +307,20 @@ export function CompanyPage() {
                 {t("company.fields.tradeNameHint")}
               </p>
             </Field>
+            <div className="col-span-2">
+              <label className="flex items-center gap-2 text-zinc-800">
+                <input
+                  type="checkbox"
+                  checked={input.showLegalName}
+                  onChange={(event) => { patch({ showLegalName: event.target.checked }); }}
+                  aria-describedby={`${formId}-show-legal-hint`}
+                />
+                {t("company.fields.showLegalName")}
+              </label>
+              <p id={`${formId}-show-legal-hint`} className="mt-1 text-zinc-500">
+                {t("company.fields.showLegalNameHint")}
+              </p>
+            </div>
             <Field id={`${formId}-tagline`} label={t("company.fields.tagline")} error={errorAt("tagline")} className="col-span-2">
               <input id={`${formId}-tagline`} value={input.tagline} onChange={(event) => { patch({ tagline: event.target.value }); }} className={controlClass(false)} />
             </Field>
@@ -415,9 +432,40 @@ export function CompanyPage() {
 
         <Panel title={t("company.sections.documents")} description={t("company.sections.documentsHelp")}>
           <div className="grid grid-cols-2 gap-3">
-            <Field id={`${formId}-terms`} label={t("company.fields.terms")} error={errorAt("terms")} className="col-span-2">
-              <textarea id={`${formId}-terms`} value={input.terms} onChange={(event) => { patch({ terms: event.target.value }); }} className="min-h-24 w-full rounded border border-zinc-300 px-2 py-1.5" />
-            </Field>
+            <div className="col-span-2">
+              <div role="tablist" aria-label={t("company.fields.termsTabs")} className="mb-2 flex gap-1 border-b border-zinc-200">
+                {DOCUMENT_TYPES.map((type) => (
+                  <button
+                    key={type}
+                    type="button"
+                    role="tab"
+                    id={`${formId}-terms-tab-${type}`}
+                    aria-selected={termsType === type}
+                    aria-controls={`${formId}-terms-panel`}
+                    onClick={() => { setTermsType(type); }}
+                    className={`-mb-px rounded-t border px-3 py-1.5 text-[13px] ${
+                      termsType === type ? "border-zinc-200 border-b-white bg-white font-medium text-zinc-900" : "border-transparent text-zinc-600"
+                    } ${errorAt(`termsByType.${type}`) ? "text-red-700" : ""}`}
+                  >
+                    {t(`company.termsTabs.${type}`)}
+                  </button>
+                ))}
+              </div>
+              <div role="tabpanel" id={`${formId}-terms-panel`} aria-labelledby={`${formId}-terms-tab-${termsType}`}>
+                <Field id={`${formId}-terms`} label={t(`company.termsFor.${termsType}`)} error={errorAt(`termsByType.${termsType}`)}>
+                  <textarea
+                    id={`${formId}-terms`}
+                    value={input.termsByType[termsType]}
+                    onChange={(event) => { patch({ termsByType: { ...input.termsByType, [termsType]: event.target.value } }); }}
+                    aria-describedby={`${formId}-terms-hint`}
+                    className="min-h-32 w-full rounded border border-zinc-300 px-2 py-1.5"
+                  />
+                  <p id={`${formId}-terms-hint`} className="mt-1 text-zinc-500">
+                    {t("company.fields.termsHint")}
+                  </p>
+                </Field>
+              </div>
+            </div>
             <Field id={`${formId}-declaration`} label={t("company.fields.declaration")} error={errorAt("declaration")} className="col-span-2">
               <textarea id={`${formId}-declaration`} value={input.declaration} onChange={(event) => { patch({ declaration: event.target.value }); }} className="min-h-20 w-full rounded border border-zinc-300 px-2 py-1.5" />
             </Field>
@@ -427,8 +475,34 @@ export function CompanyPage() {
             <Field id={`${formId}-notes`} label={t("company.fields.notes")} error={errorAt("notes")}>
               <input id={`${formId}-notes`} value={input.notes} onChange={(event) => { patch({ notes: event.target.value }); }} className={controlClass(false)} />
             </Field>
+          </div>
+        </Panel>
+
+        <Panel title={t("company.sections.signature")} description={t("company.sections.signatureHelp")}>
+          <div className="grid grid-cols-2 gap-3">
+            <Field id={`${formId}-signature-name`} label={t("company.fields.signatureName")} error={errorAt("signatureName")} className="col-span-2">
+              <input
+                id={`${formId}-signature-name`}
+                value={input.signatureName}
+                onChange={(event) => { patch({ signatureName: event.target.value }); }}
+                aria-describedby={`${formId}-signature-name-hint`}
+                className={controlClass(Boolean(errorAt("signatureName")))}
+              />
+              <p id={`${formId}-signature-name-hint`} className="mt-1 text-zinc-500">
+                {t("company.fields.signatureNameHint")}
+              </p>
+            </Field>
             <Field id={`${formId}-signatory`} label={t("company.fields.signatoryName")} error={errorAt("signatoryName")}>
-              <input id={`${formId}-signatory`} value={input.signatoryName} onChange={(event) => { patch({ signatoryName: event.target.value }); }} className={controlClass(false)} />
+              <input
+                id={`${formId}-signatory`}
+                value={input.signatoryName}
+                onChange={(event) => { patch({ signatoryName: event.target.value }); }}
+                aria-describedby={`${formId}-signatory-hint`}
+                className={controlClass(Boolean(errorAt("signatoryName")))}
+              />
+              <p id={`${formId}-signatory-hint`} className="mt-1 text-zinc-500">
+                {t("company.fields.signatoryNameHint")}
+              </p>
             </Field>
             <Field id={`${formId}-designation`} label={t("company.fields.signatoryDesignation")} error={errorAt("signatoryDesignation")}>
               <input id={`${formId}-designation`} value={input.signatoryDesignation} onChange={(event) => { patch({ signatoryDesignation: event.target.value }); }} className={controlClass(false)} />

@@ -24,6 +24,8 @@ const companyRow = z.object({
   udyam_number: column.text().nullable(),
   state_code: column.text().nullable(),
   tagline: column.text().nullable(),
+  show_legal_name: column.boolean(),
+  signature_name: column.text().nullable(),
   signatory_name: column.text().nullable(),
   signatory_designation: column.text().nullable(),
   logo_media_type: column.text().nullable(),
@@ -131,7 +133,7 @@ function logoOf(mediaType: string | null, data: string | null): CompanyProfile["
 }
 
 const COMPANY_COLUMNS = `id, legal_name, trade_name, gstin, pan, udyam_number, state_code, tagline,
-  signatory_name, signatory_designation, logo_media_type, logo_data, logo_mr_media_type, logo_mr_data,
+  show_legal_name, signature_name, signatory_name, signatory_designation, logo_media_type, logo_data, logo_mr_media_type, logo_mr_data,
   default_address_kind, created_at, updated_at`;
 
 export function createCompanyRepository(db: SqlExecutor): CompanyRepository {
@@ -187,7 +189,8 @@ export function createCompanyRepository(db: SqlExecutor): CompanyRepository {
       };
 
       const phones = contacts.filter((item) => item.kind === "PHONE").map((item) => item.value);
-      const text = defaults.find((item) => item.document_type === DISPLAYED_DOCUMENT_TYPE);
+      const textOf = (type: DocumentType) => defaults.find((item) => item.document_type === type);
+      const text = textOf(DISPLAYED_DOCUMENT_TYPE) ?? defaults[0];
       const bank = banks.find((item) => item.is_default) ?? banks[0] ?? null;
       const media = row.logo_media_type;
 
@@ -200,6 +203,8 @@ export function createCompanyRepository(db: SqlExecutor): CompanyRepository {
         udyamNumber: row.udyam_number,
         stateCode: optionalStateCode(row.state_code),
         tagline: row.tagline,
+        showLegalName: row.show_legal_name,
+        signatureName: row.signature_name,
         signatoryName: row.signatory_name,
         signatoryDesignation: row.signatory_designation,
         logo: logoOf(media, row.logo_data),
@@ -220,10 +225,14 @@ export function createCompanyRepository(db: SqlExecutor): CompanyRepository {
             }
           : null,
         documentText: {
-          terms: text?.terms ?? null,
           declaration: text?.declaration ?? null,
           notes: text?.notes ?? null,
           jurisdiction: text?.jurisdiction ?? null,
+        },
+        termsByType: {
+          QUOTATION: textOf("QUOTATION")?.terms ?? null,
+          PROFORMA_INVOICE: textOf("PROFORMA_INVOICE")?.terms ?? null,
+          TAX_INVOICE: textOf("TAX_INVOICE")?.terms ?? null,
         },
         createdAt: row.created_at,
         updatedAt: row.updated_at,
@@ -234,9 +243,10 @@ export function createCompanyRepository(db: SqlExecutor): CompanyRepository {
       await db.execute(
         `INSERT INTO companies (
            id, legal_name, trade_name, gstin, pan, udyam_number, state_code, tagline,
+           show_legal_name, signature_name,
            signatory_name, signatory_designation, logo_media_type, logo_data, logo_mr_media_type, logo_mr_data,
            default_address_kind, is_current
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`,
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`,
         [
           id,
           company.legalName,
@@ -246,6 +256,8 @@ export function createCompanyRepository(db: SqlExecutor): CompanyRepository {
           company.udyamNumber,
           company.stateCode,
           company.tagline,
+          company.showLegalName ? 1 : 0,
+          company.signatureName,
           company.signatoryName,
           company.signatoryDesignation,
           company.logo?.mediaType ?? null,
@@ -261,7 +273,7 @@ export function createCompanyRepository(db: SqlExecutor): CompanyRepository {
       await db.execute(
         `UPDATE companies SET
            legal_name = ?, trade_name = ?, gstin = ?, pan = ?, udyam_number = ?, state_code = ?, tagline = ?,
-           signatory_name = ?, signatory_designation = ?, logo_media_type = ?, logo_data = ?,
+           show_legal_name = ?, signature_name = ?, signatory_name = ?, signatory_designation = ?, logo_media_type = ?, logo_data = ?,
            logo_mr_media_type = ?, logo_mr_data = ?, default_address_kind = ?,
            updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
          WHERE id = ? AND is_current = 1`,
@@ -273,6 +285,8 @@ export function createCompanyRepository(db: SqlExecutor): CompanyRepository {
           company.udyamNumber,
           company.stateCode,
           company.tagline,
+          company.showLegalName ? 1 : 0,
+          company.signatureName,
           company.signatoryName,
           company.signatoryDesignation,
           company.logo?.mediaType ?? null,

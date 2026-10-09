@@ -5,7 +5,7 @@ import { gstinChecksum } from "@/core/india";
 import { createUlid } from "@/core/ids";
 import { calculateDocument } from "@/core/money";
 import { recordAudit } from "@/modules/audit";
-import { createCompanyService, emptyCompanyInput } from "@/modules/company";
+import { createCompanyService, emptyCompanyInput, termsForEveryType } from "@/modules/company";
 import { createCustomerService, emptyCustomerInput } from "@/modules/customers";
 import { createProductService, emptyProductInput } from "@/modules/products";
 import { createMigratedDatabase } from "@/test/database";
@@ -52,7 +52,7 @@ async function setup(): Promise<Setup> {
     gstin: COMPANY_GSTIN,
     stateCode: "27",
     signatoryName: "Sample Signatory",
-    terms: "Synthetic terms",
+    termsByType: termsForEveryType("Synthetic terms"),
     jurisdiction: "Pune",
   });
   const inter = await customers.create({ ...emptyCustomerInput(), name: "Sample Customer", gstin: CUSTOMER_GSTIN_KA });
@@ -279,7 +279,7 @@ describe("snapshots", () => {
     const finalized = await s.documents.finalize(draft.id);
     const payload = await s.documents.pdfPayload(draft.id, "en");
 
-    await s.services.company.save({ ...emptyCompanyInput(), legalName: "Renamed Industries", gstin: COMPANY_GSTIN, stateCode: "27", terms: "New terms" });
+    await s.services.company.save({ ...emptyCompanyInput(), legalName: "Renamed Industries", gstin: COMPANY_GSTIN, stateCode: "27", termsByType: termsForEveryType("New terms") });
     await s.services.customers.update(s.interCustomerId, { ...emptyCustomerInput(), name: "Renamed Customer" });
     await s.services.products.update(s.productId, { ...emptyProductInput(), name: "Renamed Cutter", gstRate: "2800", price: "9,00,000" });
 

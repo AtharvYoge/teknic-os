@@ -79,4 +79,38 @@ describe("Company profile screen", () => {
     expect(screen.getByText("Enter a valid 15-character GSTIN.")).toBeInTheDocument();
     expect(await services.company.current()).toBeNull();
   });
+
+  it("edits terms per document type, the legal-name toggle and the signature names, and keeps them after reopening", async () => {
+    const { services } = await renderCompany();
+    const user = userEvent.setup();
+    await user.type(await screen.findByLabelText("Legal name"), "Sample Industries Private Limited");
+    await user.type(screen.getByLabelText("Display / trading name"), "Sample Machines");
+    const toggle = screen.getByRole("checkbox", { name: "Show legal name on documents" });
+    expect(toggle).toBeChecked();
+    await user.click(toggle);
+
+    const tabs = screen.getByRole("tablist", { name: "Document type" });
+    expect(within(tabs).getByRole("tab", { name: "Quotation" })).toHaveAttribute("aria-selected", "true");
+    await user.type(screen.getByLabelText("Quotation terms and conditions"), "Valid for 30 days.{Enter}Prices ex-works.");
+    await user.click(within(tabs).getByRole("tab", { name: "Proforma invoice" }));
+    await user.type(screen.getByLabelText("Proforma invoice terms and conditions"), "50% advance.");
+    await user.click(within(tabs).getByRole("tab", { name: "Tax invoice" }));
+    expect(screen.getByLabelText("Tax invoice terms and conditions")).toHaveValue("");
+    await user.click(within(tabs).getByRole("tab", { name: "Quotation" }));
+    expect(screen.getByLabelText("Quotation terms and conditions")).toHaveValue("Valid for 30 days.\nPrices ex-works.");
+
+    await user.type(screen.getByLabelText("Name shown after “For”"), "Sample Machines Works");
+    await user.type(screen.getByLabelText("Authorized signatory name"), "R. Sample");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByRole("status")).toHaveTextContent("Saved");
+
+    expect(await services.company.current()).toMatchObject({
+      legalName: "Sample Industries Private Limited",
+      showLegalName: false,
+      signatureName: "Sample Machines Works",
+      signatoryName: "R. Sample",
+      termsByType: { QUOTATION: "Valid for 30 days.\nPrices ex-works.", PROFORMA_INVOICE: "50% advance.", TAX_INVOICE: null },
+    });
+  });
 });
+

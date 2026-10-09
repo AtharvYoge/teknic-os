@@ -48,7 +48,11 @@ function detailsOf(company: NormalizedCompany, ulid: () => string): CompanyDetai
     phone2: company.phone2 ? { id: ulid(), value: company.phone2 } : null,
     email: company.email ? { id: ulid(), value: company.email } : null,
     bankAccount: company.bankAccount ? { id: ulid(), account: company.bankAccount } : null,
-    documentTexts: DOCUMENT_TYPES.map((documentType) => ({ id: ulid(), documentType, text: company.documentText })),
+    documentTexts: DOCUMENT_TYPES.map((documentType) => ({
+      id: ulid(),
+      documentType,
+      text: { ...company.documentText, terms: company.termsByType[documentType] },
+    })),
   };
 }
 

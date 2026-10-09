@@ -14,6 +14,7 @@ users; see `ARCHITECTURE.md` §7). Accessed by the application only through `Sql
 | `0005_documents.sql` | documents, versions, lines, advances, relations, numbering | 1 ✅ |
 | `0006_…` to `0009_…` | evidence, field review, users, identity and presentation (§6.6–6.9) | 1+ ✅ |
 | `0010_contacts_and_trash.sql` | second company phone, customer and document Trash (§6.10) | 12 ✅ |
+| `0011_document_identity.sql` | legal-name toggle and "For" name on companies (§6.11) | 12 ✅ |
 
 Migrations live in `src-tauri/migrations/` and are applied by the Rust host at startup. `schema_migrations` is created
 by the runner itself.
@@ -261,7 +262,25 @@ A customer can be deleted for good only while no document refers to it (the `doc
 also refuses) and no evidence link names it. Its addresses, contact and aliases cascade; audit rows stay. Issued
 documents are never deleted, so their numbers are never reused.
 
-### 6.11 Settings
+### 6.11 Document identity (migration 11)
+
+Migration 11 adds two columns to `companies`; nothing else changes.
+
+| Column | Notes |
+|---|---|
+| `show_legal_name` | `INTEGER NOT NULL DEFAULT 1`, 0 or 1. Whether documents print the legal name as a smaller line under a different display name. Existing companies get 1: tax invoices keep the legal name they printed before, and quotations and proforma invoices now show it too. |
+| `signature_name` | Name printed after "For" above the signature. NULL means the legal name when it is shown, otherwise the display name (the earlier behaviour). |
+
+`signatory_name` (migration 2) remains the person printed under the signature, set separately.
+
+Per-type terms need no migration: `company_document_defaults` already has one row per document type. The
+company screen now edits each type's `terms` separately; declaration, notes and jurisdiction are still shared and
+written to all three rows. Installations upgraded from schema 10 start with the same terms on every type, as before.
+
+Issuer snapshots gain optional `showLegalName` and `signatureName`. Snapshots without them render as they were
+issued (legal-name line on tax invoices only; "For" from the legal or display name).
+
+### 6.12 Settings
 
 `app_settings` (per installation: UI language, backup retention) vs typed company tables (per company). Both
 validated in code.

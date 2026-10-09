@@ -817,3 +817,92 @@ fn only_the_owner_moves_records_to_trash() {
         );
     }
 }
+
+#[test]
+fn schema_10_company_upgrades_to_identity_settings_and_staff_cannot_change_them() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("teknic.db");
+    let mut connection = open_connection(&path).unwrap();
+    connection.execute_batch("CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, checksum TEXT NOT NULL, applied_at TEXT NOT NULL)").unwrap();
+    for migration in &MIGRATIONS[..10] {
+        migrations::apply(&mut connection, migration, "2026-10-01T00:00:00.000Z").unwrap();
+    }
+    let company = nid(41);
+    connection
+        .execute_batch(&format!(
+            "INSERT INTO companies (id, legal_name, trade_name, signatory_name)
+               VALUES ('{company}', 'Sample Engineering Private Limited', 'Sample Engineering', 'A. Sample');
+             INSERT INTO company_document_defaults (id, company_id, document_type, terms) VALUES
+               ('{}', '{company}', 'QUOTATION', 'Shared terms'),
+               ('{}', '{company}', 'PROFORMA_INVOICE', 'Shared terms'),
+               ('{}', '{company}', 'TAX_INVOICE', 'Shared terms');",
+            nid(42),
+            nid(43),
+            nid(44)
+        ))
+        .unwrap();
+    migrations::apply(&mut connection, &MIGRATIONS[10], "2026-10-09T00:00:00.000Z").unwrap();
+
+    let (legal, show, signature, signatory): (String, i64, Option<String>, Option<String>) =
+        connection
+            .query_row(
+                "SELECT legal_name, show_legal_name, signature_name, signatory_name FROM companies",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            )
+            .unwrap();
+    assert_eq!(legal, "Sample Engineering Private Limited");
+    assert_eq!(show, 1);
+    assert_eq!(signature, None);
+    assert_eq!(signatory.as_deref(), Some("A. Sample"));
+    let terms: Vec<String> = connection
+        .prepare("SELECT terms FROM company_document_defaults ORDER BY document_type")
+        .unwrap()
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(terms, ["Shared terms", "Shared terms", "Shared terms"]);
+    assert!(connection
+        .execute("UPDATE companies SET show_legal_name = 2", [])
+        .is_err());
+    assert!(connection
+        .execute("UPDATE companies SET signature_name = '  '", [])
+        .is_err());
+    drop(connection);
+
+    let (_temp, _paths, database) = office();
+    let connection = open_connection(&database.path_for_auth().unwrap()).unwrap();
+    let _owner = owner(&database);
+    let staff = create_staff(
+        &connection,
+        at(1_700_000_300_000),
+        "Sample Staff",
+        "staff",
+        "staff-password",
+    )
+    .unwrap();
+    database
+        .sign_in(SignedInUser {
+            id: staff.id,
+            display_name: staff.display_name,
+            username: staff.username,
+            role: staff.role,
+            active: true,
+        })
+        .unwrap();
+    for sql in [
+        "UPDATE companies SET show_legal_name = 0 WHERE id = ?1",
+        "UPDATE companies SET signature_name = 'Other Name' WHERE id = ?1",
+        "UPDATE company_document_defaults SET terms = 'Staff terms' WHERE company_id = ?1",
+    ] {
+        assert!(
+            database
+                .execute(sql, &[json!(nid(41))])
+                .unwrap_err()
+                .to_string()
+                .contains("auth.forbidden"),
+            "staff ran {sql}"
+        );
+    }
+}

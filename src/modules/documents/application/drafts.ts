@@ -284,14 +284,17 @@ async function auditDraft(
   }
 }
 
-/** New-document defaults: today's business date in India and the company's terms, copied (not linked). */
-export async function draftDefaults(deps: DocumentDeps): Promise<DocumentDraftInput> {
+/**
+ * New-document defaults: today's business date in India and the company's text, copied (not
+ * linked). Terms are the defaults for `type`. Later edits to the defaults never reach this draft.
+ */
+export async function draftDefaults(deps: DocumentDeps, type: DocumentType): Promise<DocumentDraftInput> {
   const company = await deps.db.transaction((tx) => createCompanyRepository(tx).loadCurrent(), { label: "document.defaults" });
   const input = emptyDraftInput(businessDateOf(new Date(deps.clock.now())));
   const text = company?.documentText;
   return {
     ...input,
-    terms: text?.terms ?? "",
+    terms: company?.termsByType[type] ?? "",
     declaration: text?.declaration ?? "",
     notes: text?.notes ?? "",
     jurisdiction: text?.jurisdiction ?? "",

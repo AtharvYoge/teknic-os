@@ -4,7 +4,7 @@ import { column, selectRows } from "@/core/database";
 import { gstinChecksum } from "@/core/india";
 import { createUlid } from "@/core/ids";
 import { createMigratedDatabase } from "@/test/database";
-import { emptyCompanyInput, issuerSnapshotSchema, profileToInput, type CompanyInput } from "../domain/model";
+import { emptyCompanyInput, issuerSnapshotSchema, profileToInput, type CompanyInput, termsForEveryType } from "../domain/model";
 import { CompanyValidationError } from "../domain/validation";
 import { createCompanyService } from "./company-service";
 
@@ -48,7 +48,7 @@ describe("CompanyService", () => {
         gstin: SAMPLE_GSTIN,
         phone: "020-4000-0000",
         email: "accounts@example.com",
-        terms: "Payment in 30 days.",
+        termsByType: termsForEveryType("Payment in 30 days."),
         signatoryName: "A. Sample",
         registeredAddress: {
           line1: "Plot 1",
@@ -75,7 +75,7 @@ describe("CompanyService", () => {
     expect(saved.registeredAddress?.city).toBe("Pune");
     expect(saved.bankAccount?.ifsc).toBe(["SAMP", "0", "001234"].join(""));
     expect(saved.logo?.dataBase64).toBe(PNG);
-    expect(saved.documentText.terms).toBe("Payment in 30 days.");
+    expect(saved.termsByType).toEqual(termsForEveryType("Payment in 30 days."));
 
     const defaults = await selectRows(
       db,
@@ -94,9 +94,9 @@ describe("CompanyService", () => {
 
   it("keeps a captured snapshot stable after the profile changes", async () => {
     const { company } = setup();
-    await company.save(input({ legalName: "Sample Industries", terms: "Original terms" }));
+    await company.save(input({ legalName: "Sample Industries", termsByType: termsForEveryType("Original terms") }));
     const snapshot = await company.issuerSnapshot();
-    await company.save(input({ legalName: "Sample Industries Renamed", terms: "New terms" }));
+    await company.save(input({ legalName: "Sample Industries Renamed", termsByType: termsForEveryType("New terms") }));
 
     expect(snapshot?.legalName).toBe("Sample Industries");
     expect(snapshot?.terms).toBe("Original terms");
@@ -200,4 +200,66 @@ describe("CompanyService", () => {
     const cleared = await company.save({ ...profileToInput(reopened), phone: "", phone2: "" });
     expect(cleared).toMatchObject({ phone: null, phone2: null, email: "accounts@example.com" });
   });
+
+  it("loads a company saved before the identity settings with its shared terms on every type", async () => {
+    const { db, company } = setup();
+    const id = createUlid();
+    await db.execute("INSERT INTO companies (id, legal_name, trade_name, signatory_name) VALUES (?, 'Sample Industries', 'Sample Machines', 'A. Sample')", [id]);
+    for (const type of ["QUOTATION", "PROFORMA_INVOICE", "TAX_INVOICE"]) {
+      await db.execute("INSERT INTO company_document_defaults (id, company_id, document_type, terms, jurisdiction) VALUES (?, ?, ?, 'Shared terms', 'Pune')", [createUlid(), id, type]);
+    }
+    const loaded = await company.current();
+    expect(loaded).toMatchObject({
+      showLegalName: true,
+      signatureName: null,
+      signatoryName: "A. Sample",
+      termsByType: termsForEveryType("Shared terms"),
+      documentText: { jurisdiction: "Pune" },
+    });
+    if (!loaded) throw new Error("company missing");
+    expect(profileToInput(loaded)).toMatchObject({ showLegalName: true, signatureName: "", termsByType: termsForEveryType("Shared terms") });
+  });
+
+  it("stores each type's terms, the legal-name choice and the signature names separately, and audits them", async () => {
+    const { db, company } = setup();
+    const saved = await company.save(
+      input({
+        showLegalName: false,
+        signatureName: "Sample Machines Works",
+        signatoryName: "R. Sample",
+        termsByType: { QUOTATION: "Quotation terms", PROFORMA_INVOICE: "", TAX_INVOICE: "Invoice terms" },
+        jurisdiction: "Pune",
+      }),
+    );
+    expect(saved).toMatchObject({
+      showLegalName: false,
+      signatureName: "Sample Machines Works",
+      signatoryName: "R. Sample",
+      termsByType: { QUOTATION: "Quotation terms", PROFORMA_INVOICE: null, TAX_INVOICE: "Invoice terms" },
+    });
+    const rows = await selectRows(
+      db,
+      z.object({ document_type: column.text(), terms: column.text().nullable(), jurisdiction: column.text().nullable() }),
+      "SELECT document_type, terms, jurisdiction FROM company_document_defaults ORDER BY document_type",
+    );
+    expect(rows.map((row) => [row.document_type, row.terms, row.jurisdiction])).toEqual([
+      ["PROFORMA_INVOICE", null, "Pune"],
+      ["QUOTATION", "Quotation terms", "Pune"],
+      ["TAX_INVOICE", "Invoice terms", "Pune"],
+    ]);
+    const audit = await selectRows(db, auditRow, "SELECT action, entity_type, old_value, new_value, summary FROM audit_logs ORDER BY rowid");
+    expect(JSON.parse(audit.at(-1)?.new_value ?? "{}")).toMatchObject({ showLegalName: false, signatureName: "Sample Machines Works" });
+
+    await expect(company.save({ ...profileToInput(saved), signatureName: "x".repeat(201) })).rejects.toMatchObject({
+      fields: [{ path: "signatureName", code: "tooLong" }],
+    });
+    await expect(
+      company.save({ ...profileToInput(saved), termsByType: { ...profileToInput(saved).termsByType, TAX_INVOICE: "x".repeat(8001) } }),
+    ).rejects.toMatchObject({ fields: [{ path: "termsByType.TAX_INVOICE", code: "tooLong" }] });
+    expect((await company.current())?.termsByType.TAX_INVOICE).toBe("Invoice terms");
+
+    const snapshot = await company.issuerSnapshot();
+    expect(snapshot).toMatchObject({ showLegalName: false, signatureName: "Sample Machines Works", terms: "Quotation terms" });
+  });
 });
+

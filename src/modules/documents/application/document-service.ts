@@ -53,7 +53,7 @@ export function createDocumentService(
 ): DocumentService {
   const deps = defaultDocumentDeps(db, overrides);
   return {
-    newDraft: () => draftDefaults(deps),
+    newDraft: (type) => draftDefaults(deps, type),
     lineFromProduct: (productId) => lineFromProduct(deps, productId),
     preview: (input) => previewDraft(deps, input),
 

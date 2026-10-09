@@ -5,7 +5,7 @@ import { executeTool } from "@/core/copilot";
 import { gstinChecksum } from "@/core/india";
 import { createUlid } from "@/core/ids";
 import { listedUserSchema } from "@/core/platform/auth";
-import { emptyCompanyInput } from "@/modules/company";
+import { emptyCompanyInput, termsForEveryType } from "@/modules/company";
 import { createCopilotGateway } from "@/modules/copilot/application/gateway";
 import { emptyCustomerInput } from "@/modules/customers";
 import { emptyProductInput, productToInput } from "@/modules/products";
@@ -37,7 +37,7 @@ describe("local authorization", () => {
       gstin: gstin(["27", "SAMPL", "0000", "A", "1Z"]),
       stateCode: "27",
       signatoryName: "Sample Signatory",
-      terms: "Synthetic terms",
+      termsByType: termsForEveryType("Synthetic terms"),
       jurisdiction: "Pune",
     });
     const customer = await open.customers.create({

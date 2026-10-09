@@ -3,7 +3,7 @@ import { summarizeByHsn } from "@/core/money";
 import type { en } from "@/i18n/locales/en";
 import type { Language } from "@/i18n/languages";
 import type { CommercialDocument } from "./model";
-import { DEFAULT_PRESENTATION, issuerAddressKind, issuerHeader, issuerLogo, type DocumentPresentation } from "./presentation";
+import { DEFAULT_PRESENTATION, issuerAddressKind, issuerHeader, issuerLogo, signatureCompanyName, type DocumentPresentation } from "./presentation";
 
 /**
  * What the PDF template prints, as plain strings, built ONLY from a finalized version.
@@ -329,8 +329,8 @@ export function buildPdfPayload(
         }
       : null,
     signatory: {
-      forCompany: labels.forCompany.replace("{{name}}", header.legalName ?? header.name),
-      name: issuer.signatoryName,
+      forCompany: labels.forCompany.replace("{{name}}", signatureCompanyName(issuer, header)),
+      name: issuer.signatoryName?.trim() ? issuer.signatoryName.trim() : null,
       designation: issuer.signatoryDesignation,
       label: labels.signatory,
     },

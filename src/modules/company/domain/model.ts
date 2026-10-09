@@ -14,8 +14,18 @@ import { inspectLogo, type CompanyLogo, type LogoMediaType } from "./logo";
 export const DOCUMENT_TYPES = ["QUOTATION", "PROFORMA_INVOICE", "TAX_INVOICE"] as const;
 export type DocumentType = (typeof DOCUMENT_TYPES)[number];
 
-/** The screen edits one set of terms and writes it to every document type. Quotation is what it shows. */
+/**
+ * Declaration, notes and jurisdiction are shared by every document type; the screen edits them once
+ * and they are written to each type's row. Quotation's row is the one they are read back from.
+ */
 export const DISPLAYED_DOCUMENT_TYPE: DocumentType = "QUOTATION";
+
+/** Default terms and conditions, one set per document type. */
+export type TermsByType<T> = Record<DocumentType, T>;
+
+export function termsForEveryType<T>(value: T): TermsByType<T> {
+  return { QUOTATION: value, PROFORMA_INVOICE: value, TAX_INVOICE: value };
+}
 
 /** Company addresses a document can print. Labels come from i18n, never from the template. */
 export const ADDRESS_KINDS = ["REGISTERED", "PLANT"] as const;
@@ -47,6 +57,10 @@ export interface CompanyInput {
   pan: string;
   udyamNumber: string;
   stateCode: string;
+  /** Prints the legal name as a smaller second line when it differs from the display name. */
+  showLegalName: boolean;
+  /** Name printed after "For" above the signature. Blank: see `signatureCompanyName`. */
+  signatureName: string;
   signatoryName: string;
   signatoryDesignation: string;
   logo: CompanyLogo | null;
@@ -61,7 +75,7 @@ export interface CompanyInput {
   phone2: string;
   email: string;
   bank: BankInput;
-  terms: string;
+  termsByType: TermsByType<string>;
   declaration: string;
   notes: string;
   jurisdiction: string;
@@ -85,12 +99,15 @@ export interface BankAccount {
   ifsc: string;
 }
 
+/** One row of `company_document_defaults`. */
 export interface DocumentText {
   terms: string | null;
   declaration: string | null;
   notes: string | null;
   jurisdiction: string | null;
 }
+
+export type SharedDocumentText = Omit<DocumentText, "terms">;
 
 export interface CompanyProfile {
   id: string;
@@ -101,6 +118,8 @@ export interface CompanyProfile {
   udyamNumber: string | null;
   stateCode: GstStateCode | null;
   tagline: string | null;
+  showLegalName: boolean;
+  signatureName: string | null;
   signatoryName: string | null;
   signatoryDesignation: string | null;
   logo: CompanyLogo | null;
@@ -112,7 +131,8 @@ export interface CompanyProfile {
   phone2: string | null;
   email: string | null;
   bankAccount: BankAccount | null;
-  documentText: DocumentText;
+  documentText: SharedDocumentText;
+  termsByType: TermsByType<string | null>;
   createdAt: string;
   updatedAt: string;
 }
@@ -152,6 +172,10 @@ export const issuerSnapshotSchema = z.object({
   udyamNumber: z.string().nullable(),
   stateCode: z.string().nullable(),
   tagline: z.string().nullable(),
+  /** Absent on older snapshots: the presentation's legal-name rule applies (tax invoices only). */
+  showLegalName: z.boolean().optional(),
+  /** Absent or null: "For" uses the legal name when it is shown, else the display name. */
+  signatureName: z.string().nullable().optional(),
   signatoryName: z.string().nullable(),
   signatoryDesignation: z.string().nullable(),
   logo: logoSchema.nullable(),
@@ -201,6 +225,8 @@ export function emptyCompanyInput(): CompanyInput {
     pan: "",
     udyamNumber: "",
     stateCode: "",
+    showLegalName: true,
+    signatureName: "",
     signatoryName: "",
     signatoryDesignation: "",
     logo: null,
@@ -212,7 +238,7 @@ export function emptyCompanyInput(): CompanyInput {
     phone2: "",
     email: "",
     bank: { ...EMPTY_BANK },
-    terms: "",
+    termsByType: termsForEveryType(""),
     declaration: "",
     notes: "",
     jurisdiction: "",
@@ -241,6 +267,8 @@ export function profileToInput(profile: CompanyProfile): CompanyInput {
     pan: profile.pan ?? "",
     udyamNumber: profile.udyamNumber ?? "",
     stateCode: profile.stateCode ?? "",
+    showLegalName: profile.showLegalName,
+    signatureName: profile.signatureName ?? "",
     signatoryName: profile.signatoryName ?? "",
     signatoryDesignation: profile.signatoryDesignation ?? "",
     logo: profile.logo,
@@ -260,7 +288,11 @@ export function profileToInput(profile: CompanyProfile): CompanyInput {
           ifsc: profile.bankAccount.ifsc,
         }
       : { ...EMPTY_BANK },
-    terms: profile.documentText.terms ?? "",
+    termsByType: {
+      QUOTATION: profile.termsByType.QUOTATION ?? "",
+      PROFORMA_INVOICE: profile.termsByType.PROFORMA_INVOICE ?? "",
+      TAX_INVOICE: profile.termsByType.TAX_INVOICE ?? "",
+    },
     declaration: profile.documentText.declaration ?? "",
     notes: profile.documentText.notes ?? "",
     jurisdiction: profile.documentText.jurisdiction ?? "",
@@ -283,8 +315,16 @@ function copyLogo(logo: CompanyLogo | null) {
   return logo ? { mediaType: logo.mediaType, dataBase64: logo.dataBase64 } : null;
 }
 
-/** A new object. Mutating the profile afterwards does not change it. */
-export function toIssuerSnapshot(profile: CompanyProfile, capturedAt: string, addressKind: AddressKind | null = null): IssuerSnapshot {
+/**
+ * A new object. Mutating the profile afterwards does not change it. `terms` is the default for
+ * `documentType`; the document version stores the terms actually printed.
+ */
+export function toIssuerSnapshot(
+  profile: CompanyProfile,
+  capturedAt: string,
+  addressKind: AddressKind | null = null,
+  documentType: DocumentType = DISPLAYED_DOCUMENT_TYPE,
+): IssuerSnapshot {
   const snapshot: IssuerSnapshot = {
     schemaVersion: 2,
     capturedAt,
@@ -296,6 +336,8 @@ export function toIssuerSnapshot(profile: CompanyProfile, capturedAt: string, ad
     udyamNumber: profile.udyamNumber,
     stateCode: profile.stateCode,
     tagline: profile.tagline,
+    showLegalName: profile.showLegalName,
+    signatureName: profile.signatureName,
     signatoryName: profile.signatoryName,
     signatoryDesignation: profile.signatoryDesignation,
     logo: copyLogo(profile.logo),
@@ -307,7 +349,7 @@ export function toIssuerSnapshot(profile: CompanyProfile, capturedAt: string, ad
     phone2: profile.phone2,
     email: profile.email,
     bankAccount: profile.bankAccount ? { ...profile.bankAccount } : null,
-    terms: profile.documentText.terms,
+    terms: profile.termsByType[documentType],
     declaration: profile.documentText.declaration,
     notes: profile.documentText.notes,
     jurisdiction: profile.documentText.jurisdiction,
@@ -324,6 +366,8 @@ export interface CompanyAuditValue {
   udyamNumber: string | null;
   stateCode: string | null;
   tagline: string | null;
+  showLegalName: boolean;
+  signatureName: string | null;
   signatoryName: string | null;
   signatoryDesignation: string | null;
   logo: { mediaType: LogoMediaType; byteLength: number } | null;
@@ -335,7 +379,8 @@ export interface CompanyAuditValue {
   phone2: string | null;
   email: string | null;
   bankAccount: BankAccount | null;
-  documentText: DocumentText;
+  documentText: SharedDocumentText;
+  termsByType: TermsByType<string | null>;
 }
 
 /** Audit payload. The logo bytes are not repeated; only the type and size are. */
@@ -351,6 +396,8 @@ export function companyAuditValue(profile: CompanyProfile): CompanyAuditValue {
     udyamNumber: profile.udyamNumber,
     stateCode: profile.stateCode,
     tagline: profile.tagline,
+    showLegalName: profile.showLegalName,
+    signatureName: profile.signatureName,
     signatoryName: profile.signatoryName,
     signatoryDesignation: profile.signatoryDesignation,
     logo: profile.logo && logo?.ok ? { mediaType: profile.logo.mediaType, byteLength: logo.byteLength } : null,
@@ -363,6 +410,7 @@ export function companyAuditValue(profile: CompanyProfile): CompanyAuditValue {
     email: profile.email,
     bankAccount: profile.bankAccount,
     documentText: profile.documentText,
+    termsByType: { ...profile.termsByType },
   };
 }
 
@@ -375,6 +423,8 @@ export interface NormalizedCompany {
   udyamNumber: string | null;
   stateCode: GstStateCode | null;
   tagline: string | null;
+  showLegalName: boolean;
+  signatureName: string | null;
   signatoryName: string | null;
   signatoryDesignation: string | null;
   logo: CompanyLogo | null;
@@ -386,5 +436,6 @@ export interface NormalizedCompany {
   phone2: string | null;
   email: string | null;
   bankAccount: BankAccount | null;
-  documentText: DocumentText;
+  documentText: SharedDocumentText;
+  termsByType: TermsByType<string | null>;
 }

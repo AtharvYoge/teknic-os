@@ -42,15 +42,24 @@ export interface IssuerHeader {
 
 /**
  * Version 1 snapshots (finalized before display names and address choice existed) keep the
- * header they were issued with: legal name, then trade name.
+ * header they were issued with: legal name, then trade name. The company's "show legal name"
+ * choice, when the snapshot has it, decides the legal-name line; older snapshots use the
+ * presentation's rule. GSTIN, PAN and Udyam are not affected.
  */
 export function issuerHeader(issuer: IssuerSnapshot, type: DocumentType, presentation: DocumentPresentation = DEFAULT_PRESENTATION): IssuerHeader {
   if (issuer.schemaVersion === 1) return { name: issuer.legalName, tradeName: issuer.tradeName, legalName: null };
   const display = issuer.tradeName?.trim() ? issuer.tradeName.trim() : null;
   const name = presentation.header.name === "display" && display ? display : issuer.legalName;
-  const rule = presentation.header.legalNameLine;
+  const rule = issuer.showLegalName === undefined ? presentation.header.legalNameLine : issuer.showLegalName ? "always" : "never";
   const showLegal = name !== issuer.legalName && (rule === "always" || (rule === "taxInvoice" && type === "TAX_INVOICE"));
   return { name, tradeName: null, legalName: showLegal ? issuer.legalName : null };
+}
+
+/** The name after "For": the configured one, else the legal name when it is printed, else the header name. */
+export function signatureCompanyName(issuer: IssuerSnapshot, header: IssuerHeader): string {
+  const configured = issuer.signatureName?.trim();
+  if (configured) return configured;
+  return header.legalName ?? header.name;
 }
 
 export function issuerLogo(issuer: IssuerSnapshot, language: Language, presentation: DocumentPresentation = DEFAULT_PRESENTATION) {

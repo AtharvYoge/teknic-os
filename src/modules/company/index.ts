@@ -13,6 +13,7 @@ export {
   issuerSnapshotSchema,
   profileToInput,
   resolveAddressKind,
+  termsForEveryType,
   toIssuerSnapshot,
 } from "./domain/model";
 export type {
@@ -21,6 +22,7 @@ export type {
   CompanyProfile,
   IssuerSnapshot,
   PostalAddress,
+  TermsByType,
 } from "./domain/model";
 export { COMPANY_VALIDATION_CODES, CompanyValidationError, parseCompanyInput } from "./domain/validation";
 export type { CompanyValidationCode, FieldError } from "./domain/validation";

@@ -7,7 +7,7 @@ import { App } from "@/app/App";
 import { createServices, type RuntimeInfo } from "@/app/services";
 import { gstinChecksum } from "@/core/india";
 import { createI18n } from "@/i18n";
-import { emptyCompanyInput } from "@/modules/company";
+import { emptyCompanyInput, termsForEveryType } from "@/modules/company";
 import { emptyCustomerInput } from "@/modules/customers";
 import { emptyProductInput } from "@/modules/products";
 import { createMigratedDatabase } from "@/test/database";
@@ -59,7 +59,7 @@ async function renderDocuments(hash = "#/documents") {
     legalName: "Sample Industries",
     gstin: gstin(["27", "SAMPL", "0000", "A", "1Z"]),
     stateCode: "27",
-    terms: "Synthetic terms",
+    termsByType: termsForEveryType("Synthetic terms"),
   });
   const customer = await services.customers.create({
     ...emptyCustomerInput(),

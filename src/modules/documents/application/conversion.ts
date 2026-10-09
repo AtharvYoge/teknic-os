@@ -1,4 +1,5 @@
 import { businessDateOf } from "@/core/india";
+import { createCompanyRepository } from "@/modules/company";
 import { conversionInvalid } from "../domain/errors";
 import type { CommercialDocument, ConversionSelection, ConvertibleLine, NormalizedDraft, NormalizedLine } from "../domain/model";
 import { CONVERSION_TARGET } from "../domain/numbering";
@@ -84,6 +85,9 @@ export async function convertDocument(
         converted.size === 0 &&
         source.version.lines.every((line) => taken.get(line.id) === line.quantityMilli);
       const version = source.version;
+      // Terms are type-specific, so the new draft takes the target type's current defaults rather
+      // than the source's terms. Declaration, notes and jurisdiction carry over from the source.
+      const targetTerms = (await createCompanyRepository(tx).loadCurrent())?.termsByType[targetType] ?? null;
       const draft: NormalizedDraft = {
         customerId: source.customerId,
         documentDate: businessDateOf(new Date(deps.clock.now())),
@@ -94,7 +98,7 @@ export async function convertDocument(
         customerReferenceDate: version.customerReferenceDate,
         internalReference: version.internalReference,
         placeOfSupplyStateCode: version.placeOfSupplyStateCode,
-        terms: version.terms,
+        terms: targetTerms,
         declaration: version.declaration,
         notes: version.notes,
         jurisdiction: version.jurisdiction,

@@ -470,6 +470,33 @@ mod tests {
     }
 
     #[test]
+    fn legal_name_line_and_signature_names_come_from_the_payload() {
+        let mut value: serde_json::Value = serde_json::from_str(ENGLISH).unwrap();
+        value["issuer"]["legalName"] = json!("Sample Industries Private Limited");
+        value["signatory"]["forCompany"] = json!("For Sample Machines Works");
+        value["signatory"]["name"] = json!("R. Sample");
+        let shown = page_texts(&serde_json::to_string(&value).unwrap());
+        assert!(shown[0].contains("SampleIndustriesPrivateLimited"));
+        assert!(shown[0].contains("ForSampleMachinesWorks"));
+        assert!(shown[0].contains("R.Sample"));
+        assert!(shown[0].contains("Authorisedsignatory"));
+
+        value["issuer"]["legalName"] = serde_json::Value::Null;
+        value["signatory"]["name"] = serde_json::Value::Null;
+        let hidden = page_texts(&serde_json::to_string(&value).unwrap());
+        assert!(!hidden.concat().contains("PrivateLimited"));
+        assert!(!hidden[0].contains("R.Sample"));
+        assert!(hidden[0].contains("ForSampleMachinesWorksDirectorAuthorisedsignatory"));
+
+        let mut marathi: serde_json::Value = serde_json::from_str(MARATHI).unwrap();
+        marathi["signatory"]["forCompany"] = json!("Sample Machines Works करिता");
+        marathi["signatory"]["name"] = json!("R. Sample");
+        let pages = page_texts(&serde_json::to_string(&marathi).unwrap());
+        assert!(pages[0].contains("SampleMachinesWorksकरिता"));
+        assert!(pages[0].contains("R.Sampleअधिकृतस्वाक्षरी"));
+    }
+
+    #[test]
     fn long_terms_flow_over_several_pages_without_losing_text() {
         let text = (1..=160)
             .map(|n| format!("{n}. Synthetic condition number {n} applies to this document."))
