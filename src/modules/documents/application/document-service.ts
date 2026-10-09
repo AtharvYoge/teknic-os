@@ -11,6 +11,7 @@ import type {
   DraftLineInput,
 } from "../domain/model";
 import type { PdfPayload } from "../domain/pdf-payload";
+import { documentNotTrashable } from "../domain/errors";
 import { parseDraftInput } from "../domain/validation";
 import { authorize, defaultDocumentDeps, requireDocument, type DocumentDeps } from "./context";
 import { convertDocument, convertibleLines } from "./conversion";
@@ -18,7 +19,8 @@ import { draftDefaults, lineFromProduct, previewDraft, writeDraft, type DraftPre
 import { cancelDocument, deleteDraft, finalizeDocument, moveToTrash, restoreFromTrash } from "./lifecycle";
 import { numbering, updateNumbering, type NumberingRow, type NumberingUpdate } from "./numbering";
 import { AppError } from "@/core/errors";
-import { generatePdf, pdfPayload, unavailableRenderer, type PdfRenderer, type RenderedPdf } from "./pdf";
+import { generatePdf, pdfPayload, unavailableRenderer, type CustomerFiles, type PdfRenderer, type RenderedPdf } from "./pdf";
+import { recreateDocumentFiles, removeCustomerFiles, removeDocumentFiles, restoreCustomerFiles } from "./trash-files";
 
 /**
  * The one entry point for commercial documents (UI today, a copilot later).
@@ -35,9 +37,23 @@ export interface DocumentService {
   search(filters: DocumentSearch): Promise<DocumentListItem[]>;
   finalize(id: string): Promise<CommercialDocument>;
   cancel(id: string, reason: string): Promise<CommercialDocument>;
-  /** Finalized or cancelled documents only. Issued documents are never physically deleted. */
+  /**
+   * Finalized or cancelled documents only. Issued documents are never physically deleted; their
+   * PDFs are removed from the data folder. A removal that fails throws `TrashFilesError` carrying
+   * the document, which is in Trash either way.
+   */
   moveToTrash(id: string): Promise<CommercialDocument>;
-  restoreFromTrash(id: string): Promise<CommercialDocument>;
+  /** Tries again to remove the files of a document already in Trash. */
+  removeTrashedFiles(id: string): Promise<CommercialDocument>;
+  /**
+   * Brings the document back; with `pdfLanguage`, writes its PDF and customer-folder copy again
+   * from the stored version. A PDF that cannot be written throws `TrashFilesError` after the restore.
+   */
+  restoreFromTrash(id: string, pdfLanguage?: Language): Promise<CommercialDocument>;
+  /** After a customer moves to Trash or is deleted: removes the TEKNIC OS files in its folder. */
+  removeCustomerFiles(customerId: string): Promise<CustomerFiles>;
+  /** After a customer is restored: recreates its folder with its active documents' PDFs. */
+  restoreCustomerFiles(customerId: string): Promise<string[]>;
   convertibleLines(id: string): Promise<ConvertibleLine[]>;
   convert(sourceId: string, selections: readonly ConversionSelection[]): Promise<CommercialDocument>;
   numbering(): Promise<NumberingRow[]>;
@@ -85,8 +101,30 @@ export function createDocumentService(
     search: (filters) => db.transaction((tx) => deps.repositoryFor(tx).search(filters), { label: "document.search" }),
     finalize: async (id) => finalizeDocument(await authorize(deps, "document.finalize"), id),
     cancel: async (id, reason) => cancelDocument(await authorize(deps, "document.cancel"), id, reason),
-    moveToTrash: async (id) => moveToTrash(await authorize(deps, "document.trash"), id),
-    restoreFromTrash: async (id) => restoreFromTrash(await authorize(deps, "document.trash"), id),
+    moveToTrash: async (id) => {
+      const allowed = await authorize(deps, "document.trash");
+      const document = await moveToTrash(allowed, id);
+      await removeDocumentFiles(allowed, renderer, document);
+      return document;
+    },
+    removeTrashedFiles: async (id) => {
+      const allowed = await authorize(deps, "document.trash");
+      const document = await db.transaction((tx) => requireDocument(deps.repositoryFor(tx), id), { label: "document.get" });
+      if (document.trashedAt === null) throw documentNotTrashable(id, document.status);
+      await removeDocumentFiles(allowed, renderer, document);
+      return document;
+    },
+    restoreFromTrash: async (id, pdfLanguage) => {
+      const allowed = await authorize(deps, "document.trash");
+      const document = await restoreFromTrash(allowed, id);
+      await recreateDocumentFiles(allowed, renderer, document, pdfLanguage);
+      return document;
+    },
+    removeCustomerFiles: async (customerId) => removeCustomerFiles(await authorize(deps, "document.trash"), renderer, customerId),
+    restoreCustomerFiles: async (customerId) => {
+      await authorize(deps, "document.trash");
+      return restoreCustomerFiles(renderer, customerId);
+    },
     convertibleLines: (id) => convertibleLines(deps, id),
     convert: async (sourceId, selections) => convertDocument(await authorize(deps, "document.draft"), sourceId, selections),
     numbering: () => numbering(deps),

@@ -11,6 +11,7 @@ import { PageHeader } from "@/components/ui/PageHeader";
 import { Panel } from "@/components/ui/Panel";
 import { toAppError, type AppError } from "@/core/errors";
 import { logger } from "@/core/logging";
+import { asLanguage } from "@/i18n";
 import type { TrashedCustomer } from "@/modules/customers";
 import { emptySearch, type DocumentListItem } from "@/modules/documents";
 import { StatusBadge } from "@/modules/documents/ui/shared";
@@ -25,7 +26,8 @@ interface TrashContents {
  * deletion only for a customer nothing refers to. Issued documents are never deleted.
  */
 export function TrashPage() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const language = asLanguage(i18n.resolvedLanguage);
   const format = useFormat();
   const isOwner = useIsOwner();
   const { customers, documents } = useServices();
@@ -64,6 +66,8 @@ export function TrashPage() {
       const appError = toAppError(cause);
       setError(appError);
       logger.error(label, { code: appError.code, detail: appError.detail });
+      // A record change may have succeeded before a file step failed.
+      setReload((value) => value + 1);
     } finally {
       setBusy(false);
     }
@@ -119,6 +123,7 @@ export function TrashPage() {
                               onClick={() => {
                                 void run("Customer restore failed", async () => {
                                   await customers.restoreFromTrash(customer.id);
+                                  await documents.restoreCustomerFiles(customer.id);
                                   return t("trash.restored", { name: customer.name });
                                 });
                               }}
@@ -152,6 +157,7 @@ export function TrashPage() {
                                 onClick={() => {
                                   void run("Customer deletion failed", async () => {
                                     await customers.deletePermanently(customer.id);
+                                    await documents.removeCustomerFiles(customer.id);
                                     return t("trash.deleted", { name: customer.name });
                                   });
                                 }}
@@ -195,7 +201,7 @@ export function TrashPage() {
                           disabled={busy}
                           onClick={() => {
                             void run("Document restore failed", async () => {
-                              await documents.restoreFromTrash(item.id);
+                              await documents.restoreFromTrash(item.id, language);
                               return t("trash.restored", { name: label });
                             });
                           }}

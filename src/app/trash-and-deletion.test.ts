@@ -8,7 +8,7 @@ import { recordAudit } from "@/modules/audit";
 import { emptyCompanyInput } from "@/modules/company";
 import { createCopilotGateway } from "@/modules/copilot/application/gateway";
 import { CustomerInUseError, createCustomerService, emptyCustomerInput } from "@/modules/customers";
-import { emptySearch } from "@/modules/documents";
+import { TrashFilesError, emptySearch, type PdfRenderer } from "@/modules/documents";
 import { emptyProductInput } from "@/modules/products";
 import { fixedAccess, type Actor } from "@/modules/identity/access";
 import { createMigratedDatabase } from "@/test/database";
@@ -229,5 +229,175 @@ describe("document deletion and Trash", () => {
 
     expect(Object.keys(TOOL_SCHEMAS).filter((name) => /trash|restore|delete_customer/.test(name))).toEqual([]);
     expect(await copilotSearch()).not.toContain(finalized.id);
+  });
+});
+
+/** The host's file side, in memory: PDFs written per document, removed on request. */
+function fakeHost() {
+  const files = new Map<string, string>();
+  const calls: string[] = [];
+  let failNext: string | null = null;
+  const renderer: PdfRenderer = {
+    render: (request) => {
+      const path = `generated/${request.fileName}`;
+      const id = (JSON.parse(request.data) as { documentId: string }).documentId;
+      files.set(path, id);
+      files.set(`Customers/folder/${request.fileName}`, id);
+      return Promise.resolve({ path, exportPath: `Customers/folder/${request.fileName}`, exportError: null });
+    },
+    open: () => Promise.resolve(),
+    removeDocumentFiles: (documentId) => {
+      calls.push(`remove ${documentId}`);
+      if (failNext) {
+        const reason = failNext;
+        failNext = null;
+        return Promise.reject(new Error(`io: trashFiles: could not remove 1 file(s): ${reason}`));
+      }
+      const removed = [...files].filter(([, id]) => id === documentId).map(([path]) => path);
+      for (const path of removed) files.delete(path);
+      return Promise.resolve(removed.sort());
+    },
+    removeCustomerFiles: (customerId) => {
+      calls.push(`removeCustomer ${customerId}`);
+      return Promise.resolve({ removed: [], kept: [] });
+    },
+    restoreCustomerFiles: (customerId) => {
+      calls.push(`restoreCustomer ${customerId}`);
+      return Promise.resolve([]);
+    },
+  };
+  return {
+    files,
+    calls,
+    renderer,
+    failOnce: (reason: string) => {
+      failNext = reason;
+    },
+  };
+}
+
+async function auditRows(db: SqlDatabase, action: string) {
+  return selectRows(
+    db,
+    z.object({ entity_id: column.text(), new_value: column.text().nullable() }),
+    "SELECT entity_id, new_value FROM audit_logs WHERE action = ? ORDER BY rowid",
+    [action],
+  );
+}
+
+describe("Trash and the files on the PC", () => {
+  async function seedWithHost() {
+    const base = await seed();
+    const host = fakeHost();
+    const services = createServices(base.db, host.renderer, fixedAccess(base.owner));
+    const staffServices = createServices(base.db, host.renderer, fixedAccess(base.staff));
+    const issue = async () => services.documents.finalize((await services.documents.createDraft("QUOTATION", await base.draftFor(base.customer.id))).id);
+    return { ...base, host, services, staffServices, issue };
+  }
+
+  it("removes a trashed document's PDFs, keeps the record and audit, and writes the PDF again on restore", async () => {
+    const { db, owner, host, services, issue } = await seedWithHost();
+    const quote = await issue();
+    const other = await issue();
+    await services.documents.generatePdf(quote.id, "en");
+    await services.documents.generatePdf(quote.id, "mr");
+    await services.documents.generatePdf(other.id, "en");
+    const audits = await count(db, "SELECT count(*) AS n FROM audit_logs");
+
+    const trashed = await services.documents.moveToTrash(quote.id);
+    expect(trashed.trashedAt).not.toBeNull();
+    expect([...host.files.values()].filter((id) => id === quote.id)).toEqual([]);
+    expect([...host.files.values()].filter((id) => id === other.id)).toHaveLength(2);
+    const [removed] = await auditRows(db, "document.files_removed");
+    expect(removed?.entity_id).toBe(quote.id);
+    expect(JSON.parse(removed?.new_value ?? "{}")).toMatchObject({
+      displayNumber: quote.displayNumber,
+      files: ["Customers/folder/QTN_2026-27_001-mr.pdf", "Customers/folder/QTN_2026-27_001.pdf", "generated/QTN_2026-27_001-mr.pdf", "generated/QTN_2026-27_001.pdf"],
+    });
+    expect(await count(db, "SELECT count(*) AS n FROM audit_logs")).toBe(audits + 2);
+    expect((await services.documents.get(quote.id)).version).toEqual(quote.version);
+
+    // Restore after the files are gone (a fresh service stands in for an application restart).
+    const restarted = createServices(db, host.renderer, fixedAccess(owner));
+    const back = await restarted.documents.restoreFromTrash(quote.id, "en");
+    expect(back.trashedAt).toBeNull();
+    expect(host.files.get("generated/QTN_2026-27_001.pdf")).toBe(quote.id);
+    expect(host.files.get("Customers/folder/QTN_2026-27_001.pdf")).toBe(quote.id);
+    expect(back.version).toEqual(quote.version);
+  });
+
+  it("removes a cancelled document's files too, and leaves a draft out of Trash with nothing to remove", async () => {
+    const { host, services, issue, customer, draftFor } = await seedWithHost();
+    const cancelled = await services.documents.cancel((await issue()).id, "Synthetic reason");
+    await services.documents.generatePdf(cancelled.id, "en");
+    expect(host.files.has("generated/QTN_2026-27_001-cancelled.pdf")).toBe(true);
+    await services.documents.moveToTrash(cancelled.id);
+    expect(host.files.size).toBe(0);
+
+    const draft = await services.documents.createDraft("QUOTATION", await draftFor(customer.id));
+    await expect(services.documents.moveToTrash(draft.id)).rejects.toMatchObject({ code: "DOCUMENT_NOT_TRASHABLE" });
+    expect(host.calls).toEqual([`remove ${cancelled.id}`]);
+  });
+
+  it("reports a removal that failed with the file named, keeps the document in Trash, and lets the owner try again", async () => {
+    const { db, host, services, issue } = await seedWithHost();
+    const quote = await issue();
+    await services.documents.generatePdf(quote.id, "en");
+    host.failOnce("generated/QTN_2026-27_001.pdf: file in use");
+
+    const failure = await services.documents.moveToTrash(quote.id).catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(TrashFilesError);
+    if (!(failure instanceof TrashFilesError)) throw new Error("expected TrashFilesError");
+    expect(failure.code).toBe("TRASH_FILES_FAILED");
+    expect(failure.messageKey).toBe("errors.trashFilesFailed");
+    expect(failure.params.files).toBe("could not remove 1 file(s): generated/QTN_2026-27_001.pdf: file in use");
+    expect(failure.document?.trashedAt).not.toBeNull();
+    expect((await services.documents.get(quote.id)).trashedAt).not.toBeNull();
+    expect(host.files.has("generated/QTN_2026-27_001.pdf")).toBe(true);
+    expect(await auditRows(db, "document.files_removed")).toEqual([]);
+    expect((await auditRows(db, "document.files_remove_failed")).map((row) => row.entity_id)).toEqual([quote.id]);
+
+    await services.documents.removeTrashedFiles(quote.id);
+    expect(host.files.size).toBe(0);
+    expect((await auditRows(db, "document.files_removed")).map((row) => row.entity_id)).toEqual([quote.id]);
+    const active = await issue();
+    await expect(services.documents.removeTrashedFiles(active.id)).rejects.toMatchObject({ code: "DOCUMENT_NOT_TRASHABLE" });
+  });
+
+  it("reports a restored document whose PDF could not be written, with the document restored", async () => {
+    const { db, owner, host, issue, services } = await seedWithHost();
+    const quote = await issue();
+    await services.documents.moveToTrash(quote.id);
+    const failing = createServices(db, { ...host.renderer, render: () => Promise.reject(new Error("disk full")) }, fixedAccess(owner));
+    const failure = await failing.documents.restoreFromTrash(quote.id, "en").catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(TrashFilesError);
+    if (!(failure instanceof TrashFilesError)) throw new Error("expected TrashFilesError");
+    expect(failure.messageKey).toBe("errors.restorePdfFailed");
+    expect(failure.document?.trashedAt).toBeNull();
+    expect((await services.documents.get(quote.id)).trashedAt).toBeNull();
+  });
+
+  it("cleans and restores customer folders through the host, owner only, and gives staff and the copilot no way in", async () => {
+    const { db, host, services, staffServices, customer, issue } = await seedWithHost();
+    const quote = await issue();
+    await services.customers.moveToTrash(customer.id);
+    expect(await services.documents.removeCustomerFiles(customer.id)).toEqual({ removed: [], kept: [] });
+    expect((await auditRows(db, "customer.files_removed")).map((row) => row.entity_id)).toEqual([customer.id]);
+    await services.customers.restoreFromTrash(customer.id);
+    expect(await services.documents.restoreCustomerFiles(customer.id)).toEqual([]);
+    expect(host.calls).toEqual([`removeCustomer ${customer.id}`, `restoreCustomer ${customer.id}`]);
+
+    await expect(staffServices.documents.moveToTrash(quote.id)).rejects.toMatchObject({ code: "NOT_AUTHORIZED" });
+    await expect(staffServices.documents.removeTrashedFiles(quote.id)).rejects.toMatchObject({ code: "NOT_AUTHORIZED" });
+    await expect(staffServices.documents.removeCustomerFiles(customer.id)).rejects.toMatchObject({ code: "NOT_AUTHORIZED" });
+    await expect(staffServices.documents.restoreCustomerFiles(customer.id)).rejects.toMatchObject({ code: "NOT_AUTHORIZED" });
+    expect(host.calls).toHaveLength(2);
+    expect((await services.documents.get(quote.id)).trashedAt).toBeNull();
+
+    const gateway = createCopilotGateway(services) as unknown as Record<string, unknown>;
+    for (const name of ["moveToTrash", "removeTrashedFiles", "removeCustomerFiles", "restoreCustomerFiles", "removeDocumentFiles"]) {
+      expect(gateway[name]).toBeUndefined();
+    }
+    expect(Object.keys(TOOL_SCHEMAS).filter((name) => /trash|restore|_files?\b|folder|delete_customer/.test(name))).toEqual([]);
   });
 });

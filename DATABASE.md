@@ -263,6 +263,12 @@ A customer can be deleted for good only while no document refers to it (the `doc
 also refuses) and no evidence link names it. Its addresses, contact and aliases cascade; audit rows stay. Issued
 documents are never deleted, so their numbers are never reused.
 
+Removing a trashed record's PDFs from the PC needs no migration (schema stays 12). The host checks the
+`document_trash` / `customer_trash` row before it removes anything, and the outcome is an audit row:
+`document.files_removed`, `document.files_remove_failed`, `customer.files_removed` and
+`customer.files_remove_failed`. `new_value` holds the document number and the relative file names, or the
+failure reason. The record, its versions and earlier audit rows are unchanged.
+
 ### 6.11 Document identity (migration 11)
 
 Migration 11 adds two columns to `companies`; nothing else changes.

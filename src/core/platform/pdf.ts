@@ -24,6 +24,18 @@ function pdfError(cause: unknown): AppError {
   });
 }
 
+/** Mirrors `CustomerFiles` in src-tauri/src/filesystem/trash_files.rs. */
+const customerFilesSchema = z.object({ removed: z.array(z.string()), kept: z.array(z.string()) });
+
+/** The host message names each file that could not be removed and why; kept for the user. */
+function trashError(cause: unknown): AppError {
+  const host = hostErrorSchema.safeParse(cause);
+  return new AppError("TRASH_FILES_FAILED", "errors.trashFilesFailed", {
+    detail: host.success ? host.data.message : String(cause),
+    cause,
+  });
+}
+
 function folderError(cause: unknown): AppError {
   const host = hostErrorSchema.safeParse(cause);
   return new AppError("FOLDER_FAILED", "errors.customerFolderFailed", {
@@ -56,6 +68,27 @@ export const tauriPdfRenderer = {
       await invokeCommand<unknown>("customer_folder_open", { customerId });
     } catch (cause) {
       throw folderError(cause);
+    }
+  },
+  async removeDocumentFiles(documentId: string): Promise<string[]> {
+    try {
+      return z.array(z.string()).parse(await invokeCommand<unknown>("document_files_remove", { documentId }));
+    } catch (cause) {
+      throw trashError(cause);
+    }
+  },
+  async removeCustomerFiles(customerId: string): Promise<z.infer<typeof customerFilesSchema>> {
+    try {
+      return customerFilesSchema.parse(await invokeCommand<unknown>("customer_files_remove", { customerId }));
+    } catch (cause) {
+      throw trashError(cause);
+    }
+  },
+  async restoreCustomerFiles(customerId: string): Promise<string[]> {
+    try {
+      return z.array(z.string()).parse(await invokeCommand<unknown>("customer_files_restore", { customerId }));
+    } catch (cause) {
+      throw trashError(cause);
     }
   },
   async open(path: string): Promise<void> {

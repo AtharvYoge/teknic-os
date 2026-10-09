@@ -14,6 +14,7 @@ import { parseQuantityMilli } from "@/core/money";
 import { logger } from "@/core/logging";
 import { LANGUAGE_NATIVE_NAMES, SUPPORTED_LANGUAGES, asLanguage, companyStateName, type Language } from "@/i18n";
 import type { RenderedPdf } from "../application/pdf";
+import { TrashFilesError } from "../application/trash-files";
 import type { CommercialDocument, ConvertibleLine } from "../domain/model";
 import { CONVERSION_TARGET } from "../domain/numbering";
 import { DocumentValidationError, type FieldError } from "../domain/validation";
@@ -77,6 +78,7 @@ export function DocumentView({
   const [reason, setReason] = useState("");
   const [converting, setConverting] = useState(false);
   const [trashing, setTrashing] = useState(false);
+  const [filesLeft, setFilesLeft] = useState(false);
   const [convertible, setConvertible] = useState<readonly ConvertibleLine[]>([]);
   const [quantities, setQuantities] = useState<Readonly<Record<string, string>>>({});
 
@@ -149,10 +151,28 @@ export function DocumentView({
       setCancelling(false);
     });
 
+  // Moving to Trash removes the PDFs; restoring writes them again. When that file step fails the
+  // record change still stands: the screen shows it, with the error.
   const changeTrash = (into: boolean) =>
     run("Document Trash change failed", async () => {
-      onChange(into ? await documents.moveToTrash(document.id) : await documents.restoreFromTrash(document.id));
-      setTrashing(false);
+      try {
+        onChange(into ? await documents.moveToTrash(document.id) : await documents.restoreFromTrash(document.id, language));
+        setFilesLeft(false);
+      } catch (cause) {
+        if (cause instanceof TrashFilesError && cause.document) {
+          onChange(cause.document);
+          setFilesLeft(into);
+        }
+        throw cause;
+      } finally {
+        setTrashing(false);
+      }
+    });
+
+  const retryFiles = () =>
+    run("Removing document files failed", async () => {
+      await documents.removeTrashedFiles(document.id);
+      setFilesLeft(false);
     });
 
   const convert = () =>
@@ -216,6 +236,16 @@ export function DocumentView({
         {document.trashedAt !== null && (
           <div role="status" className="flex flex-wrap items-center gap-3 rounded-md border border-amber-300 bg-amber-50 px-4 py-3 text-amber-950">
             <p className="grow">{t("documents.trashedBanner", { date: format.dateTime(document.trashedAt) })}</p>
+            {isOwner && filesLeft && (
+              <Button
+                disabled={busy}
+                onClick={() => {
+                  void retryFiles();
+                }}
+              >
+                {t("documents.actions.retryFiles")}
+              </Button>
+            )}
             {isOwner && (
               <Button
                 disabled={busy}

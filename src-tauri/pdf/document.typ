@@ -112,7 +112,8 @@
     .flatten(),
 )
 
-#block(breakable: false, align(right, table(
+// Full width, so the amounts end on the same right edge as the item table's Amount column.
+#block(breakable: false, width: 100%, align(right, table(
   columns: (auto, auto),
   stroke: none,
   align: (left, right),

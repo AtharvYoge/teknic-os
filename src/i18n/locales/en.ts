@@ -471,7 +471,7 @@ export const en = {
         "{{name}} is not used by any document or historical record. Deleting removes the customer with its addresses, contact and aliases for good. The audit log keeps a record. This cannot be undone.",
       confirmPermanent: "Delete permanently",
       trashHelp:
-        "Trash hides the customer from lists and pickers. Its documents and historical records stay unchanged, and it can be restored. You can also deactivate it instead.",
+        "Trash hides the customer from lists and pickers and removes its folder of document PDFs from the TEKNIC OS folder; files you added there yourself are kept. Its documents and historical records stay unchanged, and it can be restored. You can also deactivate it instead.",
       moveToTrash: "Move to Trash",
       trashedBanner: "This customer is in Trash since {{date}}. It is hidden from lists and pickers.",
       restore: "Restore from Trash",
@@ -737,7 +737,8 @@ export const en = {
       moveToTrash: "Move to Trash",
       confirmTrash: "Confirm move to Trash",
       trashHelp:
-        "Move {{number}} to Trash? It is hidden from the documents list. The document, its number, conversions and history stay unchanged, and it can be restored. Issued documents are never deleted.",
+        "Move {{number}} to Trash? Its PDF files are removed from the TEKNIC OS folder (including the customer folder). The document, its number, conversions and history stay in Trash and can be restored; restoring creates the PDF again. Issued documents are never deleted.",
+      retryFiles: "Remove files again",
       restore: "Restore from Trash",
       generatePdf: "Generate PDF",
       openPdf: "Open PDF",
@@ -920,6 +921,10 @@ export const en = {
     documentNotTrashable: "Only a finalized or cancelled document can be moved to Trash. A draft is deleted instead.",
     pdfFailed: "The PDF could not be created. The document itself is unchanged.",
     customerFolderFailed: "The customer's document folder could not be created or opened. Customer and document records are unchanged.",
+    trashFilesFailed: "The document is in Trash, but some of its PDF files could not be removed from the TEKNIC OS folder: {{files}}. Close any program using them and choose Remove files again.",
+    restorePdfFailed: "The document is restored, but its PDF could not be created again: {{files}}. Use Generate PDF to try again.",
+    customerFilesFailed: "The customer is in Trash, but some files in its folder could not be removed: {{files}}. Close any program using them and try again.",
+    customerFilesRestoreFailed: "The customer is restored, but its folder could not be recreated: {{files}}. It is created again with the next PDF.",
   },
 
   copilot: {

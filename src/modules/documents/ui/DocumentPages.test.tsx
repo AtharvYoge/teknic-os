@@ -5,6 +5,7 @@ import { I18nextProvider } from "react-i18next";
 import { describe, expect, it } from "vitest";
 import { App } from "@/app/App";
 import { createServices, type RuntimeInfo } from "@/app/services";
+import { AppError } from "@/core/errors";
 import { gstinChecksum } from "@/core/india";
 import { createI18n } from "@/i18n";
 import { emptyCompanyInput, termsForEveryType } from "@/modules/company";
@@ -226,7 +227,13 @@ describe("Document screens", () => {
   });
 
   it("moves an issued document to Trash after confirmation and restores it unchanged", async () => {
-    const { services, customer, product } = await renderDocuments();
+    const removed: string[] = [];
+    const { services, customer, product, rendered } = await renderDocuments("#/documents", {
+      removeDocumentFiles: (id) => {
+        removed.push(id);
+        return Promise.resolve([]);
+      },
+    });
     const draft = await services.documents.createDraft("QUOTATION", {
       ...(await services.documents.newDraft("QUOTATION")),
       customerId: customer.id,
@@ -241,9 +248,13 @@ describe("Document screens", () => {
     const dialog = screen.getByRole("alertdialog", { name: "Move to Trash" });
     expect(dialog).toHaveTextContent(`Move ${number} to Trash?`);
     expect(dialog).toHaveTextContent("Issued documents are never deleted.");
+    expect(dialog).toHaveTextContent("Its PDF files are removed from the TEKNIC OS folder (including the customer folder).");
+    expect(dialog).toHaveTextContent("restoring creates the PDF again.");
     await user.click(within(dialog).getByRole("button", { name: "Confirm move to Trash" }));
     expect(await screen.findByText(/This document is in Trash since/)).toBeInTheDocument();
     expect(await services.documents.search(emptySearch())).toEqual([]);
+    expect(removed).toEqual([finalized.id]);
+    rendered.length = 0;
 
     await user.click(screen.getByRole("button", { name: "Restore from Trash" }));
     await waitFor(() => {
@@ -253,7 +264,40 @@ describe("Document screens", () => {
     expect(restored.displayNumber).toBe(number);
     expect(restored.version).toEqual(finalized.version);
     expect((await services.documents.search(emptySearch())).map((row) => row.id)).toEqual([finalized.id]);
+    await waitFor(() => {
+      expect(rendered.map((request) => request.fileName)).toEqual(["QTN_2026-27_001.pdf"]);
+    });
   });
+
+  it("names the files that could not be removed and lets the owner remove them again", async () => {
+    let failures = 1;
+    const { services, customer, product } = await renderDocuments("#/documents", {
+      removeDocumentFiles: () => {
+        if (failures-- > 0) return Promise.reject(new AppError("TRASH_FILES_FAILED", "errors.trashFilesFailed", { detail: "trashFiles: could not remove 1 file(s): generated/QTN_2026-27_001.pdf: in use" }));
+        return Promise.resolve(["generated/QTN_2026-27_001.pdf"]);
+      },
+    });
+    const draft = await services.documents.createDraft("QUOTATION", {
+      ...(await services.documents.newDraft("QUOTATION")),
+      customerId: customer.id,
+      lines: [await services.documents.lineFromProduct(product.id)],
+    });
+    const finalized = await services.documents.finalize(draft.id);
+    window.location.hash = `#/documents/${finalized.id}`;
+    const user = userEvent.setup();
+
+    await user.click(await screen.findByRole("button", { name: "Move to Trash" }));
+    await user.click(within(screen.getByRole("alertdialog", { name: "Move to Trash" })).getByRole("button", { name: "Confirm move to Trash" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("generated/QTN_2026-27_001.pdf: in use");
+    expect(screen.getByText(/This document is in Trash since/)).toBeInTheDocument();
+    expect((await services.documents.get(finalized.id)).trashedAt).not.toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Remove files again" }));
+    await waitFor(() => {
+      expect(screen.queryByRole("button", { name: "Remove files again" })).not.toBeInTheDocument();
+    });
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  }, 30_000);
 
   it("shows the editor, validation, summary and list in Marathi with Western numerals", async () => {
     await renderDocuments();

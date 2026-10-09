@@ -19,6 +19,13 @@ export interface PdfRenderRequest {
  * The canonical PDF under `generated/`, and its copy in the customer's folder. A failed copy is
  * reported in `exportError`; the document and the canonical PDF are complete either way.
  */
+/** What a customer's Trash cleanup did, as paths relative to the data folder. */
+export interface CustomerFiles {
+  removed: string[];
+  /** Files in the customer's folder that TEKNIC OS did not write; left in place. */
+  kept: string[];
+}
+
 export interface RenderedPdf {
   path: string;
   exportPath: string | null;
@@ -37,6 +44,12 @@ export interface PdfRenderer {
   provisionCustomerFolder?(customerId: string): Promise<string>;
   /** Opens the customer's folder in the file manager. Absent outside the desktop app. */
   openCustomerFolder?(customerId: string): Promise<void>;
+  /** Removes the PDFs of a document in Trash; returns what was removed. Absent outside the desktop app. */
+  removeDocumentFiles?(documentId: string): Promise<string[]>;
+  /** Removes the TEKNIC OS files in the folder of a customer in Trash or deleted. */
+  removeCustomerFiles?(customerId: string): Promise<CustomerFiles>;
+  /** Recreates a restored customer's folder with its active documents' PDFs. */
+  restoreCustomerFiles?(customerId: string): Promise<string[]>;
 }
 
 export const unavailableRenderer: PdfRenderer = {

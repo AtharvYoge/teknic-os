@@ -380,6 +380,29 @@ document and no evidence link refers to it. Trash, restore and permanent deletio
 has no Trash or customer-deletion tool. The Trash page (`/trash`) lists both kinds with Restore, and offers
 permanent deletion only for an unused customer.
 
+**Files on the PC.** Moving a document to Trash also removes its PDFs from the active folders, after the
+database change. The Rust host (`src-tauri/src/filesystem/trash_files.rs`, command `document_files_remove`,
+owner only, document must have a `document_trash` row) builds every path itself and removes only TEKNIC OS
+PDFs of that number: in `generated/` and in the customer's type folder, the names `<number>`, `-mr`,
+`-cancelled` and `-mr-cancelled`, each with its ` (N)` copies. A file counts only if it is a regular file
+(not a link) under the data root, starts with `%PDF-`, and its metadata says it was made by TEKNIC OS for
+that document number; a user's own file with the same name stays. A name that another active document also
+produces (two numbers that make the same file name) is kept. `originals/` and `documents/` (historical
+evidence), `backups/`, the audit log and the record itself are never touched; folders are removed only when
+empty, never recursively. Every file that cannot be removed is named in the error with the reason; the
+record stays in Trash, the screen shows the error with *Remove files again*, and the audit log gets
+`document.files_removed` (with the list) or `document.files_remove_failed`. Restore regenerates the PDF from
+the stored finalized version (in the screen language) into `generated/` and the customer folder, so it works
+after a restart and never brings back an old file.
+
+A customer moved to Trash, or deleted, has its folder cleaned by `customer_files_remove`: the TEKNIC OS PDFs of
+that customer's documents are removed, then empty type folders, then the customer folder if nothing else is
+in it. Files the user put there are kept and listed. The folder is found by the customer ID, so a customer with
+the same name is not affected. Restoring the customer (`customer_files_restore`) copies the PDFs of its active
+documents back from `generated/`. Audit actions: `customer.files_removed`, `customer.files_remove_failed`.
+Backups are not changed: a backup taken before the Trash still holds the old `generated/` PDFs, and a restore
+keeps the Trash rows.
+
 ### 9.5 Audit (decision 12)
 `recordAudit(tx, …)` inserts into `audit_logs` inside the same transaction as the business change. Company saves
 do this. No asynchronous events are a source of truth. `audit_logs` is append-only (triggers reject `UPDATE` and
@@ -461,7 +484,8 @@ different file is never overwritten — the copy gets ` (2)`, ` (3)`… The copy
 copy is logged and reported on screen; the PDF under `generated/` and the finalized record are untouched. The
 documents screen saves the PDF and its copy straight after finalization, and offers *Generate PDF* again to
 retry. Documents issued before this change are not moved: generating their PDF again copies it into the folder.
-Nothing in `Customers/` is ever deleted by the application; Trash and cancellation do not remove files.
+Cancellation does not remove files. Trash removes the record's own PDFs (see §9.4a); nothing else in
+`Customers/` is deleted by the application.
 `customer_folder_open` opens a customer's folder. Rendering, copying and opening need any signed-in user (Owner or
 Staff), the same as viewing a document.
 

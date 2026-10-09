@@ -725,3 +725,334 @@ fn customer_folder_exports_follow_the_document_and_survive_a_restore() {
     );
     assert!(validate_destination(&office.paths, &office.paths.customers.join("backup")).is_err());
 }
+
+/// A file shaped like a TEKNIC OS PDF of `number` (creator and title in its XMP metadata).
+fn teknic_pdf(number: &str, extra: &str) -> Vec<u8> {
+    format!(
+        "%PDF-1.7\n<xmp:CreatorTool>TEKNIC OS</xmp:CreatorTool><rdf:li xml:lang=\"x-default\">QUOTATION {number}</rdf:li>{extra}"
+    )
+    .into_bytes()
+}
+
+fn audit_count(paths: &AppPaths) -> i64 {
+    open_connection(&paths.database_file)
+        .unwrap()
+        .query_row("SELECT count(*) FROM audit_logs", [], |row| row.get(0))
+        .unwrap()
+}
+
+#[test]
+fn trash_removes_only_the_record_s_own_pdfs_and_a_restore_brings_them_back() {
+    use crate::filesystem::customers::customer_folder;
+    use crate::filesystem::trash_files::{
+        remove_customer_files, remove_document_files, restore_customer_files,
+    };
+    let office = office();
+    seed(&office);
+    let paths = &office.paths;
+    let folder = customer_folder(&paths.customers, &nid(1), "Sample Customer").unwrap();
+    let quotations = folder.join("Quotations");
+    let invoices = folder.join("Tax Invoices");
+    let put = |path: PathBuf, bytes: &[u8]| {
+        fs::write(&path, bytes).unwrap();
+        path
+    };
+    let q_generated = put(
+        paths.generated.join("QTN_2026-27_001.pdf"),
+        &teknic_pdf("QTN/2026-27/001", ""),
+    );
+    let q_generated_mr = put(
+        paths.generated.join("QTN_2026-27_001-mr.pdf"),
+        &teknic_pdf("QTN/2026-27/001", "mr"),
+    );
+    let q_copy = put(
+        quotations.join("QTN_2026-27_001.pdf"),
+        &teknic_pdf("QTN/2026-27/001", ""),
+    );
+    let q_older_copy = put(
+        quotations.join("QTN_2026-27_001 (2).pdf"),
+        &teknic_pdf("QTN/2026-27/001", "older layout"),
+    );
+    let user_note = put(quotations.join("QTN_2026-27_001 notes.pdf"), b"%PDF- mine");
+    let lookalike = put(
+        quotations.join("QTN_2026-27_001 (3).pdf"),
+        b"%PDF- not ours",
+    );
+    let i_generated = put(
+        paths.generated.join("INV_2026-27_001.pdf"),
+        &teknic_pdf("INV/2026-27/001", ""),
+    );
+    let i_copy = put(
+        invoices.join("INV_2026-27_001.pdf"),
+        &teknic_pdf("INV/2026-27/001", ""),
+    );
+    // Another customer with the same name, holding a file with the same name and number.
+    exec(
+        paths,
+        &format!(
+            "INSERT INTO customers (id, name, name_normalized) VALUES ('{}', 'Sample Customer', 'sample customer')",
+            nid(40)
+        ),
+    );
+    let twin = customer_folder(&paths.customers, &nid(40), "Sample Customer").unwrap();
+    let twin_file = put(
+        twin.join("Quotations").join("QTN_2026-27_001.pdf"),
+        &teknic_pdf("QTN/2026-27/001", ""),
+    );
+    let historical_source = office.outside.join("source.txt");
+    let backup = create_backup(
+        paths,
+        &office._temp.path().join("usb-drive"),
+        "0.1.0",
+        at(1_700_000_111_042),
+    )
+    .unwrap();
+    let audits = audit_count(paths);
+    let connection = open_connection(&paths.database_file).unwrap();
+
+    // Not in Trash: refused, nothing removed.
+    assert!(remove_document_files(&connection, paths, &nid(5)).is_err());
+    assert!(q_generated.is_file() && q_copy.is_file());
+
+    exec(
+        paths,
+        &format!(
+            "INSERT INTO document_trash (document_id, trashed_at) VALUES ('{}', 'now')",
+            nid(5)
+        ),
+    );
+    let removed = remove_document_files(&connection, paths, &nid(5)).unwrap();
+    let sep = std::path::MAIN_SEPARATOR;
+    let folder_name = format!("Sample Customer - {}", nid(1));
+    assert_eq!(
+        removed,
+        vec![
+            format!("generated{sep}QTN_2026-27_001-mr.pdf"),
+            format!("generated{sep}QTN_2026-27_001.pdf"),
+            format!("Customers{sep}{folder_name}{sep}Quotations{sep}QTN_2026-27_001 (2).pdf"),
+            format!("Customers{sep}{folder_name}{sep}Quotations{sep}QTN_2026-27_001.pdf"),
+        ]
+    );
+    for gone in [&q_generated, &q_generated_mr, &q_copy, &q_older_copy] {
+        assert!(!gone.exists(), "{}", gone.display());
+    }
+    for kept in [
+        &user_note,
+        &lookalike,
+        &i_generated,
+        &i_copy,
+        &twin_file,
+        &historical_source,
+    ] {
+        assert!(kept.is_file(), "{}", kept.display());
+    }
+    assert!(quotations.is_dir(), "an active customer keeps its folders");
+    assert!(backup.path.join("manifest.json").is_file());
+    assert_eq!(audit_count(paths), audits);
+    assert_eq!(
+        query_string(
+            paths,
+            &format!("SELECT status FROM documents WHERE id = '{}'", nid(5))
+        ),
+        "FINALIZED"
+    );
+    // Running it again finds nothing left to remove.
+    assert!(remove_document_files(&connection, paths, &nid(5))
+        .unwrap()
+        .is_empty());
+
+    // A cancelled document: its earlier and its cancelled PDF both go.
+    let c_before = put(
+        quotations.join("QTN_2026-27_002.pdf"),
+        &teknic_pdf("QTN/2026-27/002", ""),
+    );
+    let c_cancelled = put(
+        paths.generated.join("QTN_2026-27_002-cancelled.pdf"),
+        &teknic_pdf("QTN/2026-27/002", ""),
+    );
+    exec(
+        paths,
+        &format!(
+            "INSERT INTO document_trash (document_id, trashed_at) VALUES ('{}', 'now')",
+            nid(13)
+        ),
+    );
+    assert_eq!(
+        remove_document_files(&connection, paths, &nid(13))
+            .unwrap()
+            .len(),
+        2
+    );
+    assert!(!c_before.exists() && !c_cancelled.exists());
+    assert!(i_copy.is_file());
+
+    // Customer Trash: refused while active; then only this customer's TEKNIC OS files go, and
+    // the folder stays while a file TEKNIC OS did not write is in it.
+    assert!(remove_customer_files(&connection, paths, &nid(1)).is_err());
+    exec(
+        paths,
+        &format!(
+            "INSERT INTO customer_trash (customer_id, trashed_at) VALUES ('{}', 'now')",
+            nid(1)
+        ),
+    );
+    let result = remove_customer_files(&connection, paths, &nid(1)).unwrap();
+    assert_eq!(
+        result.removed,
+        vec![format!(
+            "Customers{sep}{folder_name}{sep}Tax Invoices{sep}INV_2026-27_001.pdf"
+        )]
+    );
+    assert_eq!(result.kept.len(), 2);
+    assert!(!i_copy.exists());
+    assert!(
+        i_generated.is_file(),
+        "the active invoice keeps its canonical PDF"
+    );
+    assert!(user_note.is_file() && lookalike.is_file());
+    assert!(!invoices.exists() && quotations.is_dir());
+    assert!(twin_file.is_file());
+    fs::remove_file(&user_note).unwrap();
+    fs::remove_file(&lookalike).unwrap();
+    assert!(remove_customer_files(&connection, paths, &nid(1))
+        .unwrap()
+        .kept
+        .is_empty());
+    assert!(!folder.exists(), "an empty customer folder is removed");
+    assert!(twin_file.is_file() && historical_source.is_file());
+    assert!(backup.path.join("manifest.json").is_file());
+
+    // Restoring the customer recreates its folder with the active documents' PDFs.
+    assert!(restore_customer_files(&connection, paths, &nid(1)).is_err());
+    exec(
+        paths,
+        &format!(
+            "DELETE FROM customer_trash WHERE customer_id = '{}'",
+            nid(1)
+        ),
+    );
+    let copied = restore_customer_files(&connection, paths, &nid(1)).unwrap();
+    assert_eq!(
+        copied,
+        vec![format!(
+            "Customers{sep}{folder_name}{sep}Tax Invoices{sep}INV_2026-27_001.pdf"
+        )]
+    );
+    assert_eq!(
+        fs::read(folder.join("Tax Invoices").join("INV_2026-27_001.pdf")).unwrap(),
+        teknic_pdf("INV/2026-27/001", "")
+    );
+    drop(connection);
+
+    // A backup taken now keeps the Trash state; restoring it does not bring removed files back.
+    let after = create_backup(
+        paths,
+        &office._temp.path().join("usb-later"),
+        "0.1.0",
+        at(1_700_000_333_000),
+    )
+    .unwrap();
+    let database = Database::open(&paths.database_file).unwrap();
+    restore_backup(
+        &database,
+        paths,
+        &after.path,
+        MIGRATIONS,
+        at(1_700_000_444_000),
+        false,
+    )
+    .unwrap();
+    assert_eq!(
+        query_string(
+            paths,
+            &format!(
+                "SELECT count(*) || '' FROM document_trash WHERE document_id IN ('{}', '{}')",
+                nid(5),
+                nid(13)
+            )
+        ),
+        "2"
+    );
+    assert!(!q_generated.exists());
+    assert!(i_generated.is_file());
+}
+
+#[test]
+fn a_pdf_name_another_active_document_uses_is_kept() {
+    use crate::filesystem::trash_files::remove_document_files;
+    let office = office();
+    seed(&office);
+    let paths = &office.paths;
+    let shared = paths.generated.join("QTN_2026-27_001.pdf");
+    fs::write(&shared, teknic_pdf("QTN/2026-27/001", "")).unwrap();
+    // A proforma whose number gives the same file name (same prefix configured for two types).
+    exec(
+        paths,
+        &format!(
+            "INSERT INTO documents (id, document_type, customer_id) VALUES ('{id}', 'PROFORMA_INVOICE', '{c}');
+             INSERT INTO document_versions (id, document_id, version_no, document_date, customer_name, tax_type,
+               company_state_code, place_of_supply_state_code, issuer_snapshot, customer_snapshot, rounding_adjustment_paise,
+               subtotal_paise, discount_paise, taxable_paise, cgst_paise, sgst_paise, igst_paise, total_tax_paise,
+               grand_total_paise, total_advance_paise, balance_due_paise, is_final, finalized_at)
+             VALUES ('{v}', '{id}', 1, '2026-08-10', 'Sample Customer', 'INTRA', '27', '27', '{{}}', '{{}}', 0,
+               1, 0, 1, 0, 0, 0, 0, 1, 0, 1, 1, '2026-08-10T00:00:00.000Z');
+             UPDATE documents SET status = 'FINALIZED', fiscal_year = '2026-27', sequence_number = 1,
+               display_number = 'QTN 2026-27 001', current_version_id = '{v}' WHERE id = '{id}';
+             INSERT INTO document_trash (document_id, trashed_at) VALUES ('{q}', 'now');",
+            id = nid(41),
+            v = nid(42),
+            c = nid(1),
+            q = nid(5),
+        ),
+    );
+    let connection = open_connection(&paths.database_file).unwrap();
+    assert!(remove_document_files(&connection, paths, &nid(5))
+        .unwrap()
+        .is_empty());
+    assert!(shared.is_file());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_file_that_cannot_be_removed_is_reported_and_the_record_stays_in_trash() {
+    use crate::filesystem::trash_files::remove_document_files;
+    use std::os::unix::fs::PermissionsExt;
+    let office = office();
+    seed(&office);
+    let paths = &office.paths;
+    let file = paths.generated.join("QTN_2026-27_001.pdf");
+    fs::write(&file, teknic_pdf("QTN/2026-27/001", "")).unwrap();
+    exec(
+        paths,
+        &format!(
+            "INSERT INTO document_trash (document_id, trashed_at) VALUES ('{}', 'now')",
+            nid(5)
+        ),
+    );
+    fs::set_permissions(&paths.generated, fs::Permissions::from_mode(0o555)).unwrap();
+    let connection = open_connection(&paths.database_file).unwrap();
+    let error = remove_document_files(&connection, paths, &nid(5))
+        .unwrap_err()
+        .to_string();
+    fs::set_permissions(&paths.generated, fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(error.contains("could not remove 1 file(s)"), "{error}");
+    assert!(error.contains("QTN_2026-27_001.pdf"), "{error}");
+    assert!(file.is_file());
+    assert_eq!(
+        query_string(
+            paths,
+            &format!(
+                "SELECT d.status || ':' || count(t.document_id) FROM documents d
+                 LEFT JOIN document_trash t ON t.document_id = d.id WHERE d.id = '{}'",
+                nid(5)
+            )
+        ),
+        "FINALIZED:1"
+    );
+    assert_eq!(
+        remove_document_files(&connection, paths, &nid(5))
+            .unwrap()
+            .len(),
+        1
+    );
+}

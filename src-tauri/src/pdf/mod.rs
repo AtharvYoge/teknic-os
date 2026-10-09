@@ -782,6 +782,145 @@ mod tests {
         );
     }
 
+    /// Replaces the totals and the first line's amount with values that appear nowhere else.
+    fn with_totals(base: &str, rows: &[(&str, &str, bool)], line_amount: Option<&str>) -> String {
+        let mut value: serde_json::Value = serde_json::from_str(base).unwrap();
+        value["totals"] = rows
+            .iter()
+            .map(|(label, amount, strong)| json!({ "label": label, "value": amount, "strong": strong }))
+            .collect();
+        if let Some(amount) = line_amount {
+            value["lines"][0]["amount"] = json!(amount);
+        }
+        serde_json::to_string(&value).unwrap()
+    }
+
+    /// (page, left x, right x, baseline y) of the single text run ending with `text`.
+    fn run_ending_with(pages: &[Frame], text: &str) -> (usize, f64, f64, f64) {
+        let mut found = Vec::new();
+        for (index, page) in pages.iter().enumerate() {
+            let mut runs = Vec::new();
+            text_boxes(page, Point::zero(), &mut runs);
+            for (at, width, _, run) in runs {
+                if run.ends_with(text) {
+                    found.push((index, at.x.to_pt(), (at.x + width).to_pt(), at.y.to_pt()));
+                }
+            }
+        }
+        assert_eq!(found.len(), 1, "{text}: {found:?}");
+        found[0]
+    }
+
+    /// Leftmost text run in the same row (within 3 pt of the baseline: Devanagari sits lower in
+    /// a top-aligned cell), left of `before`.
+    fn row_label_left(pages: &[Frame], page: usize, y: f64, before: f64, label: &str) -> f64 {
+        let mut runs = Vec::new();
+        text_boxes(&pages[page], Point::zero(), &mut runs);
+        runs.iter()
+            .filter(|(at, _, _, run)| {
+                (at.y.to_pt() - y).abs() < 3.0
+                    && at.x.to_pt() < before
+                    && !run.trim().is_empty()
+                    && label.contains(run.trim())
+            })
+            .map(|(at, _, _, _)| at.x.to_pt())
+            .fold(f64::INFINITY, f64::min)
+    }
+
+    #[test]
+    fn every_total_ends_on_the_amount_column_edge_at_every_text_size() {
+        // A4 width minus the 13 mm margin and the 4 pt cell inset: where the item amounts end.
+        let edge = Abs::mm(210.0 - 13.0).to_pt() - 4.0;
+        let intra: &[(&str, &str, bool)] = &[
+            ("Total", "₹12,34,567.01", false),
+            ("Discount", "₹1,234.02", false),
+            ("Taxable value", "₹12,33,333.03", false),
+            ("CGST", "₹1,11,000.04", false),
+            ("SGST", "₹1,11,000.05", false),
+            ("Round-off", "₹0.06", false),
+            ("Grand total", "₹14,55,333.07", true),
+            ("Advance received", "₹5,00,000.08", false),
+            ("Balance payable", "₹9,55,333.09", true),
+        ];
+        let inter: &[(&str, &str, bool)] = &[
+            ("Total", "₹7.11", false),
+            ("Taxable value", "₹7.12", false),
+            ("IGST", "₹1.13", false),
+            ("Grand total", "₹8.14", true),
+        ];
+        let large: &[(&str, &str, bool)] = &[
+            ("Total", "₹99,99,99,99,999.21", false),
+            ("Taxable value", "₹99,99,99,99,999.22", false),
+            ("IGST", "₹17,99,99,99,999.23", false),
+            ("Grand total", "₹1,17,99,99,99,998.24", true),
+        ];
+        let marathi: &[(&str, &str, bool)] = &[
+            ("एकूण", "₹12,34,567.31", false),
+            ("करपात्र मूल्य", "₹12,34,567.32", false),
+            ("सीजीएसटी", "₹1,11,111.33", false),
+            ("एसजीएसटी", "₹1,11,111.34", false),
+            ("एकूण रक्कम", "₹14,56,789.35", true),
+        ];
+        for scale in [0.85, 1.0, 1.25] {
+            for (base, rows) in [
+                (ENGLISH, intra),
+                (ENGLISH, inter),
+                (ENGLISH, large),
+                (MARATHI, marathi),
+                (MARATHI, intra),
+            ] {
+                for long in [false, true] {
+                    let (data, line_amount) = if long {
+                        (long_document(base, scale), "₹99,99,99,999.00")
+                    } else {
+                        (with_layout(base, scale, 18), "₹4,44,444.44")
+                    };
+                    let data = with_totals(&data, rows, (!long).then_some(line_amount));
+                    let pages = pages_of(&data, &[]);
+                    let context = format!("scale {scale}, long {long}, first {}", rows[0].1);
+                    if long {
+                        assert!(pages.len() > 2, "{context}: totals after a page break");
+                    } else {
+                        let (_, _, right, _) = run_ending_with(&pages, &line_amount[3..]);
+                        assert!(
+                            (right - edge).abs() < 0.1,
+                            "{context}: line amount at {right}"
+                        );
+                    }
+
+                    let mut lefts = Vec::new();
+                    let mut last_y = None;
+                    for (label, amount, _) in rows {
+                        let (page, left, right, y) = run_ending_with(&pages, &amount[3..]);
+                        assert!(
+                            (right - edge).abs() < 0.1,
+                            "{context}: {label} {amount} ends at {right}, not {edge}"
+                        );
+                        let label_left = row_label_left(&pages, page, y, left, label);
+                        assert!(label_left.is_finite(), "{context}: no label for {label}");
+                        assert!(
+                            label_left < left - 4.0,
+                            "{context}: {label} overlaps its amount"
+                        );
+                        lefts.push(label_left);
+                        if let Some((previous_page, previous_y)) = last_y {
+                            assert!(
+                                (page, y) > (previous_page, previous_y),
+                                "{context}: row order"
+                            );
+                        }
+                        last_y = Some((page, y));
+                    }
+                    let first = lefts[0];
+                    assert!(
+                        lefts.iter().all(|left| (left - first).abs() < 0.1),
+                        "{context}: labels share one left edge: {lefts:?}"
+                    );
+                }
+            }
+        }
+    }
+
     #[test]
     fn bank_details_sit_between_the_summary_and_the_signature_and_are_never_split() {
         let page = &page_texts(ENGLISH)[0];
@@ -825,6 +964,21 @@ mod tests {
                 .position(|p| p.contains("Authorisedsignatory"))
                 .unwrap();
             assert!(signature >= title);
+        }
+    }
+
+    #[test]
+    fn trash_cleanup_recognises_rendered_pdfs_by_their_number() {
+        use crate::filesystem::trash_files::is_document_pdf;
+        let dir = tempfile::tempdir().unwrap();
+        for (data, number, other) in [
+            (ENGLISH, "PI/2030-31/001", "PI/2030-31/002"),
+            (MARATHI, "INV/2030-31/001", "INV/2030-31/01"),
+        ] {
+            let path = dir.path().join("rendered.pdf");
+            std::fs::write(&path, render(data, &[]).unwrap()).unwrap();
+            assert!(is_document_pdf(&path, number).unwrap(), "{number}");
+            assert!(!is_document_pdf(&path, other).unwrap(), "{other}");
         }
     }
 

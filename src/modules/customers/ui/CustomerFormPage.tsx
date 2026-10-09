@@ -390,6 +390,7 @@ export function CustomerFormPage() {
     setError(null);
     try {
       await customers.deletePermanently(customerId);
+      await documents.removeCustomerFiles(customerId);
       await navigate("/customers", { replace: true });
     } catch (cause) {
       setRemoval(null);
@@ -408,6 +409,9 @@ export function CustomerFormPage() {
       setTrashedAt(updated.trashedAt);
       setRemoval(null);
       setSaved(true);
+      // The record change stands even when its folder step fails; that failure is shown.
+      if (into) await documents.removeCustomerFiles(customerId);
+      else await documents.restoreCustomerFiles(customerId);
     } catch (cause) {
       failed("Customer Trash change failed", cause);
     } finally {

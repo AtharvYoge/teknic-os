@@ -8,6 +8,7 @@ use tauri::State;
 use crate::database::Database;
 use crate::error::{HostError, HostResult};
 use crate::filesystem::customers;
+use crate::filesystem::trash_files::{self, CustomerFiles};
 use crate::filesystem::AppPaths;
 use crate::pdf::{self, PdfRequest};
 use crate::StartupState;
@@ -135,4 +136,46 @@ pub async fn customer_folder_open(
         customers::folder_for_customer(connection, &paths.customers, &customer_id)
     })?;
     reveal(&folder)
+}
+
+/// Removes the PDFs of a document in Trash from `generated/` and its customer's folder. Owner only.
+#[tauri::command]
+pub async fn document_files_remove(
+    startup: State<'_, StartupState>,
+    database: State<'_, Database>,
+    document_id: String,
+) -> HostResult<Vec<String>> {
+    let paths = storage(&startup)?;
+    database.require_owner()?;
+    database.read_signed_in(|connection| {
+        trash_files::remove_document_files(connection, &paths, &document_id)
+    })
+}
+
+/// Removes the TEKNIC OS files in the folder of a customer in Trash (or deleted). Owner only.
+#[tauri::command]
+pub async fn customer_files_remove(
+    startup: State<'_, StartupState>,
+    database: State<'_, Database>,
+    customer_id: String,
+) -> HostResult<CustomerFiles> {
+    let paths = storage(&startup)?;
+    database.require_owner()?;
+    database.read_signed_in(|connection| {
+        trash_files::remove_customer_files(connection, &paths, &customer_id)
+    })
+}
+
+/// Recreates a restored customer's folder with the PDFs still under `generated/`. Owner only.
+#[tauri::command]
+pub async fn customer_files_restore(
+    startup: State<'_, StartupState>,
+    database: State<'_, Database>,
+    customer_id: String,
+) -> HostResult<Vec<String>> {
+    let paths = storage(&startup)?;
+    database.require_owner()?;
+    database.read_signed_in(|connection| {
+        trash_files::restore_customer_files(connection, &paths, &customer_id)
+    })
 }

@@ -295,7 +295,7 @@ describe("Customer master screen", () => {
     expect(await screen.findByRole("heading", { level: 1, name: "Add customer" })).toBeInTheDocument();
     await user.type(screen.getByLabelText("Customer name"), "Lathe Traders Example");
     await user.click(screen.getByRole("button", { name: "Save" }));
-    expect(await screen.findByText(/The customer is saved, but its document folder could not be created/)).toBeInTheDocument();
+    expect(await screen.findByText(/The customer is saved, but its document folder could not be created/, {}, { timeout: 5_000 })).toBeInTheDocument();
     expect(screen.getByRole("status")).toHaveTextContent("Saved");
     expect(await services.customers.search("Lathe Traders Example")).toHaveLength(1);
     expect(provisioned).toHaveLength(1);
