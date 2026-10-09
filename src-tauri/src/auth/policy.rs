@@ -39,6 +39,8 @@ const BUSINESS_TABLES: &[&str] = &[
     "historical_sightings",
     "historical_import_jobs",
     "historical_import_items",
+    "customer_trash",
+    "document_trash",
 ];
 
 const OWNER_ONLY_TABLES: &[&str] = &[
@@ -57,6 +59,8 @@ const OWNER_ONLY_TABLES: &[&str] = &[
     "product_prices",
     "document_number_series",
     "document_sequences",
+    "customer_trash",
+    "document_trash",
 ];
 
 const DOCUMENT_OWNER_COLUMNS: &[&str] = &[

@@ -11,7 +11,7 @@
     "tradeName": null,
     "legalName": null,
     "tagline": "Synthetic tagline",
-    "lines": ["Plot 1, Synthetic Estate", "Pune - 411000", "Maharashtra (27)", "Email: accounts@example.com"],
+    "lines": ["Plot 1, Synthetic Estate, Pune - 411000, Maharashtra (27)", "Email: accounts@example.com"],
     "hasLogo": false
   },
   "billTo": { "heading": "Bill to", "name": "Sample Customer", "lines": ["Plot 2", "Bengaluru - 560000", "Karnataka (29)"] },
@@ -71,10 +71,8 @@
       ["05/04/2030", "Synthetic 2", "₹2,50,000.00"]
     ]
   },
-  "sections": [
-    { "title": "Terms and conditions", "text": "1. Synthetic term one.\n2. Synthetic term two." },
-    { "title": "Jurisdiction", "text": "Pune" }
-  ],
+  "sections": [{ "title": "Jurisdiction", "text": "Pune" }],
+  "terms": { "title": "Terms and conditions", "text": "1. Synthetic term one.\n2. Synthetic term two." },
   "bank": {
     "title": "Bank details",
     "rows": [

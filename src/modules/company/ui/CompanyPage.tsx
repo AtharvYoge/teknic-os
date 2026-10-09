@@ -384,6 +384,9 @@ export function CompanyPage() {
             <Field id={`${formId}-phone`} label={t("company.fields.phone")} error={errorAt("phone")}>
               <input id={`${formId}-phone`} value={input.phone} onChange={(event) => { patch({ phone: event.target.value }); }} className={controlClass(Boolean(errorAt("phone")))} />
             </Field>
+            <Field id={`${formId}-phone2`} label={t("company.fields.phone2")} error={errorAt("phone2")}>
+              <input id={`${formId}-phone2`} value={input.phone2} onChange={(event) => { patch({ phone2: event.target.value }); }} className={controlClass(Boolean(errorAt("phone2")))} />
+            </Field>
             <Field id={`${formId}-email`} label={t("company.fields.email")} error={errorAt("email")}>
               <input id={`${formId}-email`} type="email" value={input.email} onChange={(event) => { patch({ email: event.target.value }); }} className={controlClass(Boolean(errorAt("email")))} />
             </Field>

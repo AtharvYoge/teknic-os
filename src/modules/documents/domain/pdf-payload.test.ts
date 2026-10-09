@@ -12,7 +12,7 @@ function shape(value: unknown): unknown {
     return Object.fromEntries(
       Object.entries(value)
         .sort(([a], [b]) => a.localeCompare(b))
-        .map(([key, item]) => [key, key === "advances" || key === "bank" ? "optional" : shape(item)]),
+        .map(([key, item]) => [key, key === "advances" || key === "bank" || key === "terms" ? "optional" : shape(item)]),
     );
   }
   return value === null || typeof value === "string" ? "text or null" : typeof value;
@@ -28,6 +28,7 @@ const document: CommercialDocument = {
   displayNumber: "PI/2030-31/001",
   cancelledAt: null,
   cancellationReason: null,
+  trashedAt: null,
   createdAt: "2030-04-01T04:30:00.000Z",
   updatedAt: "2030-04-01T04:30:00.000Z",
   sources: [],

@@ -369,6 +369,17 @@ and `logoMr` (an optional Marathi logo). The trade name is the display name prin
 legal name stays in the master and in the snapshot, and is printed as a small line on tax invoices when it differs.
 Version 1 snapshots keep their original header (legal name, then trade name) and address block exactly as issued.
 
+### 9.4a Deletion and Trash
+Nothing financial is physically deleted to hide it. A **draft** document is deleted (it never had a number); its
+version, lines, advances and conversion link go with it, and the audit row keeps only type, customer id and
+line count. A **finalized or cancelled** document can only be moved to Trash (`document_trash`) and restored;
+its row, number, versions, conversions and audit history are unchanged. A **customer** can be moved to Trash
+(hidden from lists, search, pickers and the copilot) or deactivated; it can be deleted for good only when no
+document and no evidence link refers to it. Trash, restore and permanent deletion need `customer.write` or
+`document.trash` (owner only) in the service and are refused for staff on the database connection. The copilot
+has no Trash or customer-deletion tool. The Trash page (`/trash`) lists both kinds with Restore, and offers
+permanent deletion only for an unused customer.
+
 ### 9.5 Audit (decision 12)
 `recordAudit(tx, …)` inserts into `audit_logs` inside the same transaction as the business change. Company saves
 do this. No asynchronous events are a source of truth. `audit_logs` is append-only (triggers reject `UPDATE` and
@@ -432,6 +443,13 @@ single place it is applied, and address labels come from the language file (`doc
 from the template. A future document designer produces and stores a `DocumentPresentation` and passes it here; it
 must not add code, calculations or live reads to the template. The same finalized version and presentation always
 give the same payload and PDF (tested).
+
+**Layout rules.** The issuer address prints as one line: the stored address lines are split on line breaks,
+trimmed and joined with commas (`joinedAddress`), and Typst wraps it. Phones (up to two, de-duplicated) and the
+e-mail go on the next line. The customer address is printed as stored. Terms and conditions are a separate
+`terms` field: when present they start on a new page after the signature, with the heading kept on the same
+page as the text, and they flow over as many pages as needed with the normal header and footer. When the document
+has no terms there is no extra page. Declaration, notes and jurisdiction stay before the signature.
 
 ### 9.8 Historical documents as evidence (decision 9) — implemented
 Imported files never enter `documents`. They live in `historical_documents` and related tables (migration 6).

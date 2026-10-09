@@ -154,3 +154,12 @@
     #label(d.signatory.label)
   ],
 )
+
+// Terms always start on their own page after the signature, and only when there are terms.
+// The heading sticks to the first lines; long text flows onto further pages.
+#let terms = d.at("terms", default: none)
+#if terms != none {
+  pagebreak()
+  block(sticky: true, below: 4pt, text(size: 10pt, weight: "bold", terms.title))
+  block(breakable: true, width: 100%, terms.text)
+}

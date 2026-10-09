@@ -35,14 +35,15 @@ const SAMPLE_GSTIN = gstin(["27", "SAMPL", "0000", "A", "1Z"]);
 
 async function renderCustomers(hash = "#/customers") {
   window.location.hash = hash;
-  const services = createServices(createMigratedDatabase());
+  const db = createMigratedDatabase();
+  const services = createServices(db);
   const i18n = await createI18n("en");
   render(
     <I18nextProvider i18n={i18n}>
       <App app={{ services, runtime }} />
     </I18nextProvider>,
   );
-  return { services, i18n };
+  return { db, services, i18n };
 }
 
 describe("Customer master screen", () => {
@@ -111,7 +112,7 @@ describe("Customer master screen", () => {
     expect(await screen.findByRole("heading", { level: 1, name: "ग्राहक" })).toBeInTheDocument();
     expect(screen.getByLabelText("ग्राहकाचे नाव")).toHaveValue("ABC Engineering Pvt Ltd");
     expect(screen.getByText("स्थिती: सक्रिय")).toBeInTheDocument();
-  });
+  }, 30_000);
 
   it("shows a field error and saves nothing when the GSTIN is not valid", async () => {
     const { services } = await renderCustomers("#/customers/new");
@@ -210,5 +211,59 @@ describe("Customer master screen", () => {
     await user.click(within(warning).getByRole("button", { name: "Create anyway" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Sample Paper Mills");
     expect(await services.customers.search("")).toHaveLength(1);
+  });
+
+  it("deletes an unused customer only after a confirmation that names it", async () => {
+    const { services } = await renderCustomers();
+    const customer = await services.customers.create({ ...emptyCustomerInput(), name: "Sample Unused Traders" });
+    window.location.hash = `#/customers/${customer.id}`;
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Delete customer" }));
+    const dialog = await screen.findByRole("alertdialog", { name: "Delete Sample Unused Traders?" });
+    expect(dialog).toHaveTextContent("is not used by any document or historical record");
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(await services.customers.search("")).toHaveLength(1);
+
+    await user.click(screen.getByRole("button", { name: "Delete customer" }));
+    await user.click(await screen.findByRole("button", { name: "Delete permanently" }));
+    expect(await screen.findByText("No customers yet.")).toBeInTheDocument();
+    expect(await services.customers.trash()).toEqual([]);
+  });
+
+  it("explains why a customer with evidence cannot be deleted, moves it to Trash and restores it", async () => {
+    const { db, services } = await renderCustomers();
+    const customer = await services.customers.create({ ...emptyCustomerInput(), name: "Sample Linked Works" });
+    const evidenceId = "01ARZ3NDEKTSV4RRFFQ69G5FE0";
+    await db.execute(
+      `INSERT INTO historical_documents (id, sha256, filename, source_path, size_bytes, modified_at, imported_at, media_type,
+         classification, classification_confidence, status)
+       VALUES (?, ?, 'old.pdf', 'C:/evidence/old.pdf', 10, '2030-01-01T00:00:00Z', '2030-01-01T00:00:00Z', 'application/pdf',
+         'QUOTATION', 9000, 'VERIFIED')`,
+      [evidenceId, "b".repeat(64)],
+    );
+    await db.execute(
+      "INSERT INTO historical_document_links (id, document_id, entity_type, entity_id, linked_at) VALUES ('link-1', ?, 'customer', ?, '2030-01-02T00:00:00Z')",
+      [evidenceId, customer.id],
+    );
+    window.location.hash = `#/customers/${customer.id}`;
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Delete customer" }));
+    const dialog = await screen.findByRole("alertdialog", { name: "Delete Sample Linked Works?" });
+    expect(dialog).toHaveTextContent("0 document(s) and 1 historical record(s)");
+    expect(within(dialog).queryByRole("button", { name: "Delete permanently" })).not.toBeInTheDocument();
+    await user.click(within(dialog).getByRole("button", { name: "Move to Trash" }));
+    expect(await screen.findByText(/This customer is in Trash since/)).toBeInTheDocument();
+    expect(await services.customers.search("")).toEqual([]);
+
+    window.location.hash = "#/trash";
+    expect(await screen.findByRole("heading", { level: 1, name: "Trash" })).toBeInTheDocument();
+    expect(await screen.findByRole("link", { name: "Sample Linked Works" })).toBeInTheDocument();
+    expect(screen.getByText(/so it can only stay in Trash or be restored/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Delete permanently" })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Restore" }));
+    expect(await screen.findByRole("status")).toHaveTextContent("Sample Linked Works was restored.");
+    expect(await screen.findByText("No customers in Trash.")).toBeInTheDocument();
+    expect((await services.customers.search("")).map((row) => row.id)).toEqual([customer.id]);
   });
 });

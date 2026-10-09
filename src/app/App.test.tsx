@@ -65,6 +65,7 @@ describe("App shell", () => {
       "Customers",
       "Machines & Products",
       "Document Vault",
+      "Trash",
       "Search",
       "Company",
       "Audit Log",

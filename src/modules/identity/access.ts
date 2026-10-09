@@ -17,6 +17,7 @@ export type Permission =
   | "document.draft"
   | "document.finalize"
   | "document.cancel"
+  | "document.trash"
   | "document.numbering"
   | "historical.review"
   | "backup"

@@ -15,7 +15,7 @@ import { parseDraftInput } from "../domain/validation";
 import { authorize, defaultDocumentDeps, requireDocument, type DocumentDeps } from "./context";
 import { convertDocument, convertibleLines } from "./conversion";
 import { draftDefaults, lineFromProduct, previewDraft, writeDraft, type DraftPreview } from "./drafts";
-import { cancelDocument, deleteDraft, finalizeDocument } from "./lifecycle";
+import { cancelDocument, deleteDraft, finalizeDocument, moveToTrash, restoreFromTrash } from "./lifecycle";
 import { numbering, updateNumbering, type NumberingRow, type NumberingUpdate } from "./numbering";
 import { generatePdf, pdfPayload, unavailableRenderer, type PdfRenderer } from "./pdf";
 
@@ -34,6 +34,9 @@ export interface DocumentService {
   search(filters: DocumentSearch): Promise<DocumentListItem[]>;
   finalize(id: string): Promise<CommercialDocument>;
   cancel(id: string, reason: string): Promise<CommercialDocument>;
+  /** Finalized or cancelled documents only. Issued documents are never physically deleted. */
+  moveToTrash(id: string): Promise<CommercialDocument>;
+  restoreFromTrash(id: string): Promise<CommercialDocument>;
   convertibleLines(id: string): Promise<ConvertibleLine[]>;
   convert(sourceId: string, selections: readonly ConversionSelection[]): Promise<CommercialDocument>;
   numbering(): Promise<NumberingRow[]>;
@@ -77,6 +80,8 @@ export function createDocumentService(
     search: (filters) => db.transaction((tx) => deps.repositoryFor(tx).search(filters), { label: "document.search" }),
     finalize: async (id) => finalizeDocument(await authorize(deps, "document.finalize"), id),
     cancel: async (id, reason) => cancelDocument(await authorize(deps, "document.cancel"), id, reason),
+    moveToTrash: async (id) => moveToTrash(await authorize(deps, "document.trash"), id),
+    restoreFromTrash: async (id) => restoreFromTrash(await authorize(deps, "document.trash"), id),
     convertibleLines: (id) => convertibleLines(deps, id),
     convert: async (sourceId, selections) => convertDocument(await authorize(deps, "document.draft"), sourceId, selections),
     numbering: () => numbering(deps),

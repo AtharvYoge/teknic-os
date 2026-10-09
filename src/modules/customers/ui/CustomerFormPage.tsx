@@ -2,6 +2,8 @@ import { useEffect, useId, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useLocation, useNavigate, useParams } from "react-router";
 import { useServices } from "@/app/app-context";
+import { useIsOwner } from "@/app/session-context";
+import { useFormat } from "@/app/use-format";
 import { Button } from "@/components/ui/Button";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { Panel } from "@/components/ui/Panel";
@@ -14,6 +16,7 @@ import {
   customerToInput,
   emptyCustomerInput,
   type CustomerAddressInput,
+  type CustomerDependencies,
   type CustomerInput,
   type CustomerNameMatch,
 } from "../domain/model";
@@ -176,6 +179,8 @@ export function CustomerFormPage() {
   const { customers } = useServices();
   const formId = useId();
   const language = asLanguage(i18n.resolvedLanguage);
+  const isOwner = useIsOwner();
+  const format = useFormat();
 
   const [input, setInput] = useState<CustomerInput>(emptyCustomerInput);
   const [aliasDraft, setAliasDraft] = useState("");
@@ -190,6 +195,8 @@ export function CustomerFormPage() {
   const [saved, setSaved] = useState(arrivedSaved);
   const [ready, setReady] = useState(!customerId);
   const [confirming, setConfirming] = useState<"deactivate" | "reactivate" | null>(null);
+  const [trashedAt, setTrashedAt] = useState<string | null>(null);
+  const [removal, setRemoval] = useState<CustomerDependencies | "checking" | null>(null);
   const [seenCustomerId, setSeenCustomerId] = useState(customerId);
   if (customerId !== seenCustomerId) {
     setSeenCustomerId(customerId);
@@ -200,12 +207,14 @@ export function CustomerFormPage() {
       setSimilar([]);
       setError(null);
       setConfirming(null);
+      setRemoval(null);
       setAliasDraft("");
       setMissing(false);
       setReady(!customerId);
       if (!customerId) {
         setInput(emptyCustomerInput());
         setActive(true);
+        setTrashedAt(null);
       }
     }
   }
@@ -218,6 +227,7 @@ export function CustomerFormPage() {
         if (!activeLoad) return;
         setInput(customerToInput(customer));
         setActive(customer.isActive);
+        setTrashedAt(customer.trashedAt);
         setMissing(false);
         setReady(true);
       },
@@ -335,6 +345,55 @@ export function CustomerFormPage() {
       const appError = toAppError(cause);
       setError(appError);
       logger.error("Customer status change failed", { code: appError.code, detail: appError.detail });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const failed = (label: string, cause: unknown) => {
+    const appError = toAppError(cause);
+    setError(appError);
+    logger.error(label, { code: appError.code, detail: appError.detail });
+  };
+
+  const openRemoval = async () => {
+    if (!customerId) return;
+    clearResult();
+    setRemoval("checking");
+    try {
+      setRemoval(await customers.dependencies(customerId));
+    } catch (cause) {
+      setRemoval(null);
+      failed("Customer dependency check failed", cause);
+    }
+  };
+
+  const deletePermanently = async () => {
+    if (!customerId) return;
+    setSaving(true);
+    setError(null);
+    try {
+      await customers.deletePermanently(customerId);
+      await navigate("/customers", { replace: true });
+    } catch (cause) {
+      setRemoval(null);
+      failed("Customer deletion failed", cause);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const changeTrash = async (into: boolean) => {
+    if (!customerId) return;
+    setSaving(true);
+    setError(null);
+    try {
+      const updated = into ? await customers.moveToTrash(customerId) : await customers.restoreFromTrash(customerId);
+      setTrashedAt(updated.trashedAt);
+      setRemoval(null);
+      setSaved(true);
+    } catch (cause) {
+      failed("Customer Trash change failed", cause);
     } finally {
       setSaving(false);
     }
@@ -516,6 +575,22 @@ export function CustomerFormPage() {
             {t("common.saved")}
           </p>
         )}
+        {trashedAt !== null && (
+          <div role="status" className="flex flex-wrap items-center gap-3 rounded-md border border-amber-300 bg-amber-50 px-4 py-3 text-amber-950">
+            <p className="grow">{t("customers.removal.trashedBanner", { date: format.dateTime(trashedAt) })}</p>
+            {isOwner && (
+              <Button
+                type="button"
+                disabled={saving}
+                onClick={() => {
+                  void changeTrash(false);
+                }}
+              >
+                {t("customers.removal.restore")}
+              </Button>
+            )}
+          </div>
+        )}
 
         <Panel title={t("customers.sections.basic")}>
           <div className="grid gap-3 sm:grid-cols-2">
@@ -693,6 +768,56 @@ export function CustomerFormPage() {
           </Field>
         </Panel>
 
+        {removal !== null && (
+          <div role="alertdialog" aria-label={t("customers.removal.title", { name: input.name })} className="rounded-md border-2 border-red-300 bg-red-50 px-4 py-3 text-red-950">
+            <p className="font-medium">{t("customers.removal.title", { name: input.name })}</p>
+            {removal === "checking" ? (
+              <p className="mt-1">{t("customers.removal.checking")}</p>
+            ) : removal.documents === 0 && removal.evidence === 0 ? (
+              <p className="mt-1">{t("customers.removal.permanentHelp", { name: input.name })}</p>
+            ) : (
+              <>
+                <p className="mt-1">{t("errors.customerInUse", { name: input.name, documents: removal.documents, evidence: removal.evidence })}</p>
+                <p className="mt-1">{t("customers.removal.trashHelp")}</p>
+              </>
+            )}
+            <div className="mt-3 flex flex-wrap gap-2">
+              {removal !== "checking" && removal.documents === 0 && removal.evidence === 0 && (
+                <Button
+                  type="button"
+                  variant="primary"
+                  disabled={saving}
+                  onClick={() => {
+                    void deletePermanently();
+                  }}
+                >
+                  {t("customers.removal.confirmPermanent")}
+                </Button>
+              )}
+              {removal !== "checking" && trashedAt === null && (
+                <Button
+                  type="button"
+                  variant={removal.documents === 0 && removal.evidence === 0 ? "secondary" : "primary"}
+                  disabled={saving}
+                  onClick={() => {
+                    void changeTrash(true);
+                  }}
+                >
+                  {t("customers.removal.moveToTrash")}
+                </Button>
+              )}
+              <Button
+                type="button"
+                onClick={() => {
+                  setRemoval(null);
+                }}
+              >
+                {t("common.cancel")}
+              </Button>
+            </div>
+          </div>
+        )}
+
         <div className="flex flex-wrap items-center gap-2">
           {confirming ? (
             <>
@@ -737,6 +862,16 @@ export function CustomerFormPage() {
                   }}
                 >
                   {active ? t("customers.deactivate") : t("customers.reactivate")}
+                </Button>
+              )}
+              {customerId && isOwner && removal === null && (
+                <Button
+                  type="button"
+                  onClick={() => {
+                    void openRemoval();
+                  }}
+                >
+                  {t("customers.removal.open")}
                 </Button>
               )}
               {customerId && (

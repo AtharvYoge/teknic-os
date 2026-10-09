@@ -363,7 +363,8 @@ describe("complete document workflow", () => {
       );
       expect(english.amountInWords.value.startsWith("Rupees ")).toBe(true);
       expect(english.amountInWords.value.endsWith(" Only")).toBe(true);
-      expect(english.sections.map((section) => section.title)).toContain("Terms and conditions");
+      expect(english.terms?.title).toBe("Terms and conditions");
+      expect(english.sections.map((section) => section.title)).not.toContain("Terms and conditions");
       expect(english.signatory.label).toBe("Authorised signatory");
       expect(english.signatory.forCompany).toBe("For Sample Engineering Pvt Ltd");
 

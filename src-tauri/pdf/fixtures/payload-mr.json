@@ -11,7 +11,7 @@
     "tradeName": null,
     "legalName": null,
     "tagline": null,
-    "lines": ["Plot 1", "Pune - 411000", "Maharashtra (27)"],
+    "lines": ["Plot 1, Pune - 411000, Maharashtra (27)", "फोन: 020-4000-0000, 020-4000-0001"],
     "hasLogo": false
   },
   "billTo": { "heading": "बिल प्राप्तकर्ता", "name": "Sample Customer", "lines": ["Plot 2", "Pune - 411000", "Maharashtra (27)"] },
@@ -63,7 +63,8 @@
     "words": { "label": "कर रक्कम (अक्षरी)", "value": "एक लाख त्रेपन्न हजार रुपये फक्त" }
   },
   "advances": null,
-  "sections": [{ "title": "अटी व शर्ती", "text": "1. नमुना अट." }],
+  "sections": [{ "title": "अधिकारक्षेत्र", "text": "पुणे" }],
+  "terms": null,
   "bank": null,
   "signatory": { "forCompany": "Sample Industries करिता", "name": null, "designation": null, "label": "अधिकृत स्वाक्षरी" },
   "footer": "चूक-भूल देणे-घेणे."

@@ -175,6 +175,7 @@ describe("customer snapshot", () => {
     aliases: ["ABC"],
     notes: null,
     isActive: true,
+    trashedAt: null,
     createdAt: "2030-04-01T09:30:00.000Z",
     updatedAt: "2030-04-01T09:30:00.000Z",
   };

@@ -63,6 +63,8 @@ export interface PdfPayload {
   taxSummary: { title: string; headers: string[]; rows: string[][]; words: PdfRow };
   advances: { title: string; headers: string[]; rows: string[][] } | null;
   sections: { title: string; text: string }[];
+  /** Printed on its own page after the signature. Null when the document has no terms. */
+  terms: { title: string; text: string } | null;
   bank: { title: string; rows: PdfRow[] } | null;
   signatory: { forCompany: string; name: string | null; designation: string | null; label: string };
   footer: string;
@@ -85,6 +87,18 @@ function addressLines(address: AddressLike | null): string[] {
   lines.push(`${address.city} - ${address.pincode}`);
   lines.push(`${address.state} (${address.stateCode})${address.country && address.country !== "India" ? `, ${address.country}` : ""}`);
   return lines;
+}
+
+/**
+ * The issuer address as one logical line: each stored line (and any line break typed inside one)
+ * is a fragment, joined with commas. Customer addresses keep `addressLines`.
+ */
+export function joinedAddress(address: AddressLike | null): string {
+  return addressLines(address)
+    .flatMap((line) => line.split(/\r?\n/))
+    .map((fragment) => fragment.trim().replace(/^[,\s]+|[,\s]+$/g, "").replace(/\s*,[\s,]*/g, ", "))
+    .filter((fragment) => fragment !== "")
+    .join(", ");
 }
 
 function money(paise: number): string {
@@ -126,20 +140,27 @@ export function buildPdfPayload(
   const addressBlock =
     addressKind === null
       ? [
-          ...addressLines(issuer.registeredAddress),
-          ...(issuer.plantAddress ? [`${labels.plant}: ${addressLines(issuer.plantAddress).join(", ")}`] : []),
-        ]
+          joinedAddress(issuer.registeredAddress),
+          ...(issuer.plantAddress ? [`${labels.plant}: ${joinedAddress(issuer.plantAddress)}`] : []),
+        ].filter((line) => line !== "")
       : selected
-        ? [`${labels.addressKinds[addressKind]}: ${addressLines(selected)[0] ?? ""}`, ...addressLines(selected).slice(1)]
+        ? [`${labels.addressKinds[addressKind]}: ${joinedAddress(selected)}`]
         : [];
+  const phones = [issuer.phone, issuer.phone2 ?? null]
+    .map((value) => value?.trim() ?? "")
+    .filter((value, index, all) => value !== "" && all.indexOf(value) === index);
+  const contactLine = [
+    phones.length > 0 ? `${labels.phone}: ${phones.join(", ")}` : null,
+    issuer.email ? `${labels.email}: ${issuer.email}` : null,
+  ]
+    .filter((part): part is string => part !== null)
+    .join("  ·  ");
   const issuerLines = [
     ...addressBlock,
+    ...(contactLine ? [contactLine] : []),
     ...(issuer.gstin ? [`${labels.gstin}: ${issuer.gstin}`] : []),
     ...(issuer.pan ? [`${labels.pan}: ${issuer.pan}`] : []),
     ...(issuer.udyamNumber ? [`${labels.udyam}: ${issuer.udyamNumber}`] : []),
-    ...[issuer.phone ? `${labels.phone}: ${issuer.phone}` : null, issuer.email ? `${labels.email}: ${issuer.email}` : null].filter(
-      (line): line is string => line !== null,
-    ),
   ];
 
   const buyerLines = [
@@ -238,8 +259,8 @@ export function buildPdfPayload(
       : [row.hsnSac ?? "", money(row.taxablePaise), formatPercent(row.gstRateBp), money(row.igstPaise), money(row.taxPaise)],
   );
 
+  const terms = version.terms?.trim() ? { title: labels.terms, text: version.terms } : null;
   const sections = [
-    { title: labels.terms, text: version.terms },
     { title: labels.declaration, text: version.declaration },
     { title: labels.notes, text: version.notes },
     { title: labels.jurisdiction, text: version.jurisdiction },
@@ -295,6 +316,7 @@ export function buildPdfPayload(
             rows: version.advances.map((advance) => [date(advance.receivedOn), advance.reference ?? "", money(advance.amountPaise)]),
           },
     sections,
+    terms,
     bank: bank
       ? {
           title: labels.bank,

@@ -34,6 +34,7 @@ const documentRow = z.object({
   current_version_id: column.text().nullable(),
   cancelled_at: column.timestamp().nullable(),
   cancellation_reason: column.text().nullable(),
+  trashed_at: column.text().nullable(),
   created_at: column.timestamp(),
   updated_at: column.timestamp(),
 });
@@ -125,6 +126,7 @@ const listRow = z.object({
   customer_name: column.text().nullable(),
   customer_gstin: column.text().nullable(),
   grand_total_paise: nullableTotal,
+  trashed_at: column.text().nullable(),
 });
 
 const seriesRow = z.object({
@@ -220,6 +222,8 @@ export interface DocumentRepository {
   /** Returns the next sequence and advances the counter. Call only inside the finalize transaction. */
   allocateSequence(type: DocumentType, fiscalYear: string): Promise<number>;
   search(filters: DocumentSearch): Promise<DocumentListItem[]>;
+  trash(documentId: string, at: string, userId: string | null): Promise<void>;
+  restore(documentId: string): Promise<void>;
 }
 
 function badRow(detail: string): AppError {
@@ -433,7 +437,9 @@ export function createDocumentRepository(db: SqlExecutor): DocumentRepository {
         db,
         documentRow,
         `SELECT id, document_type, status, customer_id, fiscal_year, sequence_number, display_number, current_version_id,
-                cancelled_at, cancellation_reason, created_at, updated_at
+                cancelled_at, cancellation_reason,
+                (SELECT trashed_at FROM document_trash t WHERE t.document_id = documents.id) AS trashed_at,
+                created_at, updated_at
          FROM documents WHERE id = ?`,
         [id],
       );
@@ -464,6 +470,7 @@ export function createDocumentRepository(db: SqlExecutor): DocumentRepository {
         displayNumber: row.display_number,
         cancelledAt: row.cancelled_at,
         cancellationReason: row.cancellation_reason,
+        trashedAt: row.trashed_at,
         createdAt: row.created_at,
         updatedAt: row.updated_at,
         version,
@@ -709,10 +716,12 @@ export function createDocumentRepository(db: SqlExecutor): DocumentRepository {
         db,
         listRow,
         `SELECT d.id, d.document_type, d.status, d.display_number, v.document_date, v.customer_name, v.customer_gstin,
-                v.grand_total_paise
+                v.grand_total_paise, t.trashed_at
          FROM documents d
          JOIN document_versions v ON v.id = d.current_version_id
-         WHERE (?1 IS NULL
+         LEFT JOIN document_trash t ON t.document_id = d.id
+         WHERE (t.document_id IS NOT NULL) = ?6
+           AND (?1 IS NULL
                 OR lower(ifnull(d.display_number, '')) LIKE ?1 ESCAPE '~'
                 OR lower(ifnull(v.customer_name, '')) LIKE ?1 ESCAPE '~'
                 OR lower(ifnull(v.customer_gstin, '')) LIKE ?1 ESCAPE '~')
@@ -728,6 +737,7 @@ export function createDocumentRepository(db: SqlExecutor): DocumentRepository {
           filters.status,
           filters.dateFrom.trim() === "" ? null : filters.dateFrom.trim(),
           filters.dateTo.trim() === "" ? null : filters.dateTo.trim(),
+          filters.trashed ? 1 : 0,
         ],
       );
       return rows.map(
@@ -740,8 +750,17 @@ export function createDocumentRepository(db: SqlExecutor): DocumentRepository {
           customerName: row.customer_name,
           customerGstin: row.customer_gstin,
           grandTotalPaise: row.grand_total_paise,
+          trashedAt: row.trashed_at,
         }),
       );
+    },
+
+    async trash(documentId, at, userId) {
+      await db.execute("INSERT INTO document_trash (document_id, trashed_at, user_id) VALUES (?, ?, ?)", [documentId, at, userId]);
+    },
+
+    async restore(documentId) {
+      await db.execute("DELETE FROM document_trash WHERE document_id = ?", [documentId]);
     },
   };
 }

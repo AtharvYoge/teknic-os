@@ -22,6 +22,7 @@ import type { BootstrappedApp } from "./bootstrap";
 import { AppShell } from "./layout/AppShell";
 import { PLANNED_ITEMS } from "./navigation";
 import { PlannedModulePage } from "./pages/PlannedModulePage";
+import { TrashPage } from "./pages/TrashPage";
 import { SessionProvider } from "./session-context";
 
 /** Lets existing screen tests open the shell without a Rust session. Production always passes `session`. */
@@ -95,6 +96,7 @@ function SignedInApp({ user, onSignedOut }: { user: SignedInUser; onSignedOut: (
             <Route path="copilot" element={<CopilotPage />} />
             <Route path="vault" element={<HistoricalImportPage />} />
             <Route path="vault/:documentId" element={<HistoricalDocumentPage />} />
+            <Route path="trash" element={<TrashPage />} />
             {PLANNED_ITEMS.map((item) => (
               <Route key={item.id} path={item.path.slice(1)} element={<PlannedModulePage id={item.id} icon={item.icon} />} />
             ))}

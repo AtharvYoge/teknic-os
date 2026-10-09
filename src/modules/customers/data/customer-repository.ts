@@ -6,6 +6,7 @@ import type {
   Customer,
   CustomerAddress,
   CustomerAlias,
+  CustomerDependencies,
   CustomerListItem,
   CustomerNameMatch,
   NormalizedCustomer,
@@ -22,8 +23,18 @@ const customerRow = z.object({
   notes: column.text().nullable(),
   shipping_same_as_billing: column.boolean(),
   is_active: column.boolean(),
+  trashed_at: column.text().nullable(),
   created_at: column.timestamp(),
   updated_at: column.timestamp(),
+});
+
+const countRow = z.object({ n: column.integer() });
+
+const trashRow = z.object({
+  id: column.text(),
+  name: column.text(),
+  gstin: column.text().nullable(),
+  trashed_at: column.text(),
 });
 
 const addressRow = z.object({
@@ -106,6 +117,12 @@ export interface CustomerRepository {
   /** Deterministic local search. A later search module can replace this method only. */
   search(query: string): Promise<CustomerListItem[]>;
   similarNames(normalizedName: string, exceptId: string | null): Promise<CustomerNameMatch[]>;
+  dependencies(id: string): Promise<CustomerDependencies>;
+  trash(id: string, at: string, userId: string | null): Promise<void>;
+  restore(id: string): Promise<void>;
+  /** Removes the customer and its own addresses, contact and aliases. Fails if a document refers to it. */
+  delete(id: string): Promise<void>;
+  listTrash(): Promise<{ id: string; name: string; gstin: string | null; trashedAt: string }[]>;
 }
 
 function badRow(detail: string): AppError {
@@ -124,7 +141,10 @@ function requiredStateCode(value: string): GstStateCode {
 }
 
 const CUSTOMER_COLUMNS = `id, name, gstin, pan, udyam_number, state_code, notes, shipping_same_as_billing,
-  is_active, created_at, updated_at`;
+  is_active, (SELECT trashed_at FROM customer_trash t WHERE t.customer_id = customers.id) AS trashed_at,
+  created_at, updated_at`;
+
+const NOT_TRASHED = "NOT EXISTS (SELECT 1 FROM customer_trash t WHERE t.customer_id = c.id)";
 
 const SEARCH_LIMIT = 200;
 
@@ -189,6 +209,7 @@ export function createCustomerRepository(db: SqlExecutor): CustomerRepository {
         aliases: aliases.map((item) => item.alias),
         notes: row.notes,
         isActive: row.is_active,
+        trashedAt: row.trashed_at,
         createdAt: row.created_at,
         updatedAt: row.updated_at,
       };
@@ -327,7 +348,7 @@ export function createCustomerRepository(db: SqlExecutor): CustomerRepository {
     async search(query) {
       const trimmed = query.trim();
       if (trimmed === "") {
-        const rows = await selectRows(db, listRow, `${LIST_SQL} ORDER BY c.name COLLATE NOCASE, c.id LIMIT ${SEARCH_LIMIT}`);
+        const rows = await selectRows(db, listRow, `${LIST_SQL} WHERE ${NOT_TRASHED} ORDER BY c.name COLLATE NOCASE, c.id LIMIT ${SEARCH_LIMIT}`);
         return rows.map(toListItem);
       }
       const namePattern = likeContains(normalizeLabel(trimmed));
@@ -340,11 +361,12 @@ export function createCustomerRepository(db: SqlExecutor): CustomerRepository {
          LEFT JOIN customer_addresses b ON b.customer_id = c.id AND b.kind = 'BILLING'
          LEFT JOIN customer_aliases a ON a.customer_id = c.id
          LEFT JOIN customer_contacts ct ON ct.customer_id = c.id
-         WHERE c.name_normalized LIKE ?1 ESCAPE '~'
+         WHERE ${NOT_TRASHED}
+           AND (c.name_normalized LIKE ?1 ESCAPE '~'
             OR a.alias_normalized LIKE ?1 ESCAPE '~'
             OR lower(ifnull(ct.contact_name, '')) LIKE ?1 ESCAPE '~'
             OR ifnull(c.gstin, '') LIKE ?2 ESCAPE '~'
-            OR ifnull(c.pan, '') LIKE ?2 ESCAPE '~'
+            OR ifnull(c.pan, '') LIKE ?2 ESCAPE '~')
          ORDER BY c.name COLLATE NOCASE, c.id
          LIMIT ${SEARCH_LIMIT}`,
         [namePattern, idPattern],
@@ -378,6 +400,40 @@ export function createCustomerRepository(db: SqlExecutor): CustomerRepository {
         isActive: row.is_active,
         exactName: row.exact_name,
       }));
+    },
+
+    async dependencies(id) {
+      const documents = await selectOptional(db, countRow, "SELECT count(*) AS n FROM documents WHERE customer_id = ?", [id]);
+      const evidence = await selectOptional(
+        db,
+        countRow,
+        "SELECT count(*) AS n FROM historical_document_links WHERE entity_type = 'customer' AND entity_id = ?",
+        [id],
+      );
+      return { documents: documents?.n ?? 0, evidence: evidence?.n ?? 0 };
+    },
+
+    async trash(id, at, userId) {
+      await db.execute("INSERT INTO customer_trash (customer_id, trashed_at, user_id) VALUES (?, ?, ?)", [id, at, userId]);
+    },
+
+    async restore(id) {
+      await db.execute("DELETE FROM customer_trash WHERE customer_id = ?", [id]);
+    },
+
+    async delete(id) {
+      const result = await db.execute("DELETE FROM customers WHERE id = ?", [id]);
+      if (result.changes !== 1) throw badRow(`customers ${id} was not deleted.`);
+    },
+
+    async listTrash() {
+      const rows = await selectRows(
+        db,
+        trashRow,
+        `SELECT c.id, c.name, c.gstin, t.trashed_at FROM customer_trash t JOIN customers c ON c.id = t.customer_id
+         ORDER BY t.trashed_at DESC, c.id`,
+      );
+      return rows.map((row) => ({ id: row.id, name: row.name, gstin: row.gstin, trashedAt: row.trashed_at }));
     },
   };
 }

@@ -49,6 +49,7 @@ function profile(over: Partial<CompanyProfile> = {}): CompanyProfile {
     plantAddress: null,
     defaultAddressKind: null,
     phone: "020-4000-0000",
+    phone2: null,
     email: "accounts@example.com",
     bankAccount: null,
     documentText: { terms: "Payment in 30 days.", declaration: null, notes: null, jurisdiction: null },

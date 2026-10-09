@@ -17,3 +17,7 @@ export function documentCannotBeCancelled(id: string, status: string): AppError 
 export function conversionInvalid(detail: string): AppError {
   return new AppError("DOCUMENT_CONVERSION_INVALID", "errors.documentConversionInvalid", { detail });
 }
+
+export function documentNotTrashable(id: string, status: string): AppError {
+  return new AppError("DOCUMENT_NOT_TRASHABLE", "errors.documentNotTrashable", { detail: `${id} is ${status}` });
+}

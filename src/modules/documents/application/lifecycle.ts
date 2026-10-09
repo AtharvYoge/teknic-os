@@ -4,7 +4,7 @@ import { createCompanyRepository, toIssuerSnapshot } from "@/modules/company";
 import { createCustomerRepository, toCustomerSnapshot } from "@/modules/customers";
 import type { DocumentRepository } from "../data/document-repository";
 import { calculateDraft, resolveDocumentTaxContext } from "../domain/calculation";
-import { conversionInvalid, documentCannotBeCancelled, documentNotEditable } from "../domain/errors";
+import { conversionInvalid, documentCannotBeCancelled, documentNotEditable, documentNotTrashable } from "../domain/errors";
 import type { CommercialDocument } from "../domain/model";
 import { formatDisplayNumber } from "../domain/numbering";
 import { DocumentValidationError, type FieldError } from "../domain/validation";
@@ -167,5 +167,52 @@ export async function deleteDraft(deps: DocumentDeps, id: string): Promise<void>
       );
     },
     { label: "document.delete_draft" },
+  );
+}
+
+/**
+ * Hides an issued document from ordinary lists. The document, its number, versions, conversions and
+ * audit history are untouched; only a document_trash row is added. Drafts are deleted instead.
+ */
+export async function moveToTrash(deps: DocumentDeps, id: string): Promise<CommercialDocument> {
+  return deps.db.transaction(
+    async (tx) => {
+      const repository = deps.repositoryFor(tx);
+      const document = await requireDocument(repository, id);
+      if (document.status === "DRAFT" || document.trashedAt !== null) {
+        throw documentNotTrashable(id, document.trashedAt === null ? document.status : "TRASHED");
+      }
+      const at = deps.clock.now();
+      await repository.trash(id, at, deps.actor?.id ?? null);
+      await deps.audit(
+        tx,
+        auditRecord(deps, "document.trashed", id, "Moved document to Trash", null, {
+          status: document.status,
+          displayNumber: document.displayNumber,
+        }),
+      );
+      return requireDocument(repository, id);
+    },
+    { label: "document.trash" },
+  );
+}
+
+export async function restoreFromTrash(deps: DocumentDeps, id: string): Promise<CommercialDocument> {
+  return deps.db.transaction(
+    async (tx) => {
+      const repository = deps.repositoryFor(tx);
+      const document = await requireDocument(repository, id);
+      if (document.trashedAt === null) return document;
+      await repository.restore(id);
+      await deps.audit(
+        tx,
+        auditRecord(deps, "document.restored", id, "Restored document from Trash", { trashedAt: document.trashedAt }, {
+          status: document.status,
+          displayNumber: document.displayNumber,
+        }),
+      );
+      return requireDocument(repository, id);
+    },
+    { label: "document.restore" },
   );
 }

@@ -57,6 +57,8 @@ export interface CompanyInput {
   /** Address new documents print unless the draft chooses another. */
   defaultAddressKind: AddressKind;
   phone: string;
+  /** Optional second number, printed after the first. */
+  phone2: string;
   email: string;
   bank: BankInput;
   terms: string;
@@ -107,6 +109,7 @@ export interface CompanyProfile {
   plantAddress: PostalAddress | null;
   defaultAddressKind: AddressKind | null;
   phone: string | null;
+  phone2: string | null;
   email: string | null;
   bankAccount: BankAccount | null;
   documentText: DocumentText;
@@ -159,6 +162,8 @@ export const issuerSnapshotSchema = z.object({
   /** v2: Marathi logo, only when one was configured. */
   logoMr: logoSchema.nullable().optional(),
   phone: z.string().nullable(),
+  /** Second company phone. Absent on snapshots taken before it existed. */
+  phone2: z.string().nullable().optional(),
   email: z.string().nullable(),
   bankAccount: bankSchema.nullable(),
   terms: z.string().nullable(),
@@ -204,6 +209,7 @@ export function emptyCompanyInput(): CompanyInput {
     plantAddress: { ...EMPTY_ADDRESS },
     defaultAddressKind: "REGISTERED",
     phone: "",
+    phone2: "",
     email: "",
     bank: { ...EMPTY_BANK },
     terms: "",
@@ -243,6 +249,7 @@ export function profileToInput(profile: CompanyProfile): CompanyInput {
     plantAddress: addressToInput(profile.plantAddress),
     defaultAddressKind: profile.defaultAddressKind ?? (profile.registeredAddress || !profile.plantAddress ? "REGISTERED" : "PLANT"),
     phone: profile.phone ?? "",
+    phone2: profile.phone2 ?? "",
     email: profile.email ?? "",
     bank: profile.bankAccount
       ? {
@@ -297,6 +304,7 @@ export function toIssuerSnapshot(profile: CompanyProfile, capturedAt: string, ad
     addressKind: resolveAddressKind(profile, addressKind),
     logoMr: copyLogo(profile.logoMr),
     phone: profile.phone,
+    phone2: profile.phone2,
     email: profile.email,
     bankAccount: profile.bankAccount ? { ...profile.bankAccount } : null,
     terms: profile.documentText.terms,
@@ -324,6 +332,7 @@ export interface CompanyAuditValue {
   plantAddress: PostalAddress | null;
   defaultAddressKind: AddressKind | null;
   phone: string | null;
+  phone2: string | null;
   email: string | null;
   bankAccount: BankAccount | null;
   documentText: DocumentText;
@@ -350,6 +359,7 @@ export function companyAuditValue(profile: CompanyProfile): CompanyAuditValue {
     plantAddress: profile.plantAddress ? { ...profile.plantAddress } : null,
     defaultAddressKind: profile.defaultAddressKind,
     phone: profile.phone,
+    phone2: profile.phone2,
     email: profile.email,
     bankAccount: profile.bankAccount,
     documentText: profile.documentText,
@@ -373,6 +383,7 @@ export interface NormalizedCompany {
   plantAddress: PostalAddress | null;
   defaultAddressKind: AddressKind | null;
   phone: string | null;
+  phone2: string | null;
   email: string | null;
   bankAccount: BankAccount | null;
   documentText: DocumentText;

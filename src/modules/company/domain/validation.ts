@@ -148,6 +148,9 @@ export function parseCompanyInput(input: CompanyInput): NormalizedCompany {
 
   const phoneRaw = blank(input.phone);
   if (phoneRaw !== "" && !isPhone(phoneRaw)) add("phone", "phone");
+  const phone2Raw = blank(input.phone2);
+  if (phone2Raw !== "" && !isPhone(phone2Raw)) add("phone2", "phone");
+  const phones = [phoneRaw, phone2Raw].filter((value, index, all) => value !== "" && all.indexOf(value) === index);
   const emailRaw = blank(input.email);
   if (emailRaw !== "" && !isEmail(emailRaw)) add("email", "email");
 
@@ -191,7 +194,8 @@ export function parseCompanyInput(input: CompanyInput): NormalizedCompany {
     registeredAddress,
     plantAddress,
     defaultAddressKind: input.defaultAddressKind,
-    phone: phoneRaw === "" ? null : phoneRaw,
+    phone: phones[0] ?? null,
+    phone2: phones[1] ?? null,
     email: emailRaw === "" ? null : emailRaw,
     bankAccount,
     documentText,

@@ -202,6 +202,8 @@ export interface CommercialDocument {
   displayNumber: string | null;
   cancelledAt: string | null;
   cancellationReason: string | null;
+  /** Set while an issued document is in Trash. The document itself is unchanged. */
+  trashedAt: string | null;
   createdAt: string;
   updatedAt: string;
   version: DocumentVersion;
@@ -220,6 +222,7 @@ export interface DocumentListItem {
   customerName: string | null;
   customerGstin: string | null;
   grandTotalPaise: number | null;
+  trashedAt: string | null;
 }
 
 export interface DocumentSearch {
@@ -229,6 +232,8 @@ export interface DocumentSearch {
   /** Inclusive calendar dates, "" for no bound. */
   dateFrom: string;
   dateTo: string;
+  /** false: ordinary lists (Trash left out). true: only documents in Trash. */
+  trashed: boolean;
 }
 
 /** A finalized source line and how much of it is still available to convert. */
@@ -244,7 +249,7 @@ export interface ConversionSelection {
 }
 
 export function emptySearch(): DocumentSearch {
-  return { query: "", type: null, status: null, dateFrom: "", dateTo: "" };
+  return { query: "", type: null, status: null, dateFrom: "", dateTo: "", trashed: false };
 }
 
 export function emptyDraftInput(documentDate: string): DocumentDraftInput {

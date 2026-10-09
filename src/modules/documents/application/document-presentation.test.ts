@@ -7,6 +7,7 @@ import { createCustomerService, emptyCustomerInput } from "@/modules/customers";
 import { createProductService, emptyProductInput } from "@/modules/products";
 import { createMigratedDatabase } from "@/test/database";
 import type { DocumentType } from "../domain/model";
+import { joinedAddress } from "../domain/pdf-payload";
 import type { PdfRenderRequest } from "./pdf";
 import { createDocumentService } from "./document-service";
 
@@ -89,7 +90,7 @@ describe("issuer address on documents", () => {
     const quote = await s.finalized("QUOTATION", s.intraId);
     expect(quote.version.issuerSnapshot?.addressKind).toBe("PLANT");
     const payload = await s.documents.pdfPayload(quote.id, "en");
-    expect(payload.issuer.lines[0]).toBe("Works: Plot 7, Synthetic MIDC");
+    expect(payload.issuer.lines[0]).toBe("Works: Plot 7, Synthetic MIDC, Chakan - 410501, Maharashtra (27)");
     expect(payload.issuer.lines.join("\n")).not.toContain("Synthetic Tower");
   });
 
@@ -97,12 +98,12 @@ describe("issuer address on documents", () => {
     const s = await setup();
     const registered = await s.finalized("QUOTATION", s.intraId, "REGISTERED");
     const plant = await s.finalized("QUOTATION", s.intraId, "PLANT");
-    expect((await s.documents.pdfPayload(registered.id, "en")).issuer.lines.slice(0, 3)).toEqual([
-      `${EN.addressKinds.REGISTERED}: Office 1, Synthetic Tower`,
-      "Pune - 411001",
-      "Maharashtra (27)",
-    ]);
-    expect((await s.documents.pdfPayload(plant.id, "mr")).issuer.lines[0]).toBe(`${MR.addressKinds.PLANT}: Plot 7, Synthetic MIDC`);
+    expect((await s.documents.pdfPayload(registered.id, "en")).issuer.lines[0]).toBe(
+      `${EN.addressKinds.REGISTERED}: Office 1, Synthetic Tower, Pune - 411001, Maharashtra (27)`,
+    );
+    expect((await s.documents.pdfPayload(plant.id, "mr")).issuer.lines[0]).toBe(
+      `${MR.addressKinds.PLANT}: Plot 7, Synthetic MIDC, Chakan - 410501, Maharashtra (27)`,
+    );
   });
 
   it("falls back to the address that exists when the chosen one is blank", async () => {
@@ -124,7 +125,7 @@ describe("issuer address on documents", () => {
     const invoice = await s.documents.finalize((await s.documents.convert(finalPi.id, [{ sourceLineId: piLine.id, quantityMilli: 1000 }])).id);
     for (const document of [quote, finalPi, invoice]) {
       expect(document.version.issuerSnapshot?.addressKind).toBe("PLANT");
-      expect((await s.documents.pdfPayload(document.id, "en")).issuer.lines[0]).toBe("Works: Plot 7, Synthetic MIDC");
+      expect((await s.documents.pdfPayload(document.id, "en")).issuer.lines[0]).toBe("Works: Plot 7, Synthetic MIDC, Chakan - 410501, Maharashtra (27)");
     }
   });
 
@@ -200,7 +201,8 @@ describe("PDF regression", () => {
     expect(payload.taxSummary.headers).toContain(EN.cgst);
     expect(payload.taxSummary.rows[0]?.[0]).toBe("8441");
     expect(payload.amountInWords.value).toMatch(/Ten Lakh Three Thousand/);
-    expect(payload.sections).toEqual(expect.arrayContaining([{ title: EN.terms, text: "1. Synthetic term." }]));
+    expect(payload.terms).toEqual({ title: EN.terms, text: "1. Synthetic term." });
+    expect(payload.sections.map((section) => section.title)).not.toContain(EN.terms);
     expect(payload.signatory).toMatchObject({ name: "Sample Signatory", designation: "Director", label: EN.signatory });
     expect(payload.footer).toBe(EN.footer);
   });
@@ -230,3 +232,62 @@ describe("PDF regression", () => {
     expect(s.rendered[0]).toEqual(s.rendered[1]);
   });
 });
+
+describe("issuer address and contact lines", () => {
+  it("joins the company address lines with commas, trimming spaces and stray commas", () => {
+    expect(
+      joinedAddress({
+        line1: " Shop No. 3, Deepjyot Building, DC Nagar, ",
+        line2: "Near Jain Mandir,\nShilphata",
+        line3: null,
+        city: "Khopoli",
+        state: "Maharashtra",
+        stateCode: "27",
+        pincode: "410203",
+      }),
+    ).toBe("Shop No. 3, Deepjyot Building, DC Nagar, Near Jain Mandir, Shilphata, Khopoli - 410203, Maharashtra (27)");
+  });
+
+  it("prints the address on one line, then phones and e-mail, and leaves the customer address as it was", async () => {
+    const s = await setup({ phone: "020-4000-0000", phone2: "020-4000-0002", email: "accounts@example.com", gstin: "", pan: "" });
+    const payload = await s.documents.pdfPayload((await s.finalized("QUOTATION", s.intraId, "REGISTERED")).id, "en");
+    expect(payload.issuer.lines).toEqual([
+      "Regd. office: Office 1, Synthetic Tower, Pune - 411001, Maharashtra (27)",
+      "Phone: 020-4000-0000, 020-4000-0002  ·  Email: accounts@example.com",
+    ]);
+    expect(payload.billTo.lines.slice(0, 3)).toEqual(["Plot 2", "Nashik - 422001", "Maharashtra (27)"]);
+    expect(payload.shipTo.lines).toEqual(["Plot 2", "Nashik - 422001", "Maharashtra (27)"]);
+  });
+
+  it("prints one phone, or none, without empty labels", async () => {
+    const one = await setup({ phone: "020-4000-0000", phone2: "", email: "" });
+    const onePayload = await one.documents.pdfPayload((await one.finalized("QUOTATION", one.intraId)).id, "en");
+    expect(onePayload.issuer.lines[1]).toBe("Phone: 020-4000-0000");
+
+    const none = await setup({ phone: "", phone2: "", email: "accounts@example.com" });
+    const nonePayload = await none.documents.pdfPayload((await none.finalized("QUOTATION", none.intraId)).id, "en");
+    expect(nonePayload.issuer.lines[1]).toBe("Email: accounts@example.com");
+    expect(nonePayload.issuer.lines.join("\n")).not.toContain("Phone");
+  });
+
+  it("stores two phones once each, keeps them after reopening, and snapshots them", async () => {
+    const s = await setup({ phone: "", phone2: "020-4000-0001" });
+    expect(await s.companies.current()).toMatchObject({ phone: "020-4000-0001", phone2: null });
+    const saved = await s.companies.save(companyInput({ phone: "020-4000-0000", phone2: "020-4000-0000" }));
+    expect(saved).toMatchObject({ phone: "020-4000-0000", phone2: null });
+    await s.companies.save(companyInput({ phone: "020-4000-0000", phone2: "020-4000-0001" }));
+    expect(await s.companies.current()).toMatchObject({ phone: "020-4000-0000", phone2: "020-4000-0001" });
+
+    const quote = await s.finalized("QUOTATION", s.intraId);
+    expect(quote.version.issuerSnapshot).toMatchObject({ phone: "020-4000-0000", phone2: "020-4000-0001" });
+    await s.companies.save(companyInput({ phone: "020-4000-0009", phone2: "" }));
+    expect((await s.documents.pdfPayload(quote.id, "en")).issuer.lines[1]).toContain("020-4000-0000, 020-4000-0001");
+  });
+
+  it("leaves out the terms page data when a document has no terms", async () => {
+    const s = await setup({ terms: "" });
+    const payload = await s.documents.pdfPayload((await s.finalized("QUOTATION", s.intraId)).id, "en");
+    expect(payload.terms).toBeNull();
+  });
+});
+

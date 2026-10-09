@@ -9,16 +9,18 @@ import {
   type CustomerRepository,
   type StoredAlias,
 } from "../data/customer-repository";
-import { CustomerDuplicateError } from "../domain/errors";
+import { CustomerDuplicateError, CustomerInUseError } from "../domain/errors";
 import {
   customerAuditValue,
   toCustomerSnapshot,
   type Customer,
+  type CustomerDependencies,
   type CustomerInput,
   type CustomerListItem,
   type CustomerNameMatch,
   type CustomerSnapshot,
   type NormalizedCustomer,
+  type TrashedCustomer,
 } from "../domain/model";
 import { normalizeLabel } from "../domain/normalize";
 import { parseAlias, parseCustomerInput, CustomerValidationError } from "../domain/validation";
@@ -37,6 +39,17 @@ export interface CustomerService {
   removeAlias(id: string, alias: string): Promise<Customer>;
   /** Detached copy for a future document. Does not write a document version. */
   snapshot(id: string): Promise<CustomerSnapshot>;
+  /** Documents and linked evidence that still refer to the customer. */
+  dependencies(id: string): Promise<CustomerDependencies>;
+  /** Hides the customer from lists and pickers. Its documents and evidence are not touched. Owner only. */
+  moveToTrash(id: string): Promise<Customer>;
+  restoreFromTrash(id: string): Promise<Customer>;
+  /**
+   * Removes the customer for good, with its own addresses, contact and aliases. Refused with
+   * `CustomerInUseError` while a document or linked evidence refers to it. Audit history stays. Owner only.
+   */
+  deletePermanently(id: string): Promise<void>;
+  trash(): Promise<TrashedCustomer[]>;
 }
 
 export interface CustomerClock {
@@ -222,6 +235,107 @@ export function createCustomerService(
       const customer = await db.transaction((tx) => requireCustomer(repositoryFor(tx), id), { label: "customer.snapshot" });
       return toCustomerSnapshot(customer, clock.now());
     },
+
+    dependencies(id) {
+      return db.transaction(
+        async (tx) => {
+          const repository = repositoryFor(tx);
+          await requireCustomer(repository, id);
+          return repository.dependencies(id);
+        },
+        { label: "customer.dependencies" },
+      );
+    },
+
+    async moveToTrash(id) {
+      const actor = await access.allow("customer.write");
+      return db.transaction(
+        async (tx) => {
+          const repository = repositoryFor(tx);
+          const existing = await requireCustomer(repository, id);
+          if (existing.trashedAt !== null) return existing;
+          await repository.trash(id, clock.now(), actor?.id ?? null);
+          await audit(tx, trashRecord(clock, "customer.trashed", existing, actor));
+          return requireCustomer(repository, id);
+        },
+        { label: "customer.trash" },
+      );
+    },
+
+    async restoreFromTrash(id) {
+      const actor = await access.allow("customer.write");
+      return db.transaction(
+        async (tx) => {
+          const repository = repositoryFor(tx);
+          const existing = await requireCustomer(repository, id);
+          if (existing.trashedAt === null) return existing;
+          await repository.restore(id);
+          await audit(tx, trashRecord(clock, "customer.restored", existing, actor));
+          return requireCustomer(repository, id);
+        },
+        { label: "customer.restore" },
+      );
+    },
+
+    async deletePermanently(id) {
+      const actor = await access.allow("customer.write");
+      await db.transaction(
+        async (tx) => {
+          const repository = repositoryFor(tx);
+          const existing = await requireCustomer(repository, id);
+          const dependencies = await repository.dependencies(id);
+          if (dependencies.documents > 0 || dependencies.evidence > 0) {
+            throw new CustomerInUseError(id, existing.name, dependencies);
+          }
+          await repository.delete(id);
+          await audit(tx, {
+            id: clock.ulid(),
+            userId: actor?.id ?? null,
+            actorName: actor?.displayName ?? null,
+            action: "customer.deleted",
+            entityType: "customer",
+            entityId: id,
+            summary: "Deleted customer permanently",
+            oldValue: JSON.stringify(customerAuditValue(existing)),
+            newValue: null,
+          });
+        },
+        { label: "customer.delete" },
+      );
+    },
+
+    trash() {
+      return db.transaction(
+        async (tx) => {
+          const repository = repositoryFor(tx);
+          const rows = await repository.listTrash();
+          const result: TrashedCustomer[] = [];
+          for (const row of rows) result.push({ ...row, dependencies: await repository.dependencies(row.id) });
+          return result;
+        },
+        { label: "customer.trash_list" },
+      );
+    },
+  };
+}
+
+function trashRecord(
+  clock: CustomerClock,
+  action: "customer.trashed" | "customer.restored",
+  customer: Customer,
+  actor: Actor | null,
+): NewAuditRecord {
+  const trashed = action === "customer.trashed";
+  return {
+    id: clock.ulid(),
+    userId: actor?.id ?? null,
+    actorName: actor?.displayName ?? null,
+    action,
+    entityType: "customer",
+    entityId: customer.id,
+    summary: trashed ? "Moved customer to Trash" : "Restored customer from Trash",
+    oldValue: JSON.stringify({ name: customer.name, trashed: !trashed }),
+    newValue: JSON.stringify({ name: customer.name, trashed }),
   };
 }
 

@@ -1,4 +1,19 @@
 import { AppError } from "@/core/errors";
+import type { CustomerDependencies } from "./model";
+
+/** Documents or evidence still refer to the customer, so it is kept. Trash is offered instead. */
+export class CustomerInUseError extends AppError {
+  readonly dependencies: CustomerDependencies;
+
+  constructor(id: string, name: string, dependencies: CustomerDependencies) {
+    super("CUSTOMER_IN_USE", "errors.customerInUse", {
+      params: { name, documents: dependencies.documents, evidence: dependencies.evidence },
+      detail: id,
+    });
+    this.name = "CustomerInUseError";
+    this.dependencies = dependencies;
+  }
+}
 
 /**
  * An exact GSTIN or PAN is already on another customer. The screen offers to open that customer.

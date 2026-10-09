@@ -11,6 +11,7 @@ import { emptyCompanyInput } from "@/modules/company";
 import { emptyCustomerInput } from "@/modules/customers";
 import { emptyProductInput } from "@/modules/products";
 import { createMigratedDatabase } from "@/test/database";
+import { emptySearch } from "../domain/model";
 import type { PdfRenderRequest, PdfRenderer } from "../application/pdf";
 
 const runtime: RuntimeInfo = {
@@ -145,7 +146,7 @@ describe("Document screens", () => {
       expect(rendered[0]?.data).toContain("₹17,41,680.00");
       expect(rendered[0]?.data).toContain("Rupees Seventeen Lakh Forty One Thousand Six Hundred Eighty Only");
 
-      const [quote] = await services.documents.search({ query: "QTN", type: null, status: null, dateFrom: "", dateTo: "" });
+      const [quote] = await services.documents.search({ query: "QTN", type: null, status: null, dateFrom: "", dateTo: "", trashed: false });
       if (!quote) throw new Error("quotation missing");
       const before = await services.documents.get(quote.id);
       await services.company.save({ ...emptyCompanyInput(), legalName: "Renamed Industries", stateCode: "27", gstin: gstin(["27", "SAMPL", "0000", "A", "1Z"]) });
@@ -209,13 +210,43 @@ describe("Document screens", () => {
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent("Choose a customer.");
     expect(alert).toHaveTextContent("Add at least one item.");
-    const [draft] = await services.documents.search({ query: "", type: null, status: null, dateFrom: "", dateTo: "" });
+    const [draft] = await services.documents.search({ query: "", type: null, status: null, dateFrom: "", dateTo: "", trashed: false });
     expect(draft?.status).toBe("DRAFT");
     expect(draft?.displayNumber).toBeNull();
 
     await user.click(screen.getByRole("button", { name: "Delete draft" }));
     await user.click(screen.getByRole("button", { name: "Confirm delete" }));
     expect(await screen.findByText("No documents yet.")).toBeInTheDocument();
+  });
+
+  it("moves an issued document to Trash after confirmation and restores it unchanged", async () => {
+    const { services, customer, product } = await renderDocuments();
+    const draft = await services.documents.createDraft("QUOTATION", {
+      ...(await services.documents.newDraft("QUOTATION")),
+      customerId: customer.id,
+      lines: [await services.documents.lineFromProduct(product.id)],
+    });
+    const finalized = await services.documents.finalize(draft.id);
+    const number = finalized.displayNumber ?? "";
+    window.location.hash = `#/documents/${finalized.id}`;
+    const user = userEvent.setup();
+
+    await user.click(await screen.findByRole("button", { name: "Move to Trash" }));
+    const dialog = screen.getByRole("alertdialog", { name: "Move to Trash" });
+    expect(dialog).toHaveTextContent(`Move ${number} to Trash?`);
+    expect(dialog).toHaveTextContent("Issued documents are never deleted.");
+    await user.click(within(dialog).getByRole("button", { name: "Confirm move to Trash" }));
+    expect(await screen.findByText(/This document is in Trash since/)).toBeInTheDocument();
+    expect(await services.documents.search(emptySearch())).toEqual([]);
+
+    await user.click(screen.getByRole("button", { name: "Restore from Trash" }));
+    await waitFor(() => {
+      expect(screen.queryByText(/This document is in Trash since/)).not.toBeInTheDocument();
+    });
+    const restored = await services.documents.get(finalized.id);
+    expect(restored.displayNumber).toBe(number);
+    expect(restored.version).toEqual(finalized.version);
+    expect((await services.documents.search(emptySearch())).map((row) => row.id)).toEqual([finalized.id]);
   });
 
   it("shows the editor, validation, summary and list in Marathi with Western numerals", async () => {

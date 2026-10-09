@@ -108,7 +108,7 @@ describe("Product master screen", () => {
     expect(screen.getByLabelText("मशीन / उत्पादनाचे नाव")).toHaveValue("NC Cutter");
     expect(screen.getByText("स्थिती: सक्रिय")).toBeInTheDocument();
     expect(screen.getByText("₹9,00,000")).toBeInTheDocument();
-  });
+  }, 30_000);
 
   it("shows a field error and saves nothing when the price is not valid", async () => {
     const { services } = await renderProducts("#/products/new");

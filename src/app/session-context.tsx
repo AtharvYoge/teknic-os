@@ -17,6 +17,12 @@ export function useOptionalSession(): SessionValue | null {
   return useContext(SessionContext);
 }
 
+/** Hides owner-only controls from staff. The services refuse staff regardless; this only avoids dead buttons. */
+export function useIsOwner(): boolean {
+  const value = useContext(SessionContext);
+  return value === null || value.user.role === "OWNER";
+}
+
 export function useSession(): SessionValue {
   const value = useContext(SessionContext);
   if (!value) throw new Error("useSession must be used inside a signed-in screen.");

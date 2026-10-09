@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { Link, useNavigate } from "react-router";
 import { FileDown } from "lucide-react";
 import { useServices } from "@/app/app-context";
+import { useIsOwner } from "@/app/session-context";
 import { useFormat } from "@/app/use-format";
 import { Button } from "@/components/ui/Button";
 import { PageHeader } from "@/components/ui/PageHeader";
@@ -58,6 +59,7 @@ export function DocumentView({
   const { documents } = useServices();
   const language = asLanguage(i18n.resolvedLanguage);
   const formId = useId();
+  const isOwner = useIsOwner();
   const version = document.version;
   const buyer = version.customerSnapshot;
   const issuer = version.issuerSnapshot;
@@ -71,6 +73,7 @@ export function DocumentView({
   const [cancelling, setCancelling] = useState(false);
   const [reason, setReason] = useState("");
   const [converting, setConverting] = useState(false);
+  const [trashing, setTrashing] = useState(false);
   const [convertible, setConvertible] = useState<readonly ConvertibleLine[]>([]);
   const [quantities, setQuantities] = useState<Readonly<Record<string, string>>>({});
 
@@ -120,6 +123,12 @@ export function DocumentView({
     run("Document cancellation failed", async () => {
       onChange(await documents.cancel(document.id, reason));
       setCancelling(false);
+    });
+
+  const changeTrash = (into: boolean) =>
+    run("Document Trash change failed", async () => {
+      onChange(into ? await documents.moveToTrash(document.id) : await documents.restoreFromTrash(document.id));
+      setTrashing(false);
     });
 
   const convert = () =>
@@ -180,6 +189,21 @@ export function DocumentView({
             <span className="text-red-700">{t("documents.cancelledBecause", { reason: document.cancellationReason })}</span>
           )}
         </div>
+        {document.trashedAt !== null && (
+          <div role="status" className="flex flex-wrap items-center gap-3 rounded-md border border-amber-300 bg-amber-50 px-4 py-3 text-amber-950">
+            <p className="grow">{t("documents.trashedBanner", { date: format.dateTime(document.trashedAt) })}</p>
+            {isOwner && (
+              <Button
+                disabled={busy}
+                onClick={() => {
+                  void changeTrash(false);
+                }}
+              >
+                {t("documents.actions.restore")}
+              </Button>
+            )}
+          </div>
+        )}
         {error && (
           <p role="alert" className="text-red-700">
             {t(error.messageKey, error.params)}
@@ -499,6 +523,42 @@ export function DocumentView({
                   <Button
                     onClick={() => {
                       setCancelling(false);
+                    }}
+                  >
+                    {t("common.cancel")}
+                  </Button>
+                </div>
+              </div>
+            )}
+          </Panel>
+        )}
+
+        {isOwner && document.trashedAt === null && (
+          <Panel title={t("trash.title")}>
+            {!trashing ? (
+              <Button
+                onClick={() => {
+                  setTrashing(true);
+                }}
+              >
+                {t("documents.actions.moveToTrash")}
+              </Button>
+            ) : (
+              <div role="alertdialog" aria-label={t("documents.actions.moveToTrash")} className="flex flex-col gap-2">
+                <p className="text-zinc-700">{t("documents.actions.trashHelp", { number: title })}</p>
+                <div className="flex gap-2">
+                  <Button
+                    variant="primary"
+                    disabled={busy}
+                    onClick={() => {
+                      void changeTrash(true);
+                    }}
+                  >
+                    {t("documents.actions.confirmTrash")}
+                  </Button>
+                  <Button
+                    onClick={() => {
+                      setTrashing(false);
                     }}
                   >
                     {t("common.cancel")}

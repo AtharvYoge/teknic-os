@@ -667,3 +667,153 @@ fn schema_8_users_and_documents_survive_migration_9() {
         .execute("UPDATE companies SET logo_mr_media_type = 'image/png', logo_mr_data = 'abc', default_address_kind = 'PLANT'", [])
         .unwrap();
 }
+
+#[test]
+fn schema_9_contacts_survive_migration_10_and_trash_keeps_issued_documents() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("teknic.db");
+    let mut connection = open_connection(&path).unwrap();
+    connection.execute_batch("CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, checksum TEXT NOT NULL, applied_at TEXT NOT NULL)").unwrap();
+    for migration in &MIGRATIONS[..9] {
+        migrations::apply(&mut connection, migration, "2026-10-01T00:00:00.000Z").unwrap();
+    }
+    let company = nid(21);
+    connection
+        .execute_batch(&format!(
+            "INSERT INTO companies (id, legal_name) VALUES ('{company}', 'Sample Engineering');
+             INSERT INTO company_contacts (id, company_id, kind, value, sort_order) VALUES
+               ('{}', '{company}', 'PHONE', '020-4000-0000', 0),
+               ('{}', '{company}', 'EMAIL', 'accounts@example.com', 1);
+             INSERT INTO customers (id, name, name_normalized) VALUES ('{}', 'Sample Customer', 'sample customer');
+             INSERT INTO customers (id, name, name_normalized) VALUES ('{}', 'Unused Customer', 'unused customer');",
+            nid(22),
+            nid(23),
+            nid(24),
+            nid(25)
+        ))
+        .unwrap();
+    connection
+        .execute(
+            "INSERT INTO documents (id, document_type, status, customer_id, fiscal_year, sequence_number, display_number)
+             VALUES (?1, 'QUOTATION', 'FINALIZED', ?2, '2030-31', 1, 'QTN/2030-31/001')",
+            rusqlite::params![nid(26), nid(24)],
+        )
+        .unwrap();
+    connection
+        .execute(
+            "INSERT INTO documents (id, document_type, customer_id) VALUES (?1, 'QUOTATION', ?2)",
+            rusqlite::params![nid(27), nid(24)],
+        )
+        .unwrap();
+    migrations::apply(&mut connection, &MIGRATIONS[9], "2026-10-09T00:00:00.000Z").unwrap();
+
+    let contacts: Vec<(String, String, i64)> = connection
+        .prepare("SELECT kind, value, sort_order FROM company_contacts ORDER BY sort_order")
+        .unwrap()
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(
+        contacts,
+        vec![
+            ("PHONE".into(), "020-4000-0000".into(), 0),
+            ("EMAIL".into(), "accounts@example.com".into(), 1)
+        ]
+    );
+    connection
+        .execute(
+            "INSERT INTO company_contacts (id, company_id, kind, value, sort_order) VALUES (?1, ?2, 'PHONE', '020-4000-0001', 2)",
+            rusqlite::params![nid(28), company],
+        )
+        .unwrap();
+    assert!(connection
+        .execute(
+            "INSERT INTO company_contacts (id, company_id, kind, value, sort_order) VALUES (?1, ?2, 'PHONE', '020-4000-0002', 0)",
+            rusqlite::params![nid(29), company],
+        )
+        .is_err());
+
+    assert!(
+        connection
+            .execute(
+                "INSERT INTO document_trash (document_id, trashed_at) VALUES (?1, 'now')",
+                [nid(27)],
+            )
+            .is_err(),
+        "a draft entered Trash"
+    );
+    connection
+        .execute(
+            "INSERT INTO document_trash (document_id, trashed_at) VALUES (?1, 'now')",
+            [nid(26)],
+        )
+        .unwrap();
+    assert!(connection
+        .execute("DELETE FROM documents WHERE id = ?1", [nid(26)])
+        .is_err());
+    assert!(
+        connection
+            .execute("DELETE FROM customers WHERE id = ?1", [nid(24)])
+            .is_err(),
+        "a customer with documents was deleted"
+    );
+    connection
+        .execute(
+            "INSERT INTO customer_trash (customer_id, trashed_at) VALUES (?1, 'now')",
+            [nid(25)],
+        )
+        .unwrap();
+    connection
+        .execute("DELETE FROM customers WHERE id = ?1", [nid(25)])
+        .unwrap();
+    let left: i64 = connection
+        .query_row("SELECT COUNT(*) FROM customer_trash", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(left, 0);
+}
+
+#[test]
+fn only_the_owner_moves_records_to_trash() {
+    let (_temp, _paths, database) = office();
+    let connection = open_connection(&database.path_for_auth().unwrap()).unwrap();
+    let _owner = owner(&database);
+    connection
+        .execute(
+            "INSERT INTO customers (id, name, name_normalized) VALUES (?1, 'Sample Customer', 'sample customer')",
+            [nid(31)],
+        )
+        .unwrap();
+    let staff = create_staff(
+        &connection,
+        at(1_700_000_300_000),
+        "Sample Staff",
+        "staff",
+        "staff-password",
+    )
+    .unwrap();
+    database
+        .sign_in(SignedInUser {
+            id: staff.id,
+            display_name: staff.display_name,
+            username: staff.username,
+            role: staff.role,
+            active: true,
+        })
+        .unwrap();
+    for sql in [
+        "INSERT INTO customer_trash (customer_id, trashed_at) VALUES (?1, 'now')",
+        "DELETE FROM customer_trash WHERE customer_id = ?1",
+        "DELETE FROM document_trash WHERE document_id = ?1",
+        "DELETE FROM customers WHERE id = ?1",
+    ] {
+        assert!(
+            database
+                .execute(sql, &[json!(nid(31))])
+                .unwrap_err()
+                .to_string()
+                .contains("auth.forbidden"),
+            "staff ran {sql}"
+        );
+    }
+}

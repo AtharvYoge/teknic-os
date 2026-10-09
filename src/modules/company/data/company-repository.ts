@@ -94,6 +94,7 @@ export interface CompanyDetails {
   registeredAddress: StoredAddress | null;
   plantAddress: StoredAddress | null;
   phone: StoredContact | null;
+  phone2: StoredContact | null;
   email: StoredContact | null;
   bankAccount: StoredBank | null;
   documentTexts: readonly StoredDocumentText[];
@@ -185,6 +186,7 @@ export function createCompanyRepository(db: SqlExecutor): CompanyRepository {
         };
       };
 
+      const phones = contacts.filter((item) => item.kind === "PHONE").map((item) => item.value);
       const text = defaults.find((item) => item.document_type === DISPLAYED_DOCUMENT_TYPE);
       const bank = banks.find((item) => item.is_default) ?? banks[0] ?? null;
       const media = row.logo_media_type;
@@ -205,7 +207,8 @@ export function createCompanyRepository(db: SqlExecutor): CompanyRepository {
         registeredAddress: address("REGISTERED"),
         plantAddress: address("PLANT"),
         defaultAddressKind: row.default_address_kind,
-        phone: contacts.find((item) => item.kind === "PHONE")?.value ?? null,
+        phone: phones[0] ?? null,
+        phone2: phones[1] ?? null,
         email: contacts.find((item) => item.kind === "EMAIL")?.value ?? null,
         bankAccount: bank
           ? {
@@ -315,6 +318,7 @@ export function createCompanyRepository(db: SqlExecutor): CompanyRepository {
       const contacts: { id: string; kind: "PHONE" | "EMAIL"; value: string; sort: number }[] = [];
       if (details.phone) contacts.push({ ...details.phone, kind: "PHONE", sort: 0 });
       if (details.email) contacts.push({ ...details.email, kind: "EMAIL", sort: 1 });
+      if (details.phone2) contacts.push({ ...details.phone2, kind: "PHONE", sort: 2 });
       for (const item of contacts) {
         await db.execute(
           "INSERT INTO company_contacts (id, company_id, kind, value, sort_order) VALUES (?, ?, ?, ?, ?)",

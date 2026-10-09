@@ -62,8 +62,27 @@ export interface Customer {
   aliases: readonly string[];
   notes: string | null;
   isActive: boolean;
+  /** Set while the customer is in Trash: hidden from lists and pickers, restorable. */
+  trashedAt: string | null;
   createdAt: string;
   updatedAt: string;
+}
+
+/** What still refers to a customer. Any of these blocks permanent deletion. */
+export interface CustomerDependencies {
+  /** Drafts, finalized and cancelled documents. */
+  documents: number;
+  /** Historical evidence explicitly linked to this customer. */
+  evidence: number;
+}
+
+/** A customer in Trash, with what still refers to it. */
+export interface TrashedCustomer {
+  id: string;
+  name: string;
+  gstin: string | null;
+  trashedAt: string;
+  dependencies: CustomerDependencies;
 }
 
 /** A row in the customer list. Search returns this, not the full record. */

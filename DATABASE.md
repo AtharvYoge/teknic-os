@@ -12,7 +12,8 @@ users; see `ARCHITECTURE.md` §7). Accessed by the application only through `Sql
 | `0003_customers.sql` | customer master: identity, addresses, contact, aliases | 1 ✅ |
 | `0004_products.sql` | product master: identity, aliases, current price, price history | 1 ✅ |
 | `0005_documents.sql` | documents, versions, lines, advances, relations, numbering | 1 ✅ |
-| `0006_…` onward | users, vault, evidence … (design below) | 1+ |
+| `0006_…` to `0009_…` | evidence, field review, users, identity and presentation (§6.6–6.9) | 1+ ✅ |
+| `0010_contacts_and_trash.sql` | second company phone, customer and document Trash (§6.10) | 12 ✅ |
 
 Migrations live in `src-tauri/migrations/` and are applied by the Rust host at startup. `schema_migrations` is created
 by the runner itself.
@@ -245,7 +246,22 @@ Migration 9 is additive. Existing rows keep their values; new columns are nullab
 
 Finalized versions are not touched. `ai.*` rows in `app_settings` can be written only by the owner.
 
-### 6.10 Settings
+### 6.10 Contacts and Trash (migration 10)
+
+Migration 10 keeps every existing row.
+
+| Change | Notes |
+|---|---|
+| `company_contacts` rebuilt | Same columns and rows. The unique key becomes `(company_id, kind, sort_order)`, so a company can hold two phones: Phone 1 at sort 0 and Phone 2 at sort 2 (the e-mail stays at sort 1). A single-phone company loads with Phone 2 empty. Issuer snapshots gain an optional `phone2`; older snapshots without it still parse. |
+| `customer_trash (customer_id, trashed_at, user_id)` | A row hides the customer from lists, search and pickers. Documents and evidence are untouched. Deleting the customer removes the row (cascade). |
+| `document_trash (document_id, trashed_at, user_id)` | A row hides an issued document from ordinary lists. The `documents` row is not updated, so the immutability triggers still hold. Trigger `document_trash_issued_only` accepts only FINALIZED or CANCELLED documents; drafts are deleted instead. |
+
+Both trash tables are owner-only on the database connection (`auth/policy.rs`), like the service permissions.
+A customer can be deleted for good only while no document refers to it (the `documents.customer_id` foreign key
+also refuses) and no evidence link names it. Its addresses, contact and aliases cascade; audit rows stay. Issued
+documents are never deleted, so their numbers are never reused.
+
+### 6.11 Settings
 
 `app_settings` (per installation: UI language, backup retention) vs typed company tables (per company). Both
 validated in code.

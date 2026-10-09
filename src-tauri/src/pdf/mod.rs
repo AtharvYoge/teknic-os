@@ -285,6 +285,7 @@ pub fn checked_generated_path(generated: &Path, path: &Path) -> HostResult<PathB
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
     use typst::layout::{Abs, Frame, FrameItem, Point};
 
     const ENGLISH: &str = include_str!("../../pdf/fixtures/payload-en.json");
@@ -384,6 +385,7 @@ mod tests {
         }
 
         let mut value: serde_json::Value = serde_json::from_str(ENGLISH).unwrap();
+        value["terms"] = serde_json::Value::Null;
         let line = value["lines"][0].clone();
         value["lines"] = serde_json::Value::Array(
             (0..40)
@@ -421,6 +423,83 @@ mod tests {
                 _ => {}
             }
         }
+    }
+
+    fn page_texts(data: &str) -> Vec<String> {
+        let prepared = prepare(data, None).unwrap();
+        let document = compile(&prepared).unwrap();
+        document
+            .pages()
+            .iter()
+            .map(|page| {
+                let mut runs = Vec::new();
+                collect(&page.frame, &mut runs);
+                joined(&runs)
+            })
+            .collect()
+    }
+
+    fn with_terms(terms: serde_json::Value) -> String {
+        let mut value: serde_json::Value = serde_json::from_str(ENGLISH).unwrap();
+        value["terms"] = terms;
+        serde_json::to_string(&value).unwrap()
+    }
+
+    #[test]
+    fn terms_start_on_their_own_page_after_the_signature() {
+        let pages = page_texts(ENGLISH);
+        assert_eq!(pages.len(), 2, "{pages:?}");
+        assert!(pages[0].contains("Authorisedsignatory"));
+        assert!(pages[0].contains("RupeesTenLakhThreeThousandOnly"));
+        assert!(!pages[0].contains("Termsandconditions"));
+        assert!(pages[1].starts_with("Termsandconditions1.Synthetictermone.2.Synthetictermtwo."));
+        assert!(!pages[1].contains("Authorisedsignatory"));
+        assert!(
+            pages[1].ends_with("E.&O.E.2/2"),
+            "footer on the terms page: {}",
+            pages[1]
+        );
+    }
+
+    #[test]
+    fn no_terms_means_no_extra_page() {
+        assert_eq!(page_texts(&with_terms(serde_json::Value::Null)).len(), 1);
+        let marathi = page_texts(MARATHI);
+        assert_eq!(marathi.len(), 1);
+        assert!(marathi[0].contains("अधिकृतस्वाक्षरी"));
+    }
+
+    #[test]
+    fn long_terms_flow_over_several_pages_without_losing_text() {
+        let text = (1..=160)
+            .map(|n| format!("{n}. Synthetic condition number {n} applies to this document."))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let data = with_terms(json!({ "title": "Terms and conditions", "text": text }));
+        let pages = page_texts(&data);
+        assert!(
+            pages.len() >= 3,
+            "expected the terms to overflow: {}",
+            pages.len()
+        );
+        assert!(pages[0].contains("Authorisedsignatory"));
+        assert!(pages[1].starts_with("Termsandconditions1.Synthetic"));
+        let all: String = pages[1..].concat();
+        for n in [1, 80, 160] {
+            assert!(
+                all.contains(&format!("{n}.Syntheticconditionnumber{n}applies")),
+                "term {n} is missing"
+            );
+        }
+        let total = pages.len();
+        for (index, page) in pages.iter().enumerate() {
+            assert!(
+                page.ends_with(&format!("{}/{total}", index + 1)),
+                "page {} has no footer",
+                index + 1
+            );
+        }
+        assert_eq!(render(&data, None).unwrap(), render(&data, None).unwrap());
     }
 
     #[test]

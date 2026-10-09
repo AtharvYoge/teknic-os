@@ -75,6 +75,10 @@ The first launch with no users asks for an owner name, username and password. Af
 
 A restart asks for the password again unless *Keep me signed in on this computer* was ticked (off by default; the token is in the Windows credential store for that Windows user, and sign-out or a password change ends it). Anyone can change their own password from Users → My account. When the owner is created, TEKNIC OS shows a recovery key once: write it down. It resets a forgotten owner password from *Forgot password?*. Staff who forget their password ask the owner to set a new one. There is no e-mail or cloud reset.
 
+## Deleting records
+
+Draft documents can be deleted from the editor. Finalized and cancelled documents are never deleted: the owner can move one to Trash, which hides it from the documents list, and restore it later. A customer that no document or historical record uses can be deleted for good after a confirmation. A customer that is used can be moved to Trash or deactivated instead. Trash is under Records → Trash and is owner-only.
+
 ## Backup and restore
 
 Backup & Restore (the Backup screen) writes a folder you choose:

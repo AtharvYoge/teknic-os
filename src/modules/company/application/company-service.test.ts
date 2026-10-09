@@ -4,7 +4,7 @@ import { column, selectRows } from "@/core/database";
 import { gstinChecksum } from "@/core/india";
 import { createUlid } from "@/core/ids";
 import { createMigratedDatabase } from "@/test/database";
-import { emptyCompanyInput, profileToInput, type CompanyInput } from "../domain/model";
+import { emptyCompanyInput, issuerSnapshotSchema, profileToInput, type CompanyInput } from "../domain/model";
 import { CompanyValidationError } from "../domain/validation";
 import { createCompanyService } from "./company-service";
 
@@ -165,5 +165,39 @@ describe("CompanyService", () => {
     const cleared = await company.save({ ...profileToInput(saved), logoMr: null });
     expect(cleared.logoMr).toBeNull();
     expect(cleared.defaultAddressKind).toBe("PLANT");
+  });
+
+  it("upgrades a single-phone company to two optional phones that persist across save and reopen", async () => {
+    const { db, company } = setup();
+    const before = await company.save(input({ phone: "020-4000-0000", email: "accounts@example.com" }));
+    expect(before.phone2).toBeNull();
+    const oldSnapshot = await company.issuerSnapshot();
+    if (!oldSnapshot) throw new Error("snapshot missing");
+    const legacySnapshot: Record<string, unknown> = { ...oldSnapshot };
+    delete legacySnapshot.phone2;
+    expect(issuerSnapshotSchema.parse(legacySnapshot).phone).toBe("020-4000-0000");
+    expect(profileToInput(before).phone2).toBe("");
+
+    await expect(company.save({ ...profileToInput(before), phone2: "not a phone" })).rejects.toMatchObject({
+      fields: [{ path: "phone2", code: "phone" }],
+    });
+
+    await company.save({ ...profileToInput(before), phone2: "020-4000-0001" });
+    const reopened = await company.current();
+    expect(reopened).toMatchObject({ phone: "020-4000-0000", phone2: "020-4000-0001", email: "accounts@example.com" });
+    const rows = await selectRows(
+      db,
+      z.object({ kind: column.text(), value: column.text(), sort_order: column.integer() }),
+      "SELECT kind, value, sort_order FROM company_contacts ORDER BY sort_order",
+    );
+    expect(rows.map((row) => [row.kind, row.sort_order])).toEqual([
+      ["PHONE", 0],
+      ["EMAIL", 1],
+      ["PHONE", 2],
+    ]);
+
+    if (!reopened) throw new Error("company missing");
+    const cleared = await company.save({ ...profileToInput(reopened), phone: "", phone2: "" });
+    expect(cleared).toMatchObject({ phone: null, phone2: null, email: "accounts@example.com" });
   });
 });

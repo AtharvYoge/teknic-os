@@ -123,10 +123,10 @@ describe("CopilotPage", () => {
     await user.type(screen.getByLabelText("Describe what you need"), "Finalize it.");
     await user.click(screen.getByRole("button", { name: "Send" }));
     expect(await screen.findByText("Finalize this document?")).toBeInTheDocument();
-    expect((await services.documents.search({ query: "", type: "QUOTATION", status: null, dateFrom: "", dateTo: "" }))[0]?.status).toBe("DRAFT");
+    expect((await services.documents.search({ query: "", type: "QUOTATION", status: null, dateFrom: "", dateTo: "", trashed: false }))[0]?.status).toBe("DRAFT");
     await user.click(screen.getByRole("button", { name: "Yes, continue" }));
     await waitFor(async () => {
-      const rows = await services.documents.search({ query: "", type: "QUOTATION", status: null, dateFrom: "", dateTo: "" });
+      const rows = await services.documents.search({ query: "", type: "QUOTATION", status: null, dateFrom: "", dateTo: "", trashed: false });
       expect(rows[0]?.status).toBe("FINALIZED");
       expect(rows[0]?.displayNumber).toBe("QTN/2030-31/001");
     });
