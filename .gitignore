@@ -38,3 +38,6 @@ bootstrap.json
 Thumbs.db
 .idea/
 *.log
+
+# Test runner caches
+.vitest/

@@ -124,6 +124,10 @@ describe("Company profile screen", () => {
     const logo = screen.getByLabelText("Logo on documents");
     expect(logo).toHaveValue("AUTO");
     await user.selectOptions(logo, "BOTH");
+    const termsMode = screen.getByLabelText("Terms and conditions on documents");
+    expect(termsMode).toHaveValue("PAGE");
+    expect(termsMode).toHaveAccessibleDescription(/fixed when it is finalized/);
+    await user.selectOptions(termsMode, "QR");
 
     const logoSize = screen.getByLabelText("Logo size");
     expect(logoSize).toHaveAttribute("min", "10");
@@ -139,6 +143,6 @@ describe("Company profile screen", () => {
 
     await user.click(screen.getByRole("button", { name: "Save" }));
     expect(await screen.findByRole("status")).toHaveTextContent("Saved");
-    expect(await services.company.current()).toMatchObject({ logoDisplay: "BOTH", logoHeightMm: 30, fontScalePercent: 85, showBankDetails: false });
+    expect(await services.company.current()).toMatchObject({ logoDisplay: "BOTH", logoHeightMm: 30, fontScalePercent: 85, showBankDetails: false, termsPresentation: "QR" });
   }, 30_000);
 });

@@ -105,6 +105,7 @@ export async function convertDocument(
         jurisdiction: version.jurisdiction,
         issuerAddressKind: version.issuerSnapshot?.addressKind ?? version.issuerAddressKind,
         showBankDetails: null,
+        termsPresentation: null,
         roundingAdjustmentPaise: 0,
         lines,
         advances: complete

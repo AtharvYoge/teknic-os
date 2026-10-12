@@ -11,6 +11,7 @@ export {
   FONT_SCALE_PERCENT,
   LOGO_DISPLAYS,
   LOGO_HEIGHT_MM,
+  TERMS_PRESENTATIONS,
   companyAuditValue,
   emptyCompanyInput,
   issuerSnapshotSchema,
@@ -27,6 +28,7 @@ export type {
   LogoDisplay,
   PostalAddress,
   TermsByType,
+  TermsPresentation,
 } from "./domain/model";
 export { COMPANY_VALIDATION_CODES, CompanyValidationError, parseCompanyInput } from "./domain/validation";
 export type { CompanyValidationCode, FieldError } from "./domain/validation";

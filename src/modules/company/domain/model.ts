@@ -35,6 +35,10 @@ export function termsForEveryType<T>(value: T): TermsByType<T> {
 export const LOGO_DISPLAYS = ["AUTO", "EN", "MR", "BOTH"] as const;
 export type LogoDisplay = (typeof LOGO_DISPLAYS)[number];
 
+/** How client documents carry their terms: a page after the signature, or a QR code of them. */
+export const TERMS_PRESENTATIONS = ["PAGE", "QR"] as const;
+export type TermsPresentation = (typeof TERMS_PRESENTATIONS)[number];
+
 /** Printed logo height (mm). The stored image is never resized. Limits match the database CHECK. */
 export const LOGO_HEIGHT_MM = { min: 10, default: 18, max: 30 } as const;
 /** Overall document text size, percent of the original 8.5 pt. Limits match the database CHECK. */
@@ -84,6 +88,8 @@ export interface CompanyInput {
   fontScalePercent: number;
   /** Company default; a draft may choose otherwise. */
   showBankDetails: boolean;
+  /** Company default for new documents; a draft may choose otherwise. */
+  termsPresentation: TermsPresentation;
   registeredAddress: AddressInput;
   plantAddress: AddressInput;
   /** Address new documents print unless the draft chooses another. */
@@ -146,6 +152,7 @@ export interface CompanyProfile {
   logoHeightMm: number;
   fontScalePercent: number;
   showBankDetails: boolean;
+  termsPresentation: TermsPresentation;
   registeredAddress: PostalAddress | null;
   plantAddress: PostalAddress | null;
   defaultAddressKind: AddressKind | null;
@@ -215,6 +222,8 @@ export const issuerSnapshotSchema = z.object({
   fontScalePercent: z.int().min(FONT_SCALE_PERCENT.min).max(FONT_SCALE_PERCENT.max).optional(),
   /** The resolved choice for this document. Absent on older snapshots: shown when there is an account. */
   showBankDetails: z.boolean().optional(),
+  /** The resolved choice for this document. Absent on older snapshots: the terms page. */
+  termsPresentation: z.enum(TERMS_PRESENTATIONS).optional(),
   phone: z.string().nullable(),
   /** Second company phone. Absent on snapshots taken before it existed. */
   phone2: z.string().nullable().optional(),
@@ -265,6 +274,7 @@ export function emptyCompanyInput(): CompanyInput {
     logoHeightMm: LOGO_HEIGHT_MM.default,
     fontScalePercent: FONT_SCALE_PERCENT.default,
     showBankDetails: true,
+    termsPresentation: "PAGE",
     registeredAddress: { ...EMPTY_ADDRESS },
     plantAddress: { ...EMPTY_ADDRESS },
     defaultAddressKind: "REGISTERED",
@@ -311,6 +321,7 @@ export function profileToInput(profile: CompanyProfile): CompanyInput {
     logoHeightMm: profile.logoHeightMm,
     fontScalePercent: profile.fontScalePercent,
     showBankDetails: profile.showBankDetails,
+    termsPresentation: profile.termsPresentation,
     registeredAddress: addressToInput(profile.registeredAddress),
     plantAddress: addressToInput(profile.plantAddress),
     defaultAddressKind: profile.defaultAddressKind ?? (profile.registeredAddress || !profile.plantAddress ? "REGISTERED" : "PLANT"),
@@ -356,7 +367,8 @@ function copyLogo(logo: CompanyLogo | null) {
 /**
  * A new object. Mutating the profile afterwards does not change it. `terms` is the default for
  * `documentType`; the document version stores the terms actually printed. `showBankDetails` is the
- * draft's choice; null takes the company setting. Appearance settings are frozen with it.
+ * draft's choice; null takes the company setting, and so does `termsPresentation`. Appearance
+ * settings are frozen with it.
  */
 export function toIssuerSnapshot(
   profile: CompanyProfile,
@@ -364,6 +376,7 @@ export function toIssuerSnapshot(
   addressKind: AddressKind | null = null,
   documentType: DocumentType = DISPLAYED_DOCUMENT_TYPE,
   showBankDetails: boolean | null = null,
+  termsPresentation: TermsPresentation | null = null,
 ): IssuerSnapshot {
   const snapshot: IssuerSnapshot = {
     schemaVersion: 2,
@@ -389,6 +402,7 @@ export function toIssuerSnapshot(
     logoHeightMm: profile.logoHeightMm,
     fontScalePercent: profile.fontScalePercent,
     showBankDetails: showBankDetails ?? profile.showBankDetails,
+    termsPresentation: termsPresentation ?? profile.termsPresentation,
     phone: profile.phone,
     phone2: profile.phone2,
     email: profile.email,
@@ -420,6 +434,7 @@ export interface CompanyAuditValue {
   logoHeightMm: number;
   fontScalePercent: number;
   showBankDetails: boolean;
+  termsPresentation: TermsPresentation;
   registeredAddress: PostalAddress | null;
   plantAddress: PostalAddress | null;
   defaultAddressKind: AddressKind | null;
@@ -454,6 +469,7 @@ export function companyAuditValue(profile: CompanyProfile): CompanyAuditValue {
     logoHeightMm: profile.logoHeightMm,
     fontScalePercent: profile.fontScalePercent,
     showBankDetails: profile.showBankDetails,
+    termsPresentation: profile.termsPresentation,
     registeredAddress: profile.registeredAddress ? { ...profile.registeredAddress } : null,
     plantAddress: profile.plantAddress ? { ...profile.plantAddress } : null,
     defaultAddressKind: profile.defaultAddressKind,
@@ -485,6 +501,7 @@ export interface NormalizedCompany {
   logoHeightMm: number;
   fontScalePercent: number;
   showBankDetails: boolean;
+  termsPresentation: TermsPresentation;
   registeredAddress: PostalAddress | null;
   plantAddress: PostalAddress | null;
   defaultAddressKind: AddressKind | null;

@@ -7,6 +7,7 @@ import { fileNameFor } from "../application/pdf";
 import type { CommercialDocument } from "./model";
 import { buildPdfPayload } from "./pdf-payload";
 import { documentLayout, issuerLogos, showsBankDetails } from "./presentation";
+import { TERMS_QR_MAX_BYTES, termsFromQrText, termsQrSize, termsQrText, utf8Length } from "./terms-qr";
 
 /** Key structure only: the Rust template tests render these fixtures, so they must match what TypeScript sends. */
 function shape(value: unknown): unknown {
@@ -98,6 +99,8 @@ const document: CommercialDocument = {
     jurisdiction: "Pune",
     issuerAddressKind: null,
     showBankDetails: null,
+    termsPresentation: null,
+    termsQr: null,
     roundingAdjustmentPaise: 0,
     totals: {
       subtotalPaise: 85_000_000,
@@ -222,6 +225,44 @@ describe("PDF payload", () => {
       expect(build(doc).totals).toEqual(build(document).totals);
       expect(build(doc).amountInWords).toEqual(build(document).amountInWords);
     }
+  });
+
+  it("prints the terms page for snapshots taken before the QR option, and only a matching sealed QR in QR mode", () => {
+    // The fixture snapshot has no terms choice: the full page, as issued.
+    expect(document.version.issuerSnapshot?.termsPresentation).toBeUndefined();
+    expect(build(document).terms?.text).toBe("1. Synthetic term one.");
+    expect(build(document).termsQr).toBeNull();
+
+    const number = document.displayNumber ?? "";
+    const qr = (termsQr: string | null): CommercialDocument => ({
+      ...document,
+      version: { ...document.version, issuerSnapshot: issuer({ termsPresentation: "QR" }), termsQr },
+    });
+    const sealed = termsQrText(number, "1. Synthetic term one.");
+    expect(build(qr(sealed)).termsQr).toEqual({ text: sealed, above: "Scan the QR", below: "For T&C*" });
+    expect(build(qr(sealed)).terms).toBeNull();
+    expect(build(qr(sealed), "mr").termsQr).toEqual(build(qr(sealed)).termsQr);
+    // Missing, tampered, or belonging to other terms or another number: refused, never redrawn from live data.
+    expect(() => build(qr(null))).toThrow(RangeError);
+    expect(() => build(qr(sealed.replace("term one", "term two")))).toThrow(RangeError);
+    expect(() => build(qr(termsQrText(number, "1. Other terms.")))).toThrow(RangeError);
+    expect(() => build(qr(termsQrText("PI/2030-31/002", "1. Synthetic term one.")))).toThrow(RangeError);
+  });
+
+  it("writes the exact sealed text the Rust host checks (same literal in src-tauri/src/pdf/terms_qr.rs)", () => {
+    expect(termsQrText("QTN/2030-31/001", "1. Synthetic term.\r\n२. कृत्रिम अट.")).toBe(
+      "TEKNIC OS T&C v1\nDocument: QTN/2030-31/001\nSHA-256: e58c512cc25028972989b536187fbbe34f03e149e0d22efacbe52cf202c4c76e\n\n1. Synthetic term.\n२. कृत्रिम अट.",
+    );
+  });
+
+  it("measures QR size in UTF-8 bytes against the shared limit", () => {
+    expect(termsQrSize("a").fits).toBe(true);
+    expect(termsQrSize("a".repeat(TERMS_QR_MAX_BYTES)).fits).toBe(false);
+    const english = termsQrSize("1. Pay in advance.");
+    const marathi = termsQrSize("१. आगाऊ देयक.");
+    expect(marathi.bytes - english.bytes).toBe(utf8Length("१. आगाऊ देयक.") - utf8Length("1. Pay in advance."));
+    expect(utf8Length("अ")).toBe(3);
+    expect(termsFromQrText("not a QR")).toBeNull();
   });
 
   it("prints bank details only when the document allows it and an account was captured", () => {

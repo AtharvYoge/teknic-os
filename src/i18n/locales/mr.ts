@@ -320,6 +320,10 @@ export const mr: TranslationResources = {
       addressKinds: { REGISTERED: "नोंदणीकृत पत्ता", PLANT: "कारखान्याचा पत्ता" },
       showBankDetails: "दस्तऐवजांवर बँक तपशील दाखवा",
       showBankDetailsHint: "नवीन दस्तऐवजांसाठी मूळ निवड; प्रत्येक मसुदा ते दाखवू किंवा लपवू शकतो. बँक खाते भरलेले नसल्यास काहीही छापले जात नाही.",
+      termsPresentation: "दस्तऐवजांवरील अटी व शर्ती",
+      termsPresentations: { PAGE: "सहीनंतर पूर्ण पान", QR: "QR कोड (खाली उजवीकडे)" },
+      termsPresentationHint:
+        "नवीन दस्तऐवजांसाठी मूळ निवड; प्रत्येक मसुदा वेगळी निवड करू शकतो. QR मध्ये त्या दस्तऐवजाच्याच अटी असतात, ज्या अंतिम करताना निश्चित होतात. QR मध्ये 1,272 बाइटपर्यंत (शीर्षकासह सुमारे 1,100 इंग्रजी किंवा 380 मराठी अक्षरे) बसतात; जास्त लांब अटींसाठी पूर्ण पान लागते.",
       logoDisplay: "दस्तऐवजांवरील लोगो",
       logoDisplays: {
         AUTO: "दस्तऐवजाच्या भाषेनुसार",
@@ -700,6 +704,10 @@ export const mr: TranslationResources = {
       issuerAddressDefault: "कंपनीचा मूळ पत्ता",
       showBankDetails: "या दस्तऐवजावर बँक तपशील",
       bankDetailsChoices: { DEFAULT: "कंपनीची मूळ निवड", SHOW: "दाखवा", HIDE: "लपवा" },
+      termsPresentation: "या दस्तऐवजावरील अटी",
+      termsChoices: { DEFAULT: "कंपनीची मूळ निवड", PAGE: "पूर्ण पान", QR: "QR कोड" },
+      termsQrSize: "QR आकार: {{limit}} पैकी {{bytes}} बाइट.",
+      termsQrTooLong: "QR कोडसाठी खूप लांब ({{limit}} पैकी {{bytes}} बाइट). अटी कमी करा किंवा पूर्ण पान निवडा; काहीही कापले जात नाही.",
       addressKinds: { REGISTERED: "नोंदणीकृत पत्ता", PLANT: "कारखान्याचा पत्ता" },
     },
     summary: {
@@ -780,6 +788,7 @@ export const mr: TranslationResources = {
       digits: "1 ते 6 अंक वापरा.",
       sequence: "1 किंवा त्याहून मोठा क्रमांक टाका.",
       sequenceBackwards: "पुढील क्रमांक सध्याच्या क्रमांकापेक्षा कमी असू शकत नाही.",
+      termsTooLongForQr: "या अटी QR कोडसाठी खूप लांब आहेत. त्या कमी करा किंवा या दस्तऐवजावरील अटी पूर्ण पान करा; काहीही कापले जात नाही.",
     },
     pdf: {
       titles: {

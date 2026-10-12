@@ -533,6 +533,34 @@ e-mail go on the next line. The customer address is printed as stored. Terms and
 page as the text, and they flow over as many pages as needed with the normal header and footer. When the document
 has no terms there is no extra page. Declaration, notes and jurisdiction stay before the signature.
 
+**Terms as a QR code.** The company chooses *Full page* (default, the layout above) or *QR code* for new
+documents; each draft may choose otherwise (`termsPresentation`, NULL = company setting). Finalization copies the
+resolved choice into the issuer snapshot and, in QR mode with terms, seals the version's own terms into
+`document_versions.terms_qr` in the same statement that sets `is_final`, so the existing trigger protects it:
+
+```
+TEKNIC OS T&C v1
+Document: QTN/2030-31/001
+SHA-256: <hex digest of the terms below, UTF-8>
+
+<the terms exactly as finalized, line breaks as \n>
+```
+
+The QR holds this text itself, not a link: nothing is hosted, and a scan can never show newer terms. Company
+defaults, the setting and later documents do not touch it, and regenerating a PDF prints the stored text again
+(same QR, same bytes). The Rust host checks the format and digest (`src-tauri/src/pdf/terms_qr.rs`) and encodes it
+with `qrcodegen` (byte mode, UTF-8 marker for non-ASCII text, versions 1–25, the lowest error correction that fits
+raised as far as the version allows). The limit is 1,272 UTF-8 bytes for the whole text — about 1,100 English or
+380 Marathi characters of terms — so the code prints at 20–38 mm with modules of at least 0.3 mm. Longer terms
+are never shortened: finalization is refused (`termsTooLongForQr`, the number is not used) and the editor shows
+the size as it is typed, so the user shortens them or chooses *Full page* for that document.
+
+The block sits at the bottom right of the last page, after the signature: "Scan the QR", the code in a black
+border on white, "For T&C*" (the same labels on English and Marathi documents). It never splits; when it does
+not fit under the signature it starts the next page. No terms page is printed in QR mode, and documents without
+terms print neither. Documents finalized before this option have no choice in their snapshot and keep their
+terms page.
+
 ### 9.8 Historical documents as evidence (decision 9) — implemented
 Imported files never enter `documents`. They live in `historical_documents` and related tables (migration 6).
 A SHA-256 identifies the bytes. The original path, name, size and modified time are recorded. The application

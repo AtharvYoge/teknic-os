@@ -15,6 +15,7 @@ import {
   FONT_SCALE_PERCENT,
   LOGO_DISPLAYS,
   LOGO_HEIGHT_MM,
+  TERMS_PRESENTATIONS,
   emptyCompanyInput,
   profileToInput,
   type AddressInput,
@@ -451,6 +452,27 @@ export function CompanyPage() {
 
         <Panel title={t("company.sections.documents")} description={t("company.sections.documentsHelp")}>
           <div className="grid grid-cols-2 gap-3">
+            <Field id={`${formId}-terms-presentation`} label={t("company.fields.termsPresentation")} error={errorAt("termsPresentation")} className="col-span-2">
+              <select
+                id={`${formId}-terms-presentation`}
+                value={input.termsPresentation}
+                onChange={(event) => {
+                  const value = TERMS_PRESENTATIONS.find((option) => option === event.target.value);
+                  if (value) patch({ termsPresentation: value });
+                }}
+                aria-describedby={`${formId}-terms-presentation-hint`}
+                className={controlClass(false)}
+              >
+                {TERMS_PRESENTATIONS.map((option) => (
+                  <option key={option} value={option}>
+                    {t(`company.fields.termsPresentations.${option}`)}
+                  </option>
+                ))}
+              </select>
+              <p id={`${formId}-terms-presentation-hint`} className="mt-1 text-zinc-500">
+                {t("company.fields.termsPresentationHint")}
+              </p>
+            </Field>
             <div className="col-span-2">
               <div role="tablist" aria-label={t("company.fields.termsTabs")} className="mb-2 flex gap-1 border-b border-zinc-200">
                 {DOCUMENT_TYPES.map((type) => (

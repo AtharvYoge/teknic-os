@@ -43,6 +43,7 @@ export const DOCUMENT_VALIDATION_CODES = [
   "digits",
   "sequence",
   "sequenceBackwards",
+  "termsTooLongForQr",
 ] as const;
 
 export type DocumentValidationCode = (typeof DOCUMENT_VALIDATION_CODES)[number];
@@ -155,6 +156,15 @@ function bankChoiceOf(value: string | undefined, fields: FieldError[]): boolean 
   return null;
 }
 
+/** "" or a missing value means the company setting, resolved at finalization. */
+function termsChoiceOf(value: string | undefined, fields: FieldError[]): NormalizedDraft["termsPresentation"] {
+  const text = (value ?? "").trim();
+  if (text === "") return null;
+  if (text === "QR" || text === "PAGE") return text;
+  fields.push({ path: "termsPresentation", code: "required" });
+  return null;
+}
+
 export function parseDraftInput(input: DocumentDraftInput): NormalizedDraft {
   const fields: FieldError[] = [];
 
@@ -208,6 +218,7 @@ export function parseDraftInput(input: DocumentDraftInput): NormalizedDraft {
     jurisdiction: optional(input.jurisdiction, "jurisdiction", 200, fields),
     issuerAddressKind: addressKindOf(input.issuerAddressKind, fields),
     showBankDetails: bankChoiceOf(input.showBankDetails, fields),
+    termsPresentation: termsChoiceOf(input.termsPresentation, fields),
     roundingAdjustmentPaise: roundingAdjustmentPaise ?? 0,
     lines,
     advances,

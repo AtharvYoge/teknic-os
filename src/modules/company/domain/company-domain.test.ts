@@ -51,6 +51,7 @@ function profile(over: Partial<CompanyProfile> = {}): CompanyProfile {
     logoHeightMm: 18,
     fontScalePercent: 100,
     showBankDetails: true,
+    termsPresentation: "PAGE",
     registeredAddress: address,
     plantAddress: null,
     defaultAddressKind: null,

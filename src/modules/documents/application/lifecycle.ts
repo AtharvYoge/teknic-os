@@ -7,6 +7,7 @@ import { calculateDraft, resolveDocumentTaxContext } from "../domain/calculation
 import { conversionInvalid, documentCannotBeCancelled, documentNotEditable, documentNotTrashable } from "../domain/errors";
 import type { CommercialDocument } from "../domain/model";
 import { formatDisplayNumber } from "../domain/numbering";
+import { TERMS_QR_MAX_BYTES, termsQrText, utf8Length } from "../domain/terms-qr";
 import { DocumentValidationError, type FieldError } from "../domain/validation";
 import { auditRecord, requireDocument, type DocumentDeps } from "./context";
 import { storedLines, totalsOf } from "./drafts";
@@ -73,12 +74,26 @@ export async function finalizeDocument(deps: DocumentDeps, id: string): Promise<
       );
 
       const finalizedAt = deps.clock.now();
-      const issuer = toIssuerSnapshot(company, finalizedAt, version.issuerAddressKind, document.type, version.showBankDetails);
+      const issuer = toIssuerSnapshot(
+        company,
+        finalizedAt,
+        version.issuerAddressKind,
+        document.type,
+        version.showBankDetails,
+        version.termsPresentation,
+      );
       const buyer = toCustomerSnapshot(customer, finalizedAt);
       const fiscalYear = fiscalYearOf(version.documentDate);
       const series = await repository.series(document.type);
       const sequence = await repository.allocateSequence(document.type, fiscalYear);
       const displayNumber = formatDisplayNumber(series, fiscalYear, sequence);
+
+      // QR mode seals the version's own terms with its number. Terms that do not fit are refused
+      // (the transaction rolls back, the number included), never shortened.
+      const termsQr = issuer.termsPresentation === "QR" && version.terms?.trim() ? termsQrText(displayNumber, version.terms) : null;
+      if (termsQr !== null && utf8Length(termsQr) > TERMS_QR_MAX_BYTES) {
+        throw new DocumentValidationError([{ path: "terms", code: "termsTooLongForQr" }]);
+      }
 
       await repository.replaceLines(
         version.id,
@@ -94,6 +109,7 @@ export async function finalizeDocument(deps: DocumentDeps, id: string): Promise<
         taxType: taxContext.taxType,
         totals: totalsOf(result),
         finalizedAt,
+        termsQr,
       });
       await repository.markFinalized(id, fiscalYear, sequence, displayNumber);
 

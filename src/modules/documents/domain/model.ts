@@ -1,6 +1,6 @@
 import type { GstStateCode } from "@/core/india";
 import type { Discount, TaxType } from "@/core/money";
-import type { AddressKind, DOCUMENT_TYPES, IssuerSnapshot } from "@/modules/company";
+import type { AddressKind, DOCUMENT_TYPES, IssuerSnapshot, TermsPresentation } from "@/modules/company";
 import type { CustomerSnapshot } from "@/modules/customers";
 
 /**
@@ -72,6 +72,8 @@ export interface DocumentDraftInput {
   issuerAddressKind: string;
   /** Bank details on this document: "SHOW", "HIDE", or "" for the company setting. */
   showBankDetails: string;
+  /** Terms on this document: "QR", "PAGE", or "" for the company setting. */
+  termsPresentation: string;
   /** Explicit round-off in rupees, may be negative. "" is none. */
   roundingAdjustment: string;
   lines: readonly DraftLineInput[];
@@ -116,6 +118,8 @@ export interface NormalizedDraft {
   issuerAddressKind: AddressKind | null;
   /** Null: the company setting at finalization. */
   showBankDetails: boolean | null;
+  /** Null: the company setting at finalization. */
+  termsPresentation: TermsPresentation | null;
   roundingAdjustmentPaise: number;
   lines: readonly NormalizedLine[];
   advances: readonly NormalizedAdvance[];
@@ -184,6 +188,13 @@ export interface DocumentVersion {
   issuerAddressKind: AddressKind | null;
   /** The draft's bank-details choice. A finalized version prints `issuerSnapshot.showBankDetails` instead. */
   showBankDetails: boolean | null;
+  /** The draft's terms choice. A finalized version prints `issuerSnapshot.termsPresentation` instead. */
+  termsPresentation: TermsPresentation | null;
+  /**
+   * QR mode only: the sealed "TEKNIC OS T&C v1" text (number, SHA-256, terms) written when the
+   * version was finalized. Null on drafts, in page mode, without terms, and on older documents.
+   */
+  termsQr: string | null;
   roundingAdjustmentPaise: number;
   totals: DocumentTotals | null;
   finalizedAt: string | null;
@@ -277,6 +288,7 @@ export function emptyDraftInput(documentDate: string): DocumentDraftInput {
     jurisdiction: "",
     issuerAddressKind: "",
     showBankDetails: "",
+    termsPresentation: "",
     roundingAdjustment: "",
     lines: [],
     advances: [],

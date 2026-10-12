@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/Button";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { Panel } from "@/components/ui/Panel";
 import { toAppError, type AppError } from "@/core/errors";
+import { formatNumber } from "@/core/format";
 import { GST_STATES } from "@/core/india";
 import { SUPPORTED_GST_RATES_BP } from "@/core/money";
 import { logger } from "@/core/logging";
@@ -16,6 +17,7 @@ import type { Customer, CustomerListItem } from "@/modules/customers";
 import type { ProductListItem } from "@/modules/products";
 import type { DraftPreview } from "../application/drafts";
 import { DISCOUNT_KINDS, type DiscountKind, type DocumentDraftInput, type DocumentType, type DraftLineInput } from "../domain/model";
+import { termsQrSize } from "../domain/terms-qr";
 import { DocumentValidationError, type FieldError } from "../domain/validation";
 import type { DocumentNotice } from "./DocumentPage";
 import { Field, TotalsTable, controlClass, errorsByPath, linkButtonClass, textareaClass, unitText, validationMessage } from "./shared";
@@ -697,6 +699,20 @@ export function DocumentEditor({
 
         <Panel title={t("documents.sections.terms")}>
           <div className="grid gap-3 sm:grid-cols-2">
+            <Field id={`${formId}-terms-presentation`} label={t("documents.fields.termsPresentation")} error={errorAt("termsPresentation")}>
+              <select
+                id={`${formId}-terms-presentation`}
+                value={input.termsPresentation}
+                onChange={(event) => {
+                  patch({ termsPresentation: event.target.value });
+                }}
+                className={controlClass(Boolean(errorAt("termsPresentation")))}
+              >
+                <option value="">{t("documents.fields.termsChoices.DEFAULT")}</option>
+                <option value="PAGE">{t("documents.fields.termsChoices.PAGE")}</option>
+                <option value="QR">{t("documents.fields.termsChoices.QR")}</option>
+              </select>
+            </Field>
             {(["terms", "declaration", "notes"] as const).map((key) => (
               <Field key={key} id={`${formId}-${key}`} label={t(`documents.fields.${key}`)} error={errorAt(key)} className="sm:col-span-2">
                 <textarea
@@ -707,8 +723,12 @@ export function DocumentEditor({
                     partial[key] = event.target.value;
                     patch(partial);
                   }}
+                  aria-describedby={key === "terms" ? `${formId}-terms-qr-size` : undefined}
                   className={textareaClass}
                 />
+                {key === "terms" && input.terms.trim() !== "" && input.termsPresentation !== "PAGE" ? (
+                  <TermsQrSizeNote id={`${formId}-terms-qr-size`} terms={input.terms} />
+                ) : null}
               </Field>
             ))}
             <Field id={`${formId}-jurisdiction`} label={t("documents.fields.jurisdiction")} error={errorAt("jurisdiction")}>
@@ -799,5 +819,22 @@ export function DocumentEditor({
         </div>
       </div>
     </form>
+  );
+}
+
+/** How much of a QR the terms would take. Shown unless the draft prints the full page. */
+function TermsQrSizeNote({ id, terms }: { id: string; terms: string }) {
+  const { t, i18n } = useTranslation();
+  const language = asLanguage(i18n.resolvedLanguage);
+  const size = termsQrSize(terms);
+  const values = { bytes: formatNumber(size.bytes, language), limit: formatNumber(size.limit, language) };
+  return size.fits ? (
+    <p id={id} className="mt-1 text-zinc-500">
+      {t("documents.fields.termsQrSize", values)}
+    </p>
+  ) : (
+    <p id={id} role="status" className="mt-1 text-amber-800">
+      {t("documents.fields.termsQrTooLong", values)}
+    </p>
   );
 }

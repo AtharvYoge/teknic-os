@@ -74,6 +74,7 @@
   },
   "sections": [{ "title": "Jurisdiction", "text": "Pune" }],
   "terms": { "title": "Terms and conditions", "text": "1. Synthetic term one.\n2. Synthetic term two." },
+  "termsQr": null,
   "bank": {
     "title": "Bank details",
     "rows": [

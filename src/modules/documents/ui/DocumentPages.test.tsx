@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { I18nextProvider } from "react-i18next";
 import { describe, expect, it } from "vitest";
@@ -429,5 +429,28 @@ describe("Document screens", () => {
     const [draft] = await services.documents.search(emptySearch());
     expect((await services.documents.get(draft?.id ?? "")).version.showBankDetails).toBe(false);
     expect((await services.company.current())?.showBankDetails).toBe(true);
+  }, 30_000);
+
+  it("shows how much of a QR the draft's terms take and warns before they are too long", async () => {
+    const { services } = await renderDocuments("#/documents/new/QUOTATION");
+    const user = userEvent.setup();
+    const choice = await screen.findByLabelText("Terms on this document");
+    expect(choice).toHaveValue("");
+    const terms = screen.getByLabelText("Terms and conditions");
+    expect(terms).toHaveAccessibleDescription(/^QR size: \d+ of 1,272 bytes\.$/);
+
+    await user.selectOptions(choice, "QR");
+    fireEvent.change(terms, { target: { value: "१. कृत्रिम अट.\n".repeat(60) } });
+    expect(screen.getByRole("status")).toHaveTextContent(/Too long for a QR code \(\d,\d{3} of 1,272 bytes\)\. Shorten the terms or choose Full page; nothing is cut off\./);
+
+    await user.selectOptions(choice, "PAGE");
+    expect(screen.queryByText(/Too long for a QR code/)).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Save draft" }));
+    expect(await screen.findByRole("status")).toHaveTextContent("Draft saved");
+    const [draft] = await services.documents.search(emptySearch());
+    const saved = await services.documents.get(draft?.id ?? "");
+    expect(saved.version.termsPresentation).toBe("PAGE");
+    expect(saved.version.terms).toBe("१. कृत्रिम अट.\n".repeat(60).trim());
+    expect((await services.company.current())?.termsPresentation).toBe("PAGE");
   }, 30_000);
 });

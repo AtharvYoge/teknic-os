@@ -21,6 +21,8 @@ use typst_pdf::{PdfOptions, Timestamp};
 
 use crate::error::{HostError, HostResult};
 
+pub mod terms_qr;
+
 const TEMPLATE: &str = include_str!("../../pdf/document.typ");
 
 /// Noto Sans (Latin) and Noto Sans Devanagari, SIL Open Font License (fonts/OFL.txt).
@@ -201,6 +203,25 @@ fn prepare(data: &str, logos: &[PdfLogo]) -> HostResult<Prepared> {
         files.push((file_id(&path), Bytes::new(bytes)));
     }
     object.insert("logoPaths".into(), serde_json::Value::Array(paths));
+
+    // The sealed terms text becomes the QR here; the payload never carries a picture of it.
+    let qr_text = match object.get("termsQr") {
+        None | Some(serde_json::Value::Null) => None,
+        Some(value) => Some(
+            value
+                .get("text")
+                .and_then(|text| text.as_str())
+                .ok_or_else(|| HostError::invalid_argument("termsQr.text is missing"))?
+                .to_owned(),
+        ),
+    };
+    if let Some(text) = qr_text {
+        let qr = terms_qr::build(&text)?;
+        let path = "/terms-qr.svg";
+        object.insert("termsQrPath".into(), path.into());
+        object.insert("termsQrSizeMm".into(), qr.size_mm.into());
+        files.push((file_id(path), Bytes::new(qr.svg.into_bytes())));
+    }
 
     let fonts: Vec<Font> = FONTS
         .iter()
@@ -967,6 +988,236 @@ mod tests {
         }
     }
 
+    const QR_ABOVE: &str = "Scan the QR";
+    const QR_BELOW: &str = "For T&C*";
+
+    /// QR mode: no terms page, the sealed terms text in `termsQr`.
+    fn with_qr(base: &str, terms: &str) -> (String, String) {
+        let mut value: serde_json::Value = serde_json::from_str(base).unwrap();
+        let text = terms_qr::text_for(value["number"].as_str().unwrap(), terms);
+        value["terms"] = serde_json::Value::Null;
+        value["termsQr"] = json!({ "text": text, "above": QR_ABOVE, "below": QR_BELOW });
+        (serde_json::to_string(&value).unwrap(), text)
+    }
+
+    fn without_terms(data: &str) -> String {
+        let mut value: serde_json::Value = serde_json::from_str(data).unwrap();
+        value["terms"] = serde_json::Value::Null;
+        value["termsQr"] = serde_json::Value::Null;
+        serde_json::to_string(&value).unwrap()
+    }
+
+    /// Decodes every QR code printed on the page, from a 4 px/pt raster of the rendered page.
+    fn scan(page: &typst_layout::Page) -> Vec<String> {
+        let options = typst_render::RenderOptions {
+            pixel_per_pt: typst::utils::Scalar::new(4.0),
+            ..Default::default()
+        };
+        let pixmap = typst_render::render(page, &options);
+        let (width, height) = (pixmap.width() as usize, pixmap.height() as usize);
+        let mut image = rqrr::PreparedImage::prepare_from_greyscale(width, height, |x, y| {
+            let pixel = pixmap.pixel(x as u32, y as u32).unwrap();
+            // Premultiplied colour over a white sheet.
+            (u16::from(pixel.red()) + 255 - u16::from(pixel.alpha())).min(255) as u8
+        });
+        image
+            .detect_grids()
+            .into_iter()
+            .map(|grid| grid.decode().unwrap().1)
+            .collect()
+    }
+
+    const PAGE_W_MM: f64 = 210.0;
+    const PAGE_H_MM: f64 = 297.0;
+
+    /// Checks one QR-mode render and returns its page count.
+    fn assert_qr_layout(data: &str, text: &str, what: &str) -> usize {
+        let prepared = prepare(data, &[]).unwrap();
+        let document = compile(&prepared).unwrap();
+        let pages = document.pages();
+        let joined_all: String = pages
+            .iter()
+            .map(|page| {
+                let mut runs = Vec::new();
+                collect(&page.frame, &mut runs);
+                joined(&runs)
+            })
+            .collect();
+        assert!(
+            !joined_all.contains("Termsandconditions"),
+            "{what}: a terms page"
+        );
+
+        let mut found = Vec::new();
+        for (index, page) in pages.iter().enumerate() {
+            let mut on_page = Vec::new();
+            images(&page.frame, Point::zero(), &mut on_page);
+            found.extend(on_page.into_iter().map(|(at, size)| (index, at, size)));
+        }
+        assert_eq!(found.len(), 1, "{what}: one QR image");
+        let (page, at, size) = found[0];
+        assert_eq!(page, pages.len() - 1, "{what}: QR not on the last page");
+        assert!(
+            (size.x - size.y).abs() < Abs::pt(0.01),
+            "{what}: not square"
+        );
+        let (left, top) = (at.x.to_mm(), at.y.to_mm());
+        let (right, bottom) = (left + size.x.to_mm(), top + size.y.to_mm());
+        assert!(
+            left >= 13.0 && top >= 12.0,
+            "{what}: QR outside the margins at {at:?}"
+        );
+        assert!(
+            right <= PAGE_W_MM - 13.0 + 0.01,
+            "{what}: QR past the right margin ({right})"
+        );
+        // Right-aligned: the border (0.8 pt, outside the image) ends on the right margin.
+        assert!(
+            (PAGE_W_MM - 13.0 - right - Abs::pt(0.8).to_mm()).abs() < 0.05,
+            "{what}: QR not at the right edge ({right})"
+        );
+
+        let mut texts = Vec::new();
+        text_boxes(&pages[page].frame, Point::zero(), &mut texts);
+        let footer_top = PAGE_H_MM - 15.0;
+        let label = |needle: &str| {
+            texts
+                .iter()
+                .find(|(_, _, _, run)| run.contains(needle))
+                .unwrap_or_else(|| panic!("{what}: label {needle:?} missing"))
+                .clone()
+        };
+        let (above, above_w, above_size, _) = label("Scan");
+        let (below, below_w, below_size, _) = label("T&C*");
+        assert!(
+            above.y.to_mm() < top,
+            "{what}: \"Scan the QR\" is not above the QR"
+        );
+        assert!(
+            below.y.to_mm() - below_size.to_mm() > bottom,
+            "{what}: \"For T&C*\" is not below the QR"
+        );
+        assert!(
+            below.y.to_mm() <= footer_top,
+            "{what}: label in the bottom margin"
+        );
+        for (at, width) in [(above, above_w), (below, below_w)] {
+            assert!(
+                at.x.to_mm() >= left - 10.0 && (at.x + width).to_mm() <= PAGE_W_MM - 13.0 + 0.01
+            );
+        }
+        // Nothing else of the document is beside or under the QR block: all other text on the page
+        // ends above the "Scan the QR" label, and the footer stays in the bottom margin.
+        let block_top = above.y.to_mm() - above_size.to_mm();
+        let label_words = ["Scan", "the", "QR", "For", "T&C*", QR_ABOVE, QR_BELOW];
+        for (at, _, _, run) in &texts {
+            let y = at.y.to_mm();
+            if label_words.contains(&run.trim())
+                && at.x.to_mm() >= left - 10.0
+                && y >= block_top - 0.5
+            {
+                continue;
+            }
+            assert!(
+                y < block_top || y > footer_top,
+                "{what}: {run:?} at {y:.1} mm overlaps the QR block starting at {block_top:.1} mm"
+            );
+        }
+        // The signature comes first, on this page or an earlier one.
+        let signed = pages.iter().take(page + 1).any(|p| {
+            let mut runs = Vec::new();
+            collect(&p.frame, &mut runs);
+            joined(&runs).contains("Authorisedsignatory") || joined(&runs).contains("अधिकृतस्वाक्षरी")
+        });
+        assert!(signed, "{what}: QR before the signature");
+
+        assert_eq!(scan(&pages[page]), vec![text.to_owned()], "{what}: scan");
+        pages.len()
+    }
+
+    #[test]
+    fn qr_mode_puts_the_scannable_terms_at_the_bottom_right_of_the_last_page() {
+        let english = "1. Synthetic term one.\n2. Prices are ex-works.\n3. Synthetic term three.";
+        let marathi = "१. कृत्रिम अट एक.\n२. किंमती कारखाना दराने.\n३. कृत्रिम अट तीन.";
+        for scale in [0.85, 1.0, 1.25] {
+            for (base, terms) in [(ENGLISH, english), (MARATHI, marathi)] {
+                for (shape, document) in [
+                    ("short", with_layout(base, scale, 18)),
+                    ("long", long_document(base, scale)),
+                ] {
+                    let what = format!("{shape} {scale} {}", &base[..40]);
+                    let (data, text) = with_qr(&document, terms);
+                    let qr_pages = assert_qr_layout(&data, &text, &what);
+                    let plain_pages = page_texts(&without_terms(&data)).len();
+                    assert!(
+                        qr_pages == plain_pages || qr_pages == plain_pages + 1,
+                        "{what}: {qr_pages} pages with the QR, {plain_pages} without"
+                    );
+                    if shape == "short" {
+                        assert_eq!(
+                            qr_pages, plain_pages,
+                            "{what}: the QR fits under the signature"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_qr_moves_whole_to_the_next_page_when_the_signature_fills_the_page() {
+        let mut value: serde_json::Value = serde_json::from_str(ENGLISH).unwrap();
+        let line = value["lines"][0].clone();
+        let mut moved = false;
+        for count in 1..=26 {
+            value["lines"] = serde_json::Value::Array(vec![line.clone(); count]);
+            let (data, text) = with_qr(
+                &serde_json::to_string(&value).unwrap(),
+                "1. Synthetic term.",
+            );
+            let qr_pages = assert_qr_layout(&data, &text, &format!("{count} lines"));
+            let plain_pages = page_texts(&without_terms(&data)).len();
+            moved |= qr_pages == plain_pages + 1;
+        }
+        assert!(
+            moved,
+            "no item count pushed the QR to a new page; the test lost its edge case"
+        );
+    }
+
+    #[test]
+    fn the_largest_qr_still_fits_inside_the_margins_at_the_largest_text_size() {
+        let header = terms_qr::text_for("INV/2030-31/001", "x").len() - 1;
+        let terms = "a".repeat(terms_qr::MAX_BYTES - header);
+        let (data, text) = with_qr(&long_document(MARATHI, 1.25), &terms);
+        assert_eq!(text.len(), terms_qr::MAX_BYTES);
+        assert_qr_layout(&data, &text, "largest");
+    }
+
+    #[test]
+    fn a_qr_payload_that_is_too_long_or_does_not_match_its_hash_is_refused() {
+        let header = terms_qr::text_for("PI/2030-31/001", "x").len() - 1;
+        let (too_long, _) = with_qr(ENGLISH, &"a".repeat(terms_qr::MAX_BYTES - header + 1));
+        let error = render(&too_long, &[]).unwrap_err().to_string();
+        assert!(error.contains("full terms page"), "{error}");
+
+        let (data, _) = with_qr(ENGLISH, "1. Synthetic term.");
+        let tampered = data.replace("1. Synthetic term.", "1. Another term.");
+        assert!(render(&tampered, &[])
+            .unwrap_err()
+            .to_string()
+            .contains("hash"));
+        let mut value: serde_json::Value = serde_json::from_str(&data).unwrap();
+        value["termsQr"] = json!({ "above": QR_ABOVE, "below": QR_BELOW });
+        assert!(render(&value.to_string(), &[]).is_err());
+    }
+
+    #[test]
+    fn the_same_qr_document_renders_to_identical_bytes() {
+        let (data, _) = with_qr(MARATHI, "१. कृत्रिम अट.");
+        assert_eq!(render(&data, &[]).unwrap(), render(&data, &[]).unwrap());
+    }
+
     #[test]
     fn trash_cleanup_recognises_rendered_pdfs_by_their_number() {
         use crate::filesystem::trash_files::is_document_pdf;
@@ -990,6 +1241,14 @@ mod tests {
         std::fs::create_dir_all(&out).unwrap();
         std::fs::write(out.join("fixture-en.pdf"), render(ENGLISH, &[]).unwrap()).unwrap();
         std::fs::write(out.join("fixture-mr.pdf"), render(MARATHI, &[]).unwrap()).unwrap();
+        let (qr_en, _) = with_qr(ENGLISH, "1. Synthetic term one.\n2. Prices are ex-works.");
+        std::fs::write(out.join("fixture-en-qr.pdf"), render(&qr_en, &[]).unwrap()).unwrap();
+        let (qr_mr, _) = with_qr(&long_document(MARATHI, 1.25), "१. कृत्रिम अट एक.");
+        std::fs::write(
+            out.join("fixture-mr-qr-long.pdf"),
+            render(&qr_mr, &[]).unwrap(),
+        )
+        .unwrap();
     }
 
     #[test]

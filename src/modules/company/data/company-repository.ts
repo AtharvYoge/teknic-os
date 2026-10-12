@@ -13,7 +13,7 @@ import {
   type NormalizedCompany,
   type PostalAddress,
 } from "../domain/model";
-import { ADDRESS_KINDS, LOGO_DISPLAYS } from "../domain/model";
+import { ADDRESS_KINDS, LOGO_DISPLAYS, TERMS_PRESENTATIONS } from "../domain/model";
 
 const companyRow = z.object({
   id: column.text(),
@@ -37,6 +37,7 @@ const companyRow = z.object({
   logo_height_mm: column.integer(),
   font_scale_percent: column.integer(),
   show_bank_details: column.boolean(),
+  terms_presentation: z.enum(TERMS_PRESENTATIONS),
   created_at: column.timestamp(),
   updated_at: column.timestamp(),
 });
@@ -138,7 +139,7 @@ function logoOf(mediaType: string | null, data: string | null): CompanyProfile["
 
 const COMPANY_COLUMNS = `id, legal_name, trade_name, gstin, pan, udyam_number, state_code, tagline,
   show_legal_name, signature_name, signatory_name, signatory_designation, logo_media_type, logo_data, logo_mr_media_type, logo_mr_data,
-  default_address_kind, logo_display, logo_height_mm, font_scale_percent, show_bank_details, created_at, updated_at`;
+  default_address_kind, logo_display, logo_height_mm, font_scale_percent, show_bank_details, terms_presentation, created_at, updated_at`;
 
 export function createCompanyRepository(db: SqlExecutor): CompanyRepository {
   return {
@@ -217,6 +218,7 @@ export function createCompanyRepository(db: SqlExecutor): CompanyRepository {
         logoHeightMm: row.logo_height_mm,
         fontScalePercent: row.font_scale_percent,
         showBankDetails: row.show_bank_details,
+        termsPresentation: row.terms_presentation,
         registeredAddress: address("REGISTERED"),
         plantAddress: address("PLANT"),
         defaultAddressKind: row.default_address_kind,
@@ -253,8 +255,8 @@ export function createCompanyRepository(db: SqlExecutor): CompanyRepository {
            id, legal_name, trade_name, gstin, pan, udyam_number, state_code, tagline,
            show_legal_name, signature_name,
            signatory_name, signatory_designation, logo_media_type, logo_data, logo_mr_media_type, logo_mr_data,
-           default_address_kind, logo_display, logo_height_mm, font_scale_percent, show_bank_details, is_current
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`,
+           default_address_kind, logo_display, logo_height_mm, font_scale_percent, show_bank_details, terms_presentation, is_current
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`,
         [
           id,
           company.legalName,
@@ -277,6 +279,7 @@ export function createCompanyRepository(db: SqlExecutor): CompanyRepository {
           company.logoHeightMm,
           company.fontScalePercent,
           company.showBankDetails ? 1 : 0,
+          company.termsPresentation,
         ],
       );
     },
@@ -288,7 +291,7 @@ export function createCompanyRepository(db: SqlExecutor): CompanyRepository {
            show_legal_name = ?, signature_name = ?, signatory_name = ?, signatory_designation = ?, logo_media_type = ?, logo_data = ?,
            logo_mr_media_type = ?, logo_mr_data = ?, default_address_kind = ?,
            logo_display = ?, logo_height_mm = ?, font_scale_percent = ?, show_bank_details = ?,
-           updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+           terms_presentation = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
          WHERE id = ? AND is_current = 1`,
         [
           company.legalName,
@@ -311,6 +314,7 @@ export function createCompanyRepository(db: SqlExecutor): CompanyRepository {
           company.logoHeightMm,
           company.fontScalePercent,
           company.showBankDetails ? 1 : 0,
+          company.termsPresentation,
           id,
         ],
       );

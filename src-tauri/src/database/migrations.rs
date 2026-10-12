@@ -44,6 +44,7 @@ pub static MIGRATIONS: &[Migration] = &[
     migration!(10, "contacts_and_trash", "0010_contacts_and_trash.sql"),
     migration!(11, "document_identity", "0011_document_identity.sql"),
     migration!(12, "document_appearance", "0012_document_appearance.sql"),
+    migration!(13, "terms_qr", "0013_terms_qr.sql"),
 ];
 
 const CREATE_MIGRATIONS_TABLE: &str = "
@@ -854,5 +855,53 @@ mod tests {
                 &[],
             )
             .unwrap();
+    }
+
+    #[test]
+    fn terms_qr_migration_keeps_a_populated_version_12_database_intact() {
+        let (_dir, mut connection) = connection();
+        migrate(&mut connection, &MIGRATIONS[..12]).unwrap();
+        assert_eq!(schema_version(&connection).unwrap(), 12);
+        connection.execute_batch(
+            "INSERT INTO customers (id, name, name_normalized) VALUES ('01ARZ3NDEKTSV4RRFFQ69G5FE0', 'Sample Customer', 'sample customer');
+             INSERT INTO documents (id, document_type, customer_id) VALUES ('01ARZ3NDEKTSV4RRFFQ69G5FE1', 'QUOTATION', '01ARZ3NDEKTSV4RRFFQ69G5FE0');
+             INSERT INTO document_versions (id, document_id, version_no, document_date, terms) VALUES ('01ARZ3NDEKTSV4RRFFQ69G5FE2', '01ARZ3NDEKTSV4RRFFQ69G5FE1', 1, '2030-04-01', '1. Old synthetic term.');
+             UPDATE documents SET current_version_id = '01ARZ3NDEKTSV4RRFFQ69G5FE2' WHERE id = '01ARZ3NDEKTSV4RRFFQ69G5FE1';
+             INSERT INTO document_lines (id, version_id, line_no, product_name, unit_price_paise, quantity_milli, discount_kind, gst_rate_bp,
+               gross_paise, line_discount_paise, taxable_paise, cgst_paise, sgst_paise, igst_paise, tax_paise, line_total_paise)
+             VALUES ('01ARZ3NDEKTSV4RRFFQ69G5FE3', '01ARZ3NDEKTSV4RRFFQ69G5FE2', 1, 'NC Cutter', 85000000, 1000, 'NONE', 1800,
+               85000000, 0, 85000000, 0, 0, 15300000, 15300000, 100300000);
+             UPDATE document_versions SET issuer_snapshot = '{}', customer_snapshot = '{}', customer_name = 'Sample Customer',
+               company_state_code = '27', place_of_supply_state_code = '29', tax_type = 'INTER', subtotal_paise = 85000000,
+               discount_paise = 0, taxable_paise = 85000000, cgst_paise = 0, sgst_paise = 0, igst_paise = 15300000,
+               total_tax_paise = 15300000, grand_total_paise = 100300000, total_advance_paise = 0, balance_due_paise = 100300000,
+               finalized_at = '2030-04-01T04:30:00.000Z', is_final = 1 WHERE id = '01ARZ3NDEKTSV4RRFFQ69G5FE2';",
+        ).unwrap();
+
+        assert_eq!(migrate(&mut connection, MIGRATIONS).unwrap(), vec![13]);
+        assert_eq!(schema_version(&connection).unwrap(), 13);
+        let (terms, presentation, qr, total): (String, Option<String>, Option<String>, i64) = connection
+            .query_row(
+                "SELECT terms, terms_presentation, terms_qr, grand_total_paise FROM document_versions",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .unwrap();
+        // The old finalized version keeps its terms and totals and gains no QR: it still prints the terms page.
+        assert_eq!(terms, "1. Old synthetic term.");
+        assert_eq!((presentation, qr, total), (None, None, 100300000));
+        let default: String = connection
+            .query_row(
+                "SELECT dflt_value FROM pragma_table_info('companies') WHERE name = 'terms_presentation'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(default, "'PAGE'");
+        // A QR can never be attached to a version finalized before the migration.
+        assert!(connection
+            .execute("UPDATE document_versions SET terms_qr = 'x'", [])
+            .is_err());
+        assert!(migrate(&mut connection, MIGRATIONS).unwrap().is_empty());
     }
 }

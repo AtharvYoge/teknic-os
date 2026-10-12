@@ -13,6 +13,7 @@ import {
   signatureCompanyName,
   type DocumentPresentation,
 } from "./presentation";
+import { TERMS_QR_LABELS, canonicalTerms, termsFromQrText } from "./terms-qr";
 
 /**
  * What the PDF template prints, as plain strings, built ONLY from a finalized version.
@@ -74,8 +75,10 @@ export interface PdfPayload {
   taxSummary: { title: string; headers: string[]; rows: string[][]; words: PdfRow };
   advances: { title: string; headers: string[]; rows: string[][] } | null;
   sections: { title: string; text: string }[];
-  /** Printed on its own page after the signature. Null when the document has no terms. */
+  /** Printed on its own page after the signature. Null when the document has no terms or uses the QR. */
   terms: { title: string; text: string } | null;
+  /** QR mode: the sealed terms text the host encodes, and the two printed labels. */
+  termsQr: { text: string; above: string; below: string } | null;
   /** Null when the document hides bank details or no account was captured. */
   bank: { title: string; rows: PdfRow[] } | null;
   signatory: { forCompany: string; name: string | null; designation: string | null; label: string };
@@ -271,7 +274,17 @@ export function buildPdfPayload(
       : [row.hsnSac ?? "", money(row.taxablePaise), formatPercent(row.gstRateBp), money(row.igstPaise), money(row.taxPaise)],
   );
 
-  const terms = version.terms?.trim() ? { title: labels.terms, text: version.terms } : null;
+  const hasTerms = Boolean(version.terms?.trim());
+  const qrMode = issuer.termsPresentation === "QR";
+  let termsQr: PdfPayload["termsQr"] = null;
+  if (qrMode && hasTerms) {
+    const sealed = version.termsQr === null ? null : termsFromQrText(version.termsQr);
+    if (sealed === null || sealed.terms !== canonicalTerms(version.terms ?? "") || sealed.displayNumber !== document.displayNumber) {
+      throw new RangeError("A QR-mode document has no valid sealed terms for its number and terms.");
+    }
+    termsQr = { text: version.termsQr ?? "", ...TERMS_QR_LABELS };
+  }
+  const terms = hasTerms && !qrMode ? { title: labels.terms, text: version.terms ?? "" } : null;
   const sections = [
     { title: labels.declaration, text: version.declaration },
     { title: labels.notes, text: version.notes },
@@ -330,6 +343,7 @@ export function buildPdfPayload(
           },
     sections,
     terms,
+    termsQr,
     bank: bank
       ? {
           title: labels.bank,

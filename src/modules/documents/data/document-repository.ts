@@ -2,7 +2,7 @@ import { z } from "zod";
 import { column, selectOptional, selectRows, type SqlExecutor } from "@/core/database";
 import { AppError } from "@/core/errors";
 import { isGstStateCode, type GstStateCode } from "@/core/india";
-import { ADDRESS_KINDS, DOCUMENT_TYPES, issuerSnapshotSchema, type AddressKind } from "@/modules/company";
+import { ADDRESS_KINDS, DOCUMENT_TYPES, TERMS_PRESENTATIONS, issuerSnapshotSchema, type AddressKind, type TermsPresentation } from "@/modules/company";
 import { customerSnapshotSchema } from "@/modules/customers";
 import {
   DOCUMENT_STATUSES,
@@ -63,6 +63,8 @@ const versionRow = z.object({
   jurisdiction: column.text().nullable(),
   issuer_address_kind: z.enum(ADDRESS_KINDS).nullable(),
   show_bank_details: column.boolean().nullable(),
+  terms_presentation: z.enum(TERMS_PRESENTATIONS).nullable(),
+  terms_qr: column.text().nullable(),
   rounding_adjustment_paise: column.paise(),
   subtotal_paise: nullableTotal,
   discount_paise: nullableTotal,
@@ -182,6 +184,7 @@ export interface DraftVersionWrite {
   jurisdiction: string | null;
   issuerAddressKind: AddressKind | null;
   showBankDetails: boolean | null;
+  termsPresentation: TermsPresentation | null;
   roundingAdjustmentPaise: number;
   totals: DocumentTotals | null;
 }
@@ -197,6 +200,8 @@ export interface SealWrite {
   taxType: "INTRA" | "INTER";
   totals: DocumentTotals;
   finalizedAt: string;
+  /** QR mode with terms: the sealed QR text. Otherwise null. */
+  termsQr: string | null;
 }
 
 export interface DocumentRepository {
@@ -322,7 +327,7 @@ function relatedOf(row: z.output<typeof relatedRow>): RelatedDocument {
 const VERSION_COLUMNS = `id, version_no, is_final, document_date, valid_until, due_date, payment_terms, customer_reference,
   customer_reference_date, internal_reference, place_of_supply_state_code, company_state_code, tax_type, customer_name,
   customer_gstin, issuer_snapshot, customer_snapshot, terms, declaration, notes, jurisdiction, issuer_address_kind,
-  show_bank_details, rounding_adjustment_paise,
+  show_bank_details, terms_presentation, terms_qr, rounding_adjustment_paise,
   subtotal_paise, discount_paise, taxable_paise, cgst_paise, sgst_paise, igst_paise, total_tax_paise, grand_total_paise,
   total_advance_paise, balance_due_paise, finalized_at`;
 
@@ -359,6 +364,7 @@ function draftParams(write: DraftVersionWrite): (string | number | null)[] {
     write.jurisdiction,
     write.issuerAddressKind,
     write.showBankDetails === null ? null : write.showBankDetails ? 1 : 0,
+    write.termsPresentation,
     write.roundingAdjustmentPaise,
     t?.subtotalPaise ?? null,
     t?.discountPaise ?? null,
@@ -375,7 +381,7 @@ function draftParams(write: DraftVersionWrite): (string | number | null)[] {
 
 const DRAFT_COLUMNS = `document_date, valid_until, due_date, payment_terms, customer_reference, customer_reference_date,
   internal_reference, place_of_supply_state_code, company_state_code, tax_type, customer_name, customer_gstin, terms,
-  declaration, notes, jurisdiction, issuer_address_kind, show_bank_details, rounding_adjustment_paise, subtotal_paise, discount_paise, taxable_paise, cgst_paise,
+  declaration, notes, jurisdiction, issuer_address_kind, show_bank_details, terms_presentation, rounding_adjustment_paise, subtotal_paise, discount_paise, taxable_paise, cgst_paise,
   sgst_paise, igst_paise, total_tax_paise, grand_total_paise, total_advance_paise, balance_due_paise`;
 
 const DRAFT_NAMES = DRAFT_COLUMNS.split(",").map((name) => name.trim());
@@ -419,6 +425,8 @@ export function createDocumentRepository(db: SqlExecutor): DocumentRepository {
       jurisdiction: row.jurisdiction,
       issuerAddressKind: row.issuer_address_kind,
       showBankDetails: row.show_bank_details,
+      termsPresentation: row.terms_presentation,
+      termsQr: row.terms_qr,
       roundingAdjustmentPaise: row.rounding_adjustment_paise,
       totals: totalsOf(row),
       finalizedAt: row.finalized_at,
@@ -571,7 +579,7 @@ export function createDocumentRepository(db: SqlExecutor): DocumentRepository {
            issuer_snapshot = ?, customer_snapshot = ?, customer_name = ?, customer_gstin = ?, company_state_code = ?,
            place_of_supply_state_code = ?, tax_type = ?, rounding_adjustment_paise = ?, subtotal_paise = ?, discount_paise = ?,
            taxable_paise = ?, cgst_paise = ?, sgst_paise = ?, igst_paise = ?, total_tax_paise = ?, grand_total_paise = ?,
-           total_advance_paise = ?, balance_due_paise = ?, finalized_at = ?, is_final = 1, updated_at = ${NOW}
+           total_advance_paise = ?, balance_due_paise = ?, finalized_at = ?, terms_qr = ?, is_final = 1, updated_at = ${NOW}
          WHERE id = ? AND is_final = 0`,
         [
           write.issuerSnapshot,
@@ -593,6 +601,7 @@ export function createDocumentRepository(db: SqlExecutor): DocumentRepository {
           t.totalAdvancePaise,
           t.balanceDuePaise,
           write.finalizedAt,
+          write.termsQr,
           versionId,
         ],
       );

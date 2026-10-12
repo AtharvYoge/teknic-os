@@ -15,7 +15,7 @@ import {
   type GstStateCode,
 } from "@/core/india";
 import { inspectLogo } from "./logo";
-import { DOCUMENT_TYPES, FONT_SCALE_PERCENT, LOGO_DISPLAYS, LOGO_HEIGHT_MM, type AddressInput, type BankInput, type CompanyInput, type NormalizedCompany, type PostalAddress, type SharedDocumentText, type TermsByType } from "./model";
+import { DOCUMENT_TYPES, FONT_SCALE_PERCENT, LOGO_DISPLAYS, LOGO_HEIGHT_MM, TERMS_PRESENTATIONS, type AddressInput, type BankInput, type CompanyInput, type NormalizedCompany, type PostalAddress, type SharedDocumentText, type TermsByType } from "./model";
 
 export const COMPANY_VALIDATION_CODES = [
   "required",
@@ -175,6 +175,7 @@ export function parseCompanyInput(input: CompanyInput): NormalizedCompany {
   const logoHeightMm = whole(input.logoHeightMm, LOGO_HEIGHT_MM, "logoHeightMm");
   const fontScalePercent = whole(input.fontScalePercent, FONT_SCALE_PERCENT, "fontScalePercent");
   if (!LOGO_DISPLAYS.includes(input.logoDisplay)) add("logoDisplay", "required");
+  if (!TERMS_PRESENTATIONS.includes(input.termsPresentation)) add("termsPresentation", "required");
 
   const termsByType = Object.fromEntries(
     DOCUMENT_TYPES.map((type) => [type, clipped(input.termsByType[type], 8000, `termsByType.${type}`)]),
@@ -209,6 +210,7 @@ export function parseCompanyInput(input: CompanyInput): NormalizedCompany {
     logoHeightMm,
     fontScalePercent,
     showBankDetails: input.showBankDetails,
+    termsPresentation: input.termsPresentation,
     registeredAddress,
     plantAddress,
     defaultAddressKind: input.defaultAddressKind,

@@ -124,6 +124,7 @@ function asDraft(document: CommercialDocument): DocumentDraftInput {
     jurisdiction: version.jurisdiction ?? "",
     issuerAddressKind: version.issuerAddressKind ?? "",
     showBankDetails: "",
+    termsPresentation: "",
     roundingAdjustment: "",
     lines: version.lines.map((line) => ({
       productId: line.productId,

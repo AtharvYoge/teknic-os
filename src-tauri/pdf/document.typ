@@ -176,7 +176,22 @@
   #label(d.signatory.label)
 ])
 
-// Terms always start on their own page after the signature, and only when there are terms.
+// QR mode: the document's sealed terms in a QR at the bottom right of the last page, below
+// everything else. Never split; when it does not fit under the signature it starts the next page.
+#let qr = d.at("termsQr", default: none)
+#if qr != none {
+  v(1fr)
+  align(right, block(breakable: false, stack(
+    dir: ttb,
+    spacing: 2pt,
+    align(center, text(size: fs(7.5), weight: "bold", qr.above)),
+    // The stroke is drawn inside the box, so the border never crosses the page margin.
+    box(stroke: 0.8pt + black, fill: white, inset: 0.8pt, outset: -0.4pt, image(d.termsQrPath, width: d.termsQrSizeMm * 1mm)),
+    align(center, text(size: fs(7.5), qr.below)),
+  )))
+}
+
+// Page mode: terms start on their own page after the signature, and only when there are terms.
 // The heading sticks to the first lines; long text flows onto further pages.
 #let terms = d.at("terms", default: none)
 #if terms != none {

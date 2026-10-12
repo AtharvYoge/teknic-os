@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { I18nextProvider } from "react-i18next";
 import { describe, expect, it } from "vitest";
@@ -295,8 +295,15 @@ describe("Customer master screen", () => {
     expect(await screen.findByRole("heading", { level: 1, name: "Add customer" })).toBeInTheDocument();
     await user.type(screen.getByLabelText("Customer name"), "Lathe Traders Example");
     await user.click(screen.getByRole("button", { name: "Save" }));
-    expect(await screen.findByText(/The customer is saved, but its document folder could not be created/, {}, { timeout: 5_000 })).toBeInTheDocument();
-    expect(screen.getByRole("status")).toHaveTextContent("Saved");
+    // The page navigates to the saved customer after the save; wait for that render, not the one before it.
+    await waitFor(
+      () => {
+        expect(screen.getByRole("heading", { level: 1, name: "Customer" })).toBeInTheDocument();
+        expect(screen.getByText(/The customer is saved, but its document folder could not be created/)).toBeInTheDocument();
+        expect(screen.getByRole("status")).toHaveTextContent("Saved");
+      },
+      { timeout: 5_000 },
+    );
     expect(await services.customers.search("Lathe Traders Example")).toHaveLength(1);
     expect(provisioned).toHaveLength(1);
   }, 30_000);

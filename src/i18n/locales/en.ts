@@ -322,6 +322,10 @@ export const en = {
       addressKinds: { REGISTERED: "Registered address", PLANT: "Plant address" },
       showBankDetails: "Show bank details on documents",
       showBankDetailsHint: "Default for new documents; each draft can show or hide them. Nothing is printed when no bank account is filled in.",
+      termsPresentation: "Terms and conditions on documents",
+      termsPresentations: { PAGE: "Full page after the signature", QR: "QR code (bottom right)" },
+      termsPresentationHint:
+        "Default for new documents; each draft can choose otherwise. The QR holds the document's own terms, fixed when it is finalized. A QR holds up to 1,272 bytes (about 1,100 English or 380 Marathi characters with the header); longer terms need the full page.",
       logoDisplay: "Logo on documents",
       logoDisplays: {
         AUTO: "Match the document language",
@@ -702,6 +706,10 @@ export const en = {
       issuerAddressDefault: "Company default",
       showBankDetails: "Bank details on this document",
       bankDetailsChoices: { DEFAULT: "Company default", SHOW: "Show", HIDE: "Hide" },
+      termsPresentation: "Terms on this document",
+      termsChoices: { DEFAULT: "Company default", PAGE: "Full page", QR: "QR code" },
+      termsQrSize: "QR size: {{bytes}} of {{limit}} bytes.",
+      termsQrTooLong: "Too long for a QR code ({{bytes}} of {{limit}} bytes). Shorten the terms or choose Full page; nothing is cut off.",
       addressKinds: { REGISTERED: "Registered address", PLANT: "Plant address" },
     },
     summary: {
@@ -782,6 +790,7 @@ export const en = {
       digits: "Use 1 to 6 digits.",
       sequence: "Enter a number of 1 or more.",
       sequenceBackwards: "The next number cannot be lower than the current one.",
+      termsTooLongForQr: "These terms are too long for a QR code. Shorten them or set Terms on this document to Full page; nothing is cut off.",
     },
     pdf: {
       titles: {

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { sha256Hex } from "@/core/hash";
 import { gstinChecksum } from "@/core/india";
 import { createUlid } from "@/core/ids";
 import { resources } from "@/i18n";
@@ -10,6 +11,7 @@ import type { DocumentType } from "../domain/model";
 import { joinedAddress } from "../domain/pdf-payload";
 import { issuerHeader, signatureCompanyName } from "../domain/presentation";
 import { versionToInput } from "../domain/text";
+import { TERMS_QR_LABELS, TERMS_QR_MAX_BYTES, termsFromQrText, utf8Length } from "../domain/terms-qr";
 import type { PdfRenderRequest } from "./pdf";
 import { createDocumentService } from "./document-service";
 
@@ -440,5 +442,148 @@ describe("terms and conditions per document type", () => {
     await s.companies.save(companyInput({ termsByType: termsForEveryType("Replaced everywhere") }));
     expect((await s.documents.get(invoice.id)).version).toEqual(invoice.version);
     expect(await s.documents.pdfPayload(invoice.id, "en")).toEqual(english);
+  });
+});
+
+describe("terms as a QR code", () => {
+  const perType = {
+    QUOTATION: "1. Quotation valid for 30 days.\n2. Prices ex-works.",
+    PROFORMA_INVOICE: "1. 50% advance with order.",
+    TAX_INVOICE: "1. Payment within 15 days.\r\n\r\nInterest at 18% after the due date.",
+  };
+  const canonical = (terms: string) => terms.replace(/\r\n/g, "\n");
+
+  it("keeps the full terms page by default, as before", async () => {
+    const s = await setup({ termsByType: perType });
+    expect((await s.companies.current())?.termsPresentation).toBe("PAGE");
+    const quote = await s.finalized("QUOTATION", s.intraId);
+    expect(quote.version.issuerSnapshot?.termsPresentation).toBe("PAGE");
+    expect(quote.version.termsQr).toBeNull();
+    const payload = await s.documents.pdfPayload(quote.id, "en");
+    expect(payload.terms).toEqual({ title: EN.terms, text: perType.QUOTATION });
+    expect(payload.termsQr).toBeNull();
+  });
+
+  it("seals each type's own terms with the document number and a SHA-256, and prints no terms page", async () => {
+    const s = await setup({ termsByType: perType, termsPresentation: "QR" });
+    for (const type of ["QUOTATION", "PROFORMA_INVOICE", "TAX_INVOICE"] as const) {
+      const document = await s.finalized(type, s.intraId);
+      expect(document.version.issuerSnapshot?.termsPresentation).toBe("QR");
+      const sealed = termsFromQrText(document.version.termsQr ?? "");
+      expect(sealed).toEqual({ displayNumber: document.displayNumber, sha256: sha256Hex(canonical(perType[type])), terms: canonical(perType[type]) });
+      expect(document.version.termsQr?.split("\n").slice(0, 3)).toEqual([
+        "TEKNIC OS T&C v1",
+        `Document: ${document.displayNumber ?? ""}`,
+        `SHA-256: ${sha256Hex(canonical(perType[type]))}`,
+      ]);
+      const english = await s.documents.pdfPayload(document.id, "en");
+      const marathi = await s.documents.pdfPayload(document.id, "mr");
+      expect(english.terms).toBeNull();
+      expect(english.termsQr).toEqual({ text: document.version.termsQr, above: "Scan the QR", below: "For T&C*" });
+      expect(marathi.terms).toBeNull();
+      expect(marathi.termsQr).toEqual(english.termsQr);
+    }
+    expect(TERMS_QR_LABELS).toEqual({ above: "Scan the QR", below: "For T&C*" });
+  });
+
+  it("encodes the draft's own terms and choice, not the company defaults", async () => {
+    const s = await setup({ termsByType: perType });
+    const base = await s.documents.newDraft("TAX_INVOICE");
+    expect(base.termsPresentation).toBe("");
+    const line = await s.documents.lineFromProduct(s.productId);
+    const draft = await s.documents.createDraft("TAX_INVOICE", {
+      ...base,
+      customerId: s.intraId,
+      terms: "१. फक्त या बीजकासाठी अट.",
+      termsPresentation: "QR",
+      lines: [line],
+    });
+    expect(versionToInput(draft.customerId, draft.version).termsPresentation).toBe("QR");
+    const invoice = await s.documents.finalize(draft.id);
+    expect(termsFromQrText(invoice.version.termsQr ?? "")?.terms).toBe("१. फक्त या बीजकासाठी अट.");
+    expect(invoice.version.termsQr).not.toContain(perType.TAX_INVOICE);
+
+    // A draft may also keep the full page while the company uses QR codes.
+    await s.companies.save(companyInput({ termsByType: perType, termsPresentation: "QR" }));
+    const pageBase = await s.documents.newDraft("QUOTATION");
+    const pageDraft = await s.documents.createDraft("QUOTATION", { ...pageBase, customerId: s.intraId, termsPresentation: "PAGE", lines: [line] });
+    const quote = await s.documents.finalize(pageDraft.id);
+    expect(quote.version.issuerSnapshot?.termsPresentation).toBe("PAGE");
+    expect(quote.version.termsQr).toBeNull();
+    expect((await s.documents.pdfPayload(quote.id, "en")).terms?.text).toBe(perType.QUOTATION);
+    await expect(
+      s.documents.createDraft("QUOTATION", { ...pageBase, customerId: s.intraId, termsPresentation: "LINK" }),
+    ).rejects.toMatchObject({ code: "VALIDATION_FAILED" });
+  });
+
+  it("never changes a finalized QR when defaults, the mode or later documents change, and regenerates it identically", async () => {
+    const s = await setup({ termsByType: perType, termsPresentation: "QR" });
+    const quote = await s.finalized("QUOTATION", s.intraId);
+    await s.documents.generatePdf(quote.id, "en");
+    await s.documents.generatePdf(quote.id, "mr");
+    const qrOf = (index: number) => (JSON.parse(s.rendered[index]?.data ?? "{}") as { termsQr: unknown }).termsQr;
+    const first = qrOf(0);
+    expect(first).toEqual({ text: quote.version.termsQr, ...TERMS_QR_LABELS });
+    expect(qrOf(1)).toEqual(first);
+
+    await s.companies.save(companyInput({ termsByType: termsForEveryType("1. Replaced everywhere."), termsPresentation: "PAGE" }));
+    const later = await s.finalized("QUOTATION", s.intraId);
+    expect(later.version.termsQr).toBeNull();
+    expect((await s.documents.get(quote.id)).version).toEqual(quote.version);
+    await s.documents.generatePdf(quote.id, "en");
+    expect(qrOf(2)).toEqual(first);
+    expect(s.rendered[2]?.data).toBe(s.rendered[0]?.data);
+  });
+
+  it("refuses terms too long for a QR instead of cutting them, uses no number, and prints them in full on a page", async () => {
+    const english = Array.from({ length: 60 }, (_, index) => `${String(index + 1)}. Synthetic condition number ${String(index + 1)}.`).join("\n");
+    const marathi = "१. ".concat("कृत्रिम अट ".repeat(60)).trimEnd();
+    for (const terms of [english, marathi]) {
+      expect(utf8Length(terms)).toBeGreaterThan(TERMS_QR_MAX_BYTES);
+      const s = await setup({ termsByType: termsForEveryType(terms), termsPresentation: "QR" });
+      const base = await s.documents.newDraft("QUOTATION");
+      const line = await s.documents.lineFromProduct(s.productId);
+      const draft = await s.documents.createDraft("QUOTATION", { ...base, customerId: s.intraId, lines: [line] });
+      await expect(s.documents.finalize(draft.id)).rejects.toMatchObject({
+        code: "VALIDATION_FAILED",
+        fields: [{ path: "terms", code: "termsTooLongForQr" }],
+      });
+      const still = await s.documents.get(draft.id);
+      expect(still.status).toBe("DRAFT");
+      expect(still.version.terms).toBe(terms);
+
+      const page = await s.documents.updateDraft(draft.id, { ...versionToInput(still.customerId, still.version), termsPresentation: "PAGE" });
+      const issued = await s.documents.finalize(page.id);
+      expect(issued.displayNumber).toBe("QTN/2030-31/001");
+      expect((await s.documents.pdfPayload(issued.id, "en")).terms?.text).toBe(terms);
+    }
+  });
+
+  it("accepts terms right up to the limit, and prints neither a QR nor a page without terms", async () => {
+    const s = await setup({ termsByType: termsForEveryType(""), termsPresentation: "QR" });
+    const empty = await s.finalized("QUOTATION", s.intraId);
+    expect(empty.version.termsQr).toBeNull();
+    const payload = await s.documents.pdfPayload(empty.id, "en");
+    expect(payload.termsQr).toBeNull();
+    expect(payload.terms).toBeNull();
+
+    const header = utf8Length(`TEKNIC OS T&C v1\nDocument: QTN/2030-31/002\nSHA-256: ${"0".repeat(64)}\n\n`);
+    const longest = "a".repeat(TERMS_QR_MAX_BYTES - header);
+    const base = await s.documents.newDraft("QUOTATION");
+    const line = await s.documents.lineFromProduct(s.productId);
+    const draft = await s.documents.createDraft("QUOTATION", { ...base, customerId: s.intraId, terms: longest, lines: [line] });
+    const issued = await s.documents.finalize(draft.id);
+    expect(utf8Length(issued.version.termsQr ?? "")).toBe(TERMS_QR_MAX_BYTES);
+    expect(termsFromQrText(issued.version.termsQr ?? "")?.terms).toBe(longest);
+  });
+
+  it("keeps the sealed text out of drafts and away from later edits, at the database", async () => {
+    const s = await setup({ termsByType: perType, termsPresentation: "QR" });
+    const quote = await s.finalized("QUOTATION", s.intraId);
+    await expect(s.db.execute("UPDATE document_versions SET terms_qr = 'x' WHERE id = ?", [quote.version.id])).rejects.toThrow();
+    const base = await s.documents.newDraft("QUOTATION");
+    const draft = await s.documents.createDraft("QUOTATION", { ...base, customerId: s.intraId });
+    await expect(s.db.execute("UPDATE document_versions SET terms_qr = ? WHERE id = ?", [quote.version.termsQr, draft.version.id])).rejects.toThrow();
+    expect((await s.documents.get(draft.id)).version.termsQr).toBeNull();
   });
 });

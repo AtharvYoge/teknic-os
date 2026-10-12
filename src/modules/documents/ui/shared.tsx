@@ -68,6 +68,8 @@ export function validationMessage(t: (key: ValidationKey) => string, code: Docum
       return t("documents.validation.sequence");
     case "sequenceBackwards":
       return t("documents.validation.sequenceBackwards");
+    case "termsTooLongForQr":
+      return t("documents.validation.termsTooLongForQr");
     default: {
       const exhaustive: never = code;
       return exhaustive;
