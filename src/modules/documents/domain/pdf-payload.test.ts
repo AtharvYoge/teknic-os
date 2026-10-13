@@ -7,7 +7,7 @@ import { fileNameFor } from "../application/pdf";
 import type { CommercialDocument } from "./model";
 import { buildPdfPayload } from "./pdf-payload";
 import { documentLayout, issuerLogos, showsBankDetails } from "./presentation";
-import { TERMS_QR_MAX_BYTES, termsFromQrText, termsQrSize, termsQrText, utf8Length } from "./terms-qr";
+import { LEGACY_TERMS_QR_FORMAT, isTermsUrl, termsSha256 } from "./terms-qr";
 
 /** Key structure only: the Rust template tests render these fixtures, so they must match what TypeScript sends. */
 function shape(value: unknown): unknown {
@@ -227,42 +227,43 @@ describe("PDF payload", () => {
     }
   });
 
-  it("prints the terms page for snapshots taken before the QR option, and only a matching sealed QR in QR mode", () => {
+  it("prints the terms page for snapshots taken before the QR option, and a QR only for the captured link", () => {
     // The fixture snapshot has no terms choice: the full page, as issued.
     expect(document.version.issuerSnapshot?.termsPresentation).toBeUndefined();
     expect(build(document).terms?.text).toBe("1. Synthetic term one.");
     expect(build(document).termsQr).toBeNull();
 
-    const number = document.displayNumber ?? "";
-    const qr = (termsQr: string | null): CommercialDocument => ({
+    const link = "https://teknic.example/terms/proforma-v1";
+    const qr = (termsQr: string | null, termsUrl: string | null = link): CommercialDocument => ({
       ...document,
-      version: { ...document.version, issuerSnapshot: issuer({ termsPresentation: "QR" }), termsQr },
+      version: { ...document.version, issuerSnapshot: issuer({ termsPresentation: "QR", termsUrl }), termsQr },
     });
-    const sealed = termsQrText(number, "1. Synthetic term one.");
-    expect(build(qr(sealed)).termsQr).toEqual({ text: sealed, above: "Scan the QR", below: "For T&C*" });
-    expect(build(qr(sealed)).terms).toBeNull();
-    expect(build(qr(sealed), "mr").termsQr).toEqual(build(qr(sealed)).termsQr);
-    // Missing, tampered, or belonging to other terms or another number: refused, never redrawn from live data.
-    expect(() => build(qr(null))).toThrow(RangeError);
-    expect(() => build(qr(sealed.replace("term one", "term two")))).toThrow(RangeError);
-    expect(() => build(qr(termsQrText(number, "1. Other terms.")))).toThrow(RangeError);
-    expect(() => build(qr(termsQrText("PI/2030-31/002", "1. Synthetic term one.")))).toThrow(RangeError);
+    expect(build(qr(link)).termsQr).toEqual({ text: link, above: "Scan the QR", below: "For T&C*" });
+    expect(build(qr(link)).terms).toBeNull();
+    expect(build(qr(link), "mr").termsQr).toEqual(build(qr(link)).termsQr);
+    // No captured link: the full page, never a QR without a link.
+    expect(build(qr(null)).termsQr).toBeNull();
+    expect(build(qr(null)).terms?.text).toBe("1. Synthetic term one.");
+    // A link that differs from the snapshot is refused, never redrawn from live data.
+    expect(() => build(qr(link, "https://teknic.example/terms/other"))).toThrow(RangeError);
   });
 
-  it("writes the exact sealed text the Rust host checks (same literal in src-tauri/src/pdf/terms_qr.rs)", () => {
-    expect(termsQrText("QTN/2030-31/001", "1. Synthetic term.\r\n२. कृत्रिम अट.")).toBe(
-      "TEKNIC OS T&C v1\nDocument: QTN/2030-31/001\nSHA-256: e58c512cc25028972989b536187fbbe34f03e149e0d22efacbe52cf202c4c76e\n\n1. Synthetic term.\n२. कृत्रिम अट.",
-    );
+  it("prints a document finalized with the old text QR on its full terms page, unchanged", () => {
+    const legacy = `${LEGACY_TERMS_QR_FORMAT}\nDocument: PI/2030-31/001\nSHA-256: ${termsSha256("1. Synthetic term one.")}\n\n1. Synthetic term one.`;
+    const old: CommercialDocument = {
+      ...document,
+      version: { ...document.version, issuerSnapshot: issuer({ termsPresentation: "QR" }), termsQr: legacy },
+    };
+    expect(build(old).termsQr).toBeNull();
+    expect(build(old).terms?.text).toBe("1. Synthetic term one.");
   });
 
-  it("measures QR size in UTF-8 bytes against the shared limit", () => {
-    expect(termsQrSize("a").fits).toBe(true);
-    expect(termsQrSize("a".repeat(TERMS_QR_MAX_BYTES)).fits).toBe(false);
-    const english = termsQrSize("1. Pay in advance.");
-    const marathi = termsQrSize("१. आगाऊ देयक.");
-    expect(marathi.bytes - english.bytes).toBe(utf8Length("१. आगाऊ देयक.") - utf8Length("1. Pay in advance."));
-    expect(utf8Length("अ")).toBe(3);
-    expect(termsFromQrText("not a QR")).toBeNull();
+  it("accepts only short https terms links and hashes the canonical terms", () => {
+    expect(isTermsUrl("https://teknic.example/terms/q-v1")).toBe(true);
+    for (const bad of ["http://teknic.example/t", "https://teknic.example/a b", "https://localhost/t", `https://e.x/${"a".repeat(100)}`, "javascript:alert(1)", "https://user:pw@example.com/t"]) {
+      expect(isTermsUrl(bad)).toBe(false);
+    }
+    expect(termsSha256("1. Synthetic term.\r\n२. कृत्रिम अट.")).toBe("e58c512cc25028972989b536187fbbe34f03e149e0d22efacbe52cf202c4c76e");
   });
 
   it("prints bank details only when the document allows it and an account was captured", () => {

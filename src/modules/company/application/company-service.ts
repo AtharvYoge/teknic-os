@@ -51,7 +51,7 @@ function detailsOf(company: NormalizedCompany, ulid: () => string): CompanyDetai
     documentTexts: DOCUMENT_TYPES.map((documentType) => ({
       id: ulid(),
       documentType,
-      text: { ...company.documentText, terms: company.termsByType[documentType] },
+      text: { ...company.documentText, terms: company.termsByType[documentType], termsUrl: company.termsUrlByType[documentType] },
     })),
   };
 }

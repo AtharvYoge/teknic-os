@@ -204,7 +204,7 @@ fn prepare(data: &str, logos: &[PdfLogo]) -> HostResult<Prepared> {
     }
     object.insert("logoPaths".into(), serde_json::Value::Array(paths));
 
-    // The sealed terms text becomes the QR here; the payload never carries a picture of it.
+    // The captured terms link becomes the QR here; the payload never carries a picture of it.
     let qr_text = match object.get("termsQr") {
         None | Some(serde_json::Value::Null) => None,
         Some(value) => Some(
@@ -991,10 +991,10 @@ mod tests {
     const QR_ABOVE: &str = "Scan the QR";
     const QR_BELOW: &str = "For T&C*";
 
-    /// QR mode: no terms page, the sealed terms text in `termsQr`.
-    fn with_qr(base: &str, terms: &str) -> (String, String) {
+    /// QR mode: no terms page, the captured terms link in `termsQr`.
+    fn with_qr(base: &str, url: &str) -> (String, String) {
         let mut value: serde_json::Value = serde_json::from_str(base).unwrap();
-        let text = terms_qr::text_for(value["number"].as_str().unwrap(), terms);
+        let text = url.to_owned();
         value["terms"] = serde_json::Value::Null;
         value["termsQr"] = json!({ "text": text, "above": QR_ABOVE, "below": QR_BELOW });
         (serde_json::to_string(&value).unwrap(), text)
@@ -1135,18 +1135,18 @@ mod tests {
         pages.len()
     }
 
+    const URL_QTN: &str = "https://teknic.example/terms/quotation-v1";
+
     #[test]
-    fn qr_mode_puts_the_scannable_terms_at_the_bottom_right_of_the_last_page() {
-        let english = "1. Synthetic term one.\n2. Prices are ex-works.\n3. Synthetic term three.";
-        let marathi = "१. कृत्रिम अट एक.\n२. किंमती कारखाना दराने.\n३. कृत्रिम अट तीन.";
+    fn qr_mode_puts_the_scannable_terms_link_at_the_bottom_right_of_the_last_page() {
         for scale in [0.85, 1.0, 1.25] {
-            for (base, terms) in [(ENGLISH, english), (MARATHI, marathi)] {
+            for base in [ENGLISH, MARATHI] {
                 for (shape, document) in [
                     ("short", with_layout(base, scale, 18)),
                     ("long", long_document(base, scale)),
                 ] {
                     let what = format!("{shape} {scale} {}", &base[..40]);
-                    let (data, text) = with_qr(&document, terms);
+                    let (data, text) = with_qr(&document, URL_QTN);
                     let qr_pages = assert_qr_layout(&data, &text, &what);
                     let plain_pages = page_texts(&without_terms(&data)).len();
                     assert!(
@@ -1171,10 +1171,7 @@ mod tests {
         let mut moved = false;
         for count in 1..=26 {
             value["lines"] = serde_json::Value::Array(vec![line.clone(); count]);
-            let (data, text) = with_qr(
-                &serde_json::to_string(&value).unwrap(),
-                "1. Synthetic term.",
-            );
+            let (data, text) = with_qr(&serde_json::to_string(&value).unwrap(), URL_QTN);
             let qr_pages = assert_qr_layout(&data, &text, &format!("{count} lines"));
             let plain_pages = page_texts(&without_terms(&data)).len();
             moved |= qr_pages == plain_pages + 1;
@@ -1186,27 +1183,23 @@ mod tests {
     }
 
     #[test]
-    fn the_largest_qr_still_fits_inside_the_margins_at_the_largest_text_size() {
-        let header = terms_qr::text_for("INV/2030-31/001", "x").len() - 1;
-        let terms = "a".repeat(terms_qr::MAX_BYTES - header);
-        let (data, text) = with_qr(&long_document(MARATHI, 1.25), &terms);
-        assert_eq!(text.len(), terms_qr::MAX_BYTES);
-        assert_qr_layout(&data, &text, "largest");
+    fn the_longest_link_prints_compact_inside_the_margins_at_the_largest_text_size() {
+        let url = terms_qr::longest_url();
+        let (data, text) = with_qr(&long_document(MARATHI, 1.25), &url);
+        assert_qr_layout(&data, &text, "longest");
     }
 
     #[test]
-    fn a_qr_payload_that_is_too_long_or_does_not_match_its_hash_is_refused() {
-        let header = terms_qr::text_for("PI/2030-31/001", "x").len() - 1;
-        let (too_long, _) = with_qr(ENGLISH, &"a".repeat(terms_qr::MAX_BYTES - header + 1));
-        let error = render(&too_long, &[]).unwrap_err().to_string();
-        assert!(error.contains("full terms page"), "{error}");
-
-        let (data, _) = with_qr(ENGLISH, "1. Synthetic term.");
-        let tampered = data.replace("1. Synthetic term.", "1. Another term.");
-        assert!(render(&tampered, &[])
-            .unwrap_err()
-            .to_string()
-            .contains("hash"));
+    fn a_qr_that_is_not_a_short_https_link_is_refused() {
+        for bad in [
+            "http://teknic.example/terms".to_owned(),
+            format!("{}a", terms_qr::longest_url()),
+            "TEKNIC OS T&C v1\nDocument: PI/2030-31/001\nSHA-256: 00\n\n1. Term.".to_owned(),
+        ] {
+            let (data, _) = with_qr(ENGLISH, &bad);
+            assert!(render(&data, &[]).is_err(), "{bad}");
+        }
+        let (data, _) = with_qr(ENGLISH, URL_QTN);
         let mut value: serde_json::Value = serde_json::from_str(&data).unwrap();
         value["termsQr"] = json!({ "above": QR_ABOVE, "below": QR_BELOW });
         assert!(render(&value.to_string(), &[]).is_err());
@@ -1214,7 +1207,7 @@ mod tests {
 
     #[test]
     fn the_same_qr_document_renders_to_identical_bytes() {
-        let (data, _) = with_qr(MARATHI, "१. कृत्रिम अट.");
+        let (data, _) = with_qr(MARATHI, URL_QTN);
         assert_eq!(render(&data, &[]).unwrap(), render(&data, &[]).unwrap());
     }
 
@@ -1241,9 +1234,9 @@ mod tests {
         std::fs::create_dir_all(&out).unwrap();
         std::fs::write(out.join("fixture-en.pdf"), render(ENGLISH, &[]).unwrap()).unwrap();
         std::fs::write(out.join("fixture-mr.pdf"), render(MARATHI, &[]).unwrap()).unwrap();
-        let (qr_en, _) = with_qr(ENGLISH, "1. Synthetic term one.\n2. Prices are ex-works.");
+        let (qr_en, _) = with_qr(ENGLISH, URL_QTN);
         std::fs::write(out.join("fixture-en-qr.pdf"), render(&qr_en, &[]).unwrap()).unwrap();
-        let (qr_mr, _) = with_qr(&long_document(MARATHI, 1.25), "१. कृत्रिम अट एक.");
+        let (qr_mr, _) = with_qr(&long_document(MARATHI, 1.25), &terms_qr::longest_url());
         std::fs::write(
             out.join("fixture-mr-qr-long.pdf"),
             render(&qr_mr, &[]).unwrap(),

@@ -1,3 +1,4 @@
+import { isTermsUrl } from "./terms-url";
 import { AppError } from "@/core/errors";
 import {
   compactGstin,
@@ -35,6 +36,7 @@ export const COMPANY_VALIDATION_CODES = [
   "logoSize",
   "logoContent",
   "range",
+  "termsUrl",
 ] as const;
 
 export type CompanyValidationCode = (typeof COMPANY_VALIDATION_CODES)[number];
@@ -180,6 +182,14 @@ export function parseCompanyInput(input: CompanyInput): NormalizedCompany {
   const termsByType = Object.fromEntries(
     DOCUMENT_TYPES.map((type) => [type, clipped(input.termsByType[type], 8000, `termsByType.${type}`)]),
   ) as TermsByType<string | null>;
+  const termsUrlByType = Object.fromEntries(
+    DOCUMENT_TYPES.map((type) => {
+      const url = input.termsUrlByType[type].trim();
+      if (url === "") return [type, null];
+      if (!isTermsUrl(url)) add(`termsUrlByType.${type}`, "termsUrl");
+      return [type, url];
+    }),
+  ) as TermsByType<string | null>;
   const documentText: SharedDocumentText = {
     declaration: clipped(input.declaration, 8000, "declaration"),
     notes: clipped(input.notes, 8000, "notes"),
@@ -220,5 +230,6 @@ export function parseCompanyInput(input: CompanyInput): NormalizedCompany {
     bankAccount,
     documentText,
     termsByType,
+    termsUrlByType,
   };
 }

@@ -45,6 +45,7 @@ pub static MIGRATIONS: &[Migration] = &[
     migration!(11, "document_identity", "0011_document_identity.sql"),
     migration!(12, "document_appearance", "0012_document_appearance.sql"),
     migration!(13, "terms_qr", "0013_terms_qr.sql"),
+    migration!(14, "terms_url", "0014_terms_url.sql"),
 ];
 
 const CREATE_MIGRATIONS_TABLE: &str = "
@@ -878,8 +879,8 @@ mod tests {
                finalized_at = '2030-04-01T04:30:00.000Z', is_final = 1 WHERE id = '01ARZ3NDEKTSV4RRFFQ69G5FE2';",
         ).unwrap();
 
-        assert_eq!(migrate(&mut connection, MIGRATIONS).unwrap(), vec![13]);
-        assert_eq!(schema_version(&connection).unwrap(), 13);
+        assert_eq!(migrate(&mut connection, MIGRATIONS).unwrap(), vec![13, 14]);
+        assert_eq!(schema_version(&connection).unwrap(), 14);
         let (terms, presentation, qr, total): (String, Option<String>, Option<String>, i64) = connection
             .query_row(
                 "SELECT terms, terms_presentation, terms_qr, grand_total_paise FROM document_versions",

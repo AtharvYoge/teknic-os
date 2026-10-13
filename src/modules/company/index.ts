@@ -33,4 +33,5 @@ export type {
 export { COMPANY_VALIDATION_CODES, CompanyValidationError, parseCompanyInput } from "./domain/validation";
 export type { CompanyValidationCode, FieldError } from "./domain/validation";
 export { MAX_LOGO_BYTES } from "./domain/logo";
+export { TERMS_URL_MAX_LENGTH, isTermsUrl } from "./domain/terms-url";
 export type { CompanyLogo, LogoMediaType } from "./domain/logo";

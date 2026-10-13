@@ -70,6 +70,7 @@ const bankRow = z.object({
 const defaultsRow = z.object({
   document_type: z.enum(DOCUMENT_TYPES),
   terms: column.text().nullable(),
+  terms_url: column.text().nullable(),
   declaration: column.text().nullable(),
   notes: column.text().nullable(),
   jurisdiction: column.text().nullable(),
@@ -174,7 +175,7 @@ export function createCompanyRepository(db: SqlExecutor): CompanyRepository {
       const defaults = await selectRows(
         db,
         defaultsRow,
-        `SELECT document_type, terms, declaration, notes, jurisdiction
+        `SELECT document_type, terms, terms_url, declaration, notes, jurisdiction
          FROM company_document_defaults WHERE company_id = ?`,
         [row.id],
       );
@@ -243,6 +244,11 @@ export function createCompanyRepository(db: SqlExecutor): CompanyRepository {
           QUOTATION: textOf("QUOTATION")?.terms ?? null,
           PROFORMA_INVOICE: textOf("PROFORMA_INVOICE")?.terms ?? null,
           TAX_INVOICE: textOf("TAX_INVOICE")?.terms ?? null,
+        },
+        termsUrlByType: {
+          QUOTATION: textOf("QUOTATION")?.terms_url ?? null,
+          PROFORMA_INVOICE: textOf("PROFORMA_INVOICE")?.terms_url ?? null,
+          TAX_INVOICE: textOf("TAX_INVOICE")?.terms_url ?? null,
         },
         createdAt: row.created_at,
         updatedAt: row.updated_at,
@@ -382,13 +388,14 @@ export function createCompanyRepository(db: SqlExecutor): CompanyRepository {
       for (const item of details.documentTexts) {
         await db.execute(
           `INSERT INTO company_document_defaults (
-             id, company_id, document_type, terms, declaration, notes, jurisdiction
-           ) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+             id, company_id, document_type, terms, terms_url, declaration, notes, jurisdiction
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
           [
             item.id,
             companyId,
             item.documentType,
             item.text.terms,
+            item.text.termsUrl,
             item.text.declaration,
             item.text.notes,
             item.text.jurisdiction,

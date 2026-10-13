@@ -126,8 +126,11 @@ describe("Company profile screen", () => {
     await user.selectOptions(logo, "BOTH");
     const termsMode = screen.getByLabelText("Terms and conditions on documents");
     expect(termsMode).toHaveValue("PAGE");
-    expect(termsMode).toHaveAccessibleDescription(/fixed when it is finalized/);
+    expect(termsMode).toHaveAccessibleDescription(/fixed when the document is finalized/);
     await user.selectOptions(termsMode, "QR");
+    const link = screen.getByLabelText("Terms page link (for the QR)");
+    expect(link).toHaveAccessibleDescription(/versioned address/);
+    await user.type(link, "https://teknic.example/terms/quotation-v1");
 
     const logoSize = screen.getByLabelText("Logo size");
     expect(logoSize).toHaveAttribute("min", "10");
@@ -143,6 +146,6 @@ describe("Company profile screen", () => {
 
     await user.click(screen.getByRole("button", { name: "Save" }));
     expect(await screen.findByRole("status")).toHaveTextContent("Saved");
-    expect(await services.company.current()).toMatchObject({ logoDisplay: "BOTH", logoHeightMm: 30, fontScalePercent: 85, showBankDetails: false, termsPresentation: "QR" });
+    expect(await services.company.current()).toMatchObject({ logoDisplay: "BOTH", logoHeightMm: 30, fontScalePercent: 85, showBankDetails: false, termsPresentation: "QR", termsUrlByType: { QUOTATION: "https://teknic.example/terms/quotation-v1", PROFORMA_INVOICE: null, TAX_INVOICE: null } });
   }, 30_000);
 });

@@ -309,6 +309,9 @@ export const en = {
       showLegalName: "Show legal name on documents",
       showLegalNameHint: "Prints the legal name as a smaller line under the display name when the two differ. The display name, GSTIN, PAN and Udyam are always printed.",
       termsTabs: "Document type",
+      termsUrl: "Terms page link (for the QR)",
+      termsUrlHint:
+        "https link to these terms on your website, printed as the QR. Use a versioned address (for example …/terms/invoice-v2) and publish changed terms at a new address, so documents already issued keep pointing to the terms they were issued with. Leave blank to print the full terms page.",
       termsHint: "Used for new documents of this type only. Existing drafts and finalized documents keep their terms. Leave blank for no terms page.",
       logo: "Logo file",
       logoPreview: "Company logo",
@@ -325,7 +328,7 @@ export const en = {
       termsPresentation: "Terms and conditions on documents",
       termsPresentations: { PAGE: "Full page after the signature", QR: "QR code (bottom right)" },
       termsPresentationHint:
-        "Default for new documents; each draft can choose otherwise. The QR holds the document's own terms, fixed when it is finalized. A QR holds up to 1,272 bytes (about 1,100 English or 380 Marathi characters with the header); longer terms need the full page.",
+        "Default for new documents; each draft can choose otherwise. The QR opens the terms link of the document type, fixed when the document is finalized together with the exact terms text. Without a link the full terms page is printed.",
       logoDisplay: "Logo on documents",
       logoDisplays: {
         AUTO: "Match the document language",
@@ -365,6 +368,7 @@ export const en = {
       logoSize: "The logo must be 512 KB or smaller.",
       logoContent: "This file is not a valid image of that type.",
       range: "Choose a value within the allowed range.",
+      termsUrl: "Enter a short https:// link (up to 60 characters, no spaces), such as https://example.com/terms/invoice-v1.",
     },
     stateNames: {
       "01": "Jammu and Kashmir",
@@ -708,8 +712,8 @@ export const en = {
       bankDetailsChoices: { DEFAULT: "Company default", SHOW: "Show", HIDE: "Hide" },
       termsPresentation: "Terms on this document",
       termsChoices: { DEFAULT: "Company default", PAGE: "Full page", QR: "QR code" },
-      termsQrSize: "QR size: {{bytes}} of {{limit}} bytes.",
-      termsQrTooLong: "Too long for a QR code ({{bytes}} of {{limit}} bytes). Shorten the terms or choose Full page; nothing is cut off.",
+      termsQrLink: "The QR will open {{url}} (set in Company settings; fixed when the document is finalized).",
+      termsQrNoLink: "No terms page link is set for this document type in Company settings, so the full terms page will be printed instead of a QR.",
       addressKinds: { REGISTERED: "Registered address", PLANT: "Plant address" },
     },
     summary: {

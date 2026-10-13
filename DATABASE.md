@@ -16,7 +16,8 @@ users; see `ARCHITECTURE.md` §7). Accessed by the application only through `Sql
 | `0010_contacts_and_trash.sql` | second company phone, customer and document Trash (§6.10) | 12 ✅ |
 | `0011_document_identity.sql` | legal-name toggle and "For" name on companies (§6.11) | 12 ✅ |
 | `0012_document_appearance.sql` | logo choice and size, text size, bank-details default and per-draft choice (§6.12) | 12 ✅ |
-| `0013_terms_qr.sql` | terms as a QR code: company default, per-draft choice, sealed QR text (§6.12a) | 13 ✅ |
+| `0013_terms_qr.sql` | terms as a QR code: company default, per-draft choice, captured QR content (§6.12a) | 13 ✅ |
+| `0014_terms_url.sql` | terms page link per document type for the QR (§6.12a) | 14 ✅ |
 
 Migrations live in `src-tauri/migrations/` and are applied by the Rust host at startup. `schema_migrations` is created
 by the runner itself.
@@ -316,10 +317,12 @@ database remains the record of every document.
 |---|---|
 | `companies.terms_presentation` | `'PAGE'` (default: terms on their own page, as before) or `'QR'`. |
 | `document_versions.terms_presentation` | Per-draft choice: NULL follows the company default. A conversion starts at NULL. |
-| `document_versions.terms_qr` | The sealed QR text (`TEKNIC OS T&C v1`, document number, SHA-256 of the terms, the terms; `ARCHITECTURE.md` §9.7). Written by the finalize `UPDATE` itself; NULL in page mode, without terms, and on every older version. A `CHECK` allows it only when `is_final = 1` and at most 1,272 bytes; the finalized-version trigger refuses any later change. |
+| `document_versions.terms_qr` | The captured terms link the QR encodes (migration 14 onwards; the first release stored a `TEKNIC OS T&C v1` text, now printed as the full page; `ARCHITECTURE.md` §9.7). Written by the finalize `UPDATE` itself; NULL in page mode, without terms, and on every older version. A `CHECK` allows it only when `is_final = 1` and at most 1,272 bytes; the finalized-version trigger refuses any later change. |
 
-The issuer snapshot gains optional `termsPresentation` (the draft's choice, else the company default). Snapshots
-without it print the terms page. No existing row changes; backups and restores carry the columns like any other.
+| `company_document_defaults.terms_url` | Migration 14. https link to the type's terms page, 9–60 characters (`CHECK`); NULL = no link, so QR mode prints the full page. |
+
+The issuer snapshot gains optional `termsPresentation` (resolved; *Full page* when QR mode has no link), `termsUrl`
+and `termsSha256` (SHA-256 of the version's exact terms). Snapshots without them print the terms page. No existing row changes; backups and restores carry the columns like any other.
 
 ### 6.13 Settings
 

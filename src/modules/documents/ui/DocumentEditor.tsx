@@ -8,7 +8,6 @@ import { Button } from "@/components/ui/Button";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { Panel } from "@/components/ui/Panel";
 import { toAppError, type AppError } from "@/core/errors";
-import { formatNumber } from "@/core/format";
 import { GST_STATES } from "@/core/india";
 import { SUPPORTED_GST_RATES_BP } from "@/core/money";
 import { logger } from "@/core/logging";
@@ -17,7 +16,6 @@ import type { Customer, CustomerListItem } from "@/modules/customers";
 import type { ProductListItem } from "@/modules/products";
 import type { DraftPreview } from "../application/drafts";
 import { DISCOUNT_KINDS, type DiscountKind, type DocumentDraftInput, type DocumentType, type DraftLineInput } from "../domain/model";
-import { termsQrSize } from "../domain/terms-qr";
 import { DocumentValidationError, type FieldError } from "../domain/validation";
 import type { DocumentNotice } from "./DocumentPage";
 import { Field, TotalsTable, controlClass, errorsByPath, linkButtonClass, textareaClass, unitText, validationMessage } from "./shared";
@@ -727,7 +725,7 @@ export function DocumentEditor({
                   className={textareaClass}
                 />
                 {key === "terms" && input.terms.trim() !== "" && input.termsPresentation !== "PAGE" ? (
-                  <TermsQrSizeNote id={`${formId}-terms-qr-size`} terms={input.terms} />
+                  <TermsQrLinkNote id={`${formId}-terms-qr-size`} type={type} />
                 ) : null}
               </Field>
             ))}
@@ -822,19 +820,33 @@ export function DocumentEditor({
   );
 }
 
-/** How much of a QR the terms would take. Shown unless the draft prints the full page. */
-function TermsQrSizeNote({ id, terms }: { id: string; terms: string }) {
-  const { t, i18n } = useTranslation();
-  const language = asLanguage(i18n.resolvedLanguage);
-  const size = termsQrSize(terms);
-  const values = { bytes: formatNumber(size.bytes, language), limit: formatNumber(size.limit, language) };
-  return size.fits ? (
+/** Which link the QR will open, or that the full page is printed because no link is set. */
+function TermsQrLinkNote({ id, type }: { id: string; type: DocumentType }) {
+  const { t } = useTranslation();
+  const { company } = useServices();
+  const [url, setUrl] = useState<string | null | undefined>(undefined);
+  useEffect(() => {
+    let live = true;
+    company
+      .current()
+      .then((profile) => {
+        if (live) setUrl(profile?.termsUrlByType[type] ?? null);
+      })
+      .catch(() => {
+        if (live) setUrl(null);
+      });
+    return () => {
+      live = false;
+    };
+  }, [company, type]);
+  if (url === undefined) return null;
+  return url ? (
     <p id={id} className="mt-1 text-zinc-500">
-      {t("documents.fields.termsQrSize", values)}
+      {t("documents.fields.termsQrLink", { url })}
     </p>
   ) : (
-    <p id={id} role="status" className="mt-1 text-amber-800">
-      {t("documents.fields.termsQrTooLong", values)}
+    <p id={id} className="mt-1 text-amber-800">
+      {t("documents.fields.termsQrNoLink")}
     </p>
   );
 }

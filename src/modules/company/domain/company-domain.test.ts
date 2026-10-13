@@ -61,6 +61,7 @@ function profile(over: Partial<CompanyProfile> = {}): CompanyProfile {
     bankAccount: null,
     documentText: { declaration: null, notes: null, jurisdiction: null },
     termsByType: { QUOTATION: "Payment in 30 days.", PROFORMA_INVOICE: null, TAX_INVOICE: null },
+    termsUrlByType: { QUOTATION: null, PROFORMA_INVOICE: null, TAX_INVOICE: null },
     createdAt: "2030-04-01T00:00:00.000Z",
     updatedAt: "2030-04-01T00:00:00.000Z",
     ...over,

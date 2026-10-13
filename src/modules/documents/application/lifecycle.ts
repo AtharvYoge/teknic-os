@@ -7,7 +7,7 @@ import { calculateDraft, resolveDocumentTaxContext } from "../domain/calculation
 import { conversionInvalid, documentCannotBeCancelled, documentNotEditable, documentNotTrashable } from "../domain/errors";
 import type { CommercialDocument } from "../domain/model";
 import { formatDisplayNumber } from "../domain/numbering";
-import { TERMS_QR_MAX_BYTES, termsQrText, utf8Length } from "../domain/terms-qr";
+import { isTermsUrl, termsSha256 } from "../domain/terms-qr";
 import { DocumentValidationError, type FieldError } from "../domain/validation";
 import { auditRecord, requireDocument, type DocumentDeps } from "./context";
 import { storedLines, totalsOf } from "./drafts";
@@ -74,7 +74,7 @@ export async function finalizeDocument(deps: DocumentDeps, id: string): Promise<
       );
 
       const finalizedAt = deps.clock.now();
-      const issuer = toIssuerSnapshot(
+      const captured = toIssuerSnapshot(
         company,
         finalizedAt,
         version.issuerAddressKind,
@@ -82,18 +82,23 @@ export async function finalizeDocument(deps: DocumentDeps, id: string): Promise<
         version.showBankDetails,
         version.termsPresentation,
       );
+      // QR mode prints the type's terms link, captured now with the exact terms text and its hash.
+      // Without a usable link (or without terms) the document prints the full terms page instead.
+      const hasTerms = Boolean(version.terms?.trim());
+      const link = captured.termsUrl ?? null;
+      const qrLink = captured.termsPresentation === "QR" && hasTerms && link !== null && isTermsUrl(link) ? link : null;
+      const issuer = {
+        ...captured,
+        termsPresentation: captured.termsPresentation === "QR" && qrLink === null ? ("PAGE" as const) : captured.termsPresentation,
+        termsSha256: hasTerms ? termsSha256(version.terms ?? "") : null,
+      };
       const buyer = toCustomerSnapshot(customer, finalizedAt);
       const fiscalYear = fiscalYearOf(version.documentDate);
       const series = await repository.series(document.type);
       const sequence = await repository.allocateSequence(document.type, fiscalYear);
       const displayNumber = formatDisplayNumber(series, fiscalYear, sequence);
 
-      // QR mode seals the version's own terms with its number. Terms that do not fit are refused
-      // (the transaction rolls back, the number included), never shortened.
-      const termsQr = issuer.termsPresentation === "QR" && version.terms?.trim() ? termsQrText(displayNumber, version.terms) : null;
-      if (termsQr !== null && utf8Length(termsQr) > TERMS_QR_MAX_BYTES) {
-        throw new DocumentValidationError([{ path: "terms", code: "termsTooLongForQr" }]);
-      }
+      const termsQr = qrLink;
 
       await repository.replaceLines(
         version.id,

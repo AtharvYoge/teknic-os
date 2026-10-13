@@ -13,7 +13,7 @@ import {
   signatureCompanyName,
   type DocumentPresentation,
 } from "./presentation";
-import { TERMS_QR_LABELS, canonicalTerms, termsFromQrText } from "./terms-qr";
+import { TERMS_QR_LABELS, isTermsUrl } from "./terms-qr";
 
 /**
  * What the PDF template prints, as plain strings, built ONLY from a finalized version.
@@ -77,7 +77,7 @@ export interface PdfPayload {
   sections: { title: string; text: string }[];
   /** Printed on its own page after the signature. Null when the document has no terms or uses the QR. */
   terms: { title: string; text: string } | null;
-  /** QR mode: the sealed terms text the host encodes, and the two printed labels. */
+  /** QR mode: the captured terms link the host encodes (`text`), and the two printed labels. */
   termsQr: { text: string; above: string; below: string } | null;
   /** Null when the document hides bank details or no account was captured. */
   bank: { title: string; rows: PdfRow[] } | null;
@@ -274,17 +274,16 @@ export function buildPdfPayload(
       : [row.hsnSac ?? "", money(row.taxablePaise), formatPercent(row.gstRateBp), money(row.igstPaise), money(row.taxPaise)],
   );
 
+  // A QR is drawn only for a captured https link that matches the snapshot. Anything else, such as
+  // the text QR stored by the first release, prints the version's own terms on the full page.
   const hasTerms = Boolean(version.terms?.trim());
-  const qrMode = issuer.termsPresentation === "QR";
-  let termsQr: PdfPayload["termsQr"] = null;
-  if (qrMode && hasTerms) {
-    const sealed = version.termsQr === null ? null : termsFromQrText(version.termsQr);
-    if (sealed === null || sealed.terms !== canonicalTerms(version.terms ?? "") || sealed.displayNumber !== document.displayNumber) {
-      throw new RangeError("A QR-mode document has no valid sealed terms for its number and terms.");
-    }
-    termsQr = { text: version.termsQr ?? "", ...TERMS_QR_LABELS };
+  const link = version.termsQr;
+  const qrLink = issuer.termsPresentation === "QR" && hasTerms && link !== null && isTermsUrl(link) ? link : null;
+  if (qrLink !== null && issuer.termsUrl !== qrLink) {
+    throw new RangeError("The QR link of a finalized document does not match its snapshot.");
   }
-  const terms = hasTerms && !qrMode ? { title: labels.terms, text: version.terms ?? "" } : null;
+  const termsQr: PdfPayload["termsQr"] = qrLink === null ? null : { text: qrLink, ...TERMS_QR_LABELS };
+  const terms = hasTerms && qrLink === null ? { title: labels.terms, text: version.terms ?? "" } : null;
   const sections = [
     { title: labels.declaration, text: version.declaration },
     { title: labels.notes, text: version.notes },

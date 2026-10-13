@@ -100,6 +100,8 @@ export interface CompanyInput {
   email: string;
   bank: BankInput;
   termsByType: TermsByType<string>;
+  /** https link to each type's terms page; the QR prints it. Empty: no link. */
+  termsUrlByType: TermsByType<string>;
   declaration: string;
   notes: string;
   jurisdiction: string;
@@ -126,12 +128,13 @@ export interface BankAccount {
 /** One row of `company_document_defaults`. */
 export interface DocumentText {
   terms: string | null;
+  termsUrl: string | null;
   declaration: string | null;
   notes: string | null;
   jurisdiction: string | null;
 }
 
-export type SharedDocumentText = Omit<DocumentText, "terms">;
+export type SharedDocumentText = Omit<DocumentText, "terms" | "termsUrl">;
 
 export interface CompanyProfile {
   id: string;
@@ -162,6 +165,7 @@ export interface CompanyProfile {
   bankAccount: BankAccount | null;
   documentText: SharedDocumentText;
   termsByType: TermsByType<string | null>;
+  termsUrlByType: TermsByType<string | null>;
   createdAt: string;
   updatedAt: string;
 }
@@ -230,6 +234,10 @@ export const issuerSnapshotSchema = z.object({
   email: z.string().nullable(),
   bankAccount: bankSchema.nullable(),
   terms: z.string().nullable(),
+  /** The terms link for this document type when it was finalized. Absent on older snapshots. */
+  termsUrl: z.string().nullable().optional(),
+  /** SHA-256 (hex) of the version's own terms as printed, set at finalization. Absent on older snapshots. */
+  termsSha256: z.string().nullable().optional(),
   declaration: z.string().nullable(),
   notes: z.string().nullable(),
   jurisdiction: z.string().nullable(),
@@ -283,6 +291,7 @@ export function emptyCompanyInput(): CompanyInput {
     email: "",
     bank: { ...EMPTY_BANK },
     termsByType: termsForEveryType(""),
+    termsUrlByType: termsForEveryType(""),
     declaration: "",
     notes: "",
     jurisdiction: "",
@@ -341,6 +350,11 @@ export function profileToInput(profile: CompanyProfile): CompanyInput {
       QUOTATION: profile.termsByType.QUOTATION ?? "",
       PROFORMA_INVOICE: profile.termsByType.PROFORMA_INVOICE ?? "",
       TAX_INVOICE: profile.termsByType.TAX_INVOICE ?? "",
+    },
+    termsUrlByType: {
+      QUOTATION: profile.termsUrlByType.QUOTATION ?? "",
+      PROFORMA_INVOICE: profile.termsUrlByType.PROFORMA_INVOICE ?? "",
+      TAX_INVOICE: profile.termsUrlByType.TAX_INVOICE ?? "",
     },
     declaration: profile.documentText.declaration ?? "",
     notes: profile.documentText.notes ?? "",
@@ -408,6 +422,7 @@ export function toIssuerSnapshot(
     email: profile.email,
     bankAccount: profile.bankAccount ? { ...profile.bankAccount } : null,
     terms: profile.termsByType[documentType],
+    termsUrl: profile.termsUrlByType[documentType],
     declaration: profile.documentText.declaration,
     notes: profile.documentText.notes,
     jurisdiction: profile.documentText.jurisdiction,
@@ -444,6 +459,7 @@ export interface CompanyAuditValue {
   bankAccount: BankAccount | null;
   documentText: SharedDocumentText;
   termsByType: TermsByType<string | null>;
+  termsUrlByType: TermsByType<string | null>;
 }
 
 /** Audit payload. The logo bytes are not repeated; only the type and size are. */
@@ -479,6 +495,7 @@ export function companyAuditValue(profile: CompanyProfile): CompanyAuditValue {
     bankAccount: profile.bankAccount,
     documentText: profile.documentText,
     termsByType: { ...profile.termsByType },
+    termsUrlByType: { ...profile.termsUrlByType },
   };
 }
 
@@ -511,4 +528,5 @@ export interface NormalizedCompany {
   bankAccount: BankAccount | null;
   documentText: SharedDocumentText;
   termsByType: TermsByType<string | null>;
+  termsUrlByType: TermsByType<string | null>;
 }

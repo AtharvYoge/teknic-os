@@ -431,20 +431,22 @@ describe("Document screens", () => {
     expect((await services.company.current())?.showBankDetails).toBe(true);
   }, 30_000);
 
-  it("shows how much of a QR the draft's terms take and warns before they are too long", async () => {
+  it("says which link the QR opens, or that the full page prints when no link is set", async () => {
     const { services } = await renderDocuments("#/documents/new/QUOTATION");
     const user = userEvent.setup();
     const choice = await screen.findByLabelText("Terms on this document");
     expect(choice).toHaveValue("");
     const terms = screen.getByLabelText("Terms and conditions");
-    expect(terms).toHaveAccessibleDescription(/^QR size: \d+ of 1,272 bytes\.$/);
+    await waitFor(() => {
+      expect(terms).toHaveAccessibleDescription(/No terms page link is set for this document type in Company settings, so the full terms page will be printed instead of a QR\./);
+    });
 
     await user.selectOptions(choice, "QR");
     fireEvent.change(terms, { target: { value: "१. कृत्रिम अट.\n".repeat(60) } });
-    expect(screen.getByRole("status")).toHaveTextContent(/Too long for a QR code \(\d,\d{3} of 1,272 bytes\)\. Shorten the terms or choose Full page; nothing is cut off\./);
+    expect(terms).toHaveAccessibleDescription(/full terms page will be printed/);
 
     await user.selectOptions(choice, "PAGE");
-    expect(screen.queryByText(/Too long for a QR code/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/No terms page link/)).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Save draft" }));
     expect(await screen.findByRole("status")).toHaveTextContent("Draft saved");
     const [draft] = await services.documents.search(emptySearch());

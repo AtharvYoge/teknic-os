@@ -533,27 +533,30 @@ e-mail go on the next line. The customer address is printed as stored. Terms and
 page as the text, and they flow over as many pages as needed with the normal header and footer. When the document
 has no terms there is no extra page. Declaration, notes and jurisdiction stay before the signature.
 
-**Terms as a QR code.** The company chooses *Full page* (default, the layout above) or *QR code* for new
-documents; each draft may choose otherwise (`termsPresentation`, NULL = company setting). Finalization copies the
-resolved choice into the issuer snapshot and, in QR mode with terms, seals the version's own terms into
-`document_versions.terms_qr` in the same statement that sets `is_final`, so the existing trigger protects it:
+**Terms as a QR code (a link).** The company chooses *Full page* (default, the layout above) or *QR code* for new
+documents; each draft may choose otherwise (`termsPresentation`, NULL = company setting). Company settings hold an
+https link to the terms page for each document type (`company_document_defaults.terms_url`, at most 60
+characters). At finalization the issuer snapshot captures the resolved choice, the type's link (`termsUrl`) and the
+SHA-256 of the version's exact terms text (`termsSha256`); the version keeps that text in `terms`. In QR mode with
+terms and a link, the link is written to `document_versions.terms_qr` in the same statement that sets `is_final`,
+so the existing trigger protects it. The QR encodes only that captured link; later Company Settings or draft
+changes never alter it, and regenerating a PDF gives the same QR and bytes.
 
-```
-TEKNIC OS T&C v1
-Document: QTN/2030-31/001
-SHA-256: <hex digest of the terms below, UTF-8>
+QR mode without a link (or without terms) is not a QR: the snapshot records *Full page* and the full terms page is
+printed, never a QR without a link; the editor says so. The text length is not limited in link mode.
 
-<the terms exactly as finalized, line breaks as \n>
-```
+**Use versioned links.** Publish each wording at its own address (for example `https://example.com/terms/invoice-v2`)
+and never change the page behind an address already printed; for new wording publish a new address and update the
+setting. TEKNIC OS does not host the page, and the snapshot's exact text and hash prove what was agreed.
 
-The QR holds this text itself, not a link: nothing is hosted, and a scan can never show newer terms. Company
-defaults, the setting and later documents do not touch it, and regenerating a PDF prints the stored text again
-(same QR, same bytes). The Rust host checks the format and digest (`src-tauri/src/pdf/terms_qr.rs`) and encodes it
-with `qrcodegen` (byte mode, UTF-8 marker for non-ASCII text, versions 1–25, the lowest error correction that fits
-raised as far as the version allows). The limit is 1,272 UTF-8 bytes for the whole text — about 1,100 English or
-380 Marathi characters of terms — so the code prints at 20–38 mm with modules of at least 0.3 mm. Longer terms
-are never shortened: finalization is refused (`termsTooLongForQr`, the number is not used) and the editor shows
-the size as it is typed, so the user shortens them or chooses *Full page* for that document.
+Rendering (`src-tauri/src/pdf/terms_qr.rs`): byte mode, versions 1–4, error correction M or higher, a 4-module quiet
+zone, printed 28 mm wide including the quiet zone (modules ≥ 0.68 mm; a typical 40-character link is version 3 at
+about 0.76 mm). The drawn matrix matches a reference encoder bit for bit, and rendered pages decode with
+zbar at 96–300 dpi (pdftoppm and cairo) and at 120–300 dpi with mild blur. Keep links short: the shorter the link,
+the larger the modules.
+
+Documents finalized by the first QR release stored the terms text itself (`TEKNIC OS T&C v1 …`, up to 1,272
+bytes). Those dense codes are not redrawn: such documents print their own stored terms on the full page.
 
 The block sits at the bottom right of the last page, after the signature: "Scan the QR", the code in a black
 border on white, "For T&C*" (the same labels on English and Marathi documents). It never splits; when it does

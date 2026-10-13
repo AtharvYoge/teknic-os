@@ -63,6 +63,8 @@ function message(t: (key: `company.validation.${CompanyValidationCode}`) => stri
       return t("company.validation.logoContent");
     case "range":
       return t("company.validation.range");
+    case "termsUrl":
+      return t("company.validation.termsUrl");
     default: {
       const exhaustive: never = code;
       return exhaustive;
@@ -486,7 +488,7 @@ export function CompanyPage() {
                     onClick={() => { setTermsType(type); }}
                     className={`-mb-px rounded-t border px-3 py-1.5 text-[13px] ${
                       termsType === type ? "border-zinc-200 border-b-white bg-white font-medium text-zinc-900" : "border-transparent text-zinc-600"
-                    } ${errorAt(`termsByType.${type}`) ? "text-red-700" : ""}`}
+                    } ${errorAt(`termsByType.${type}`) || errorAt(`termsUrlByType.${type}`) ? "text-red-700" : ""}`}
                   >
                     {t(`company.termsTabs.${type}`)}
                   </button>
@@ -503,6 +505,21 @@ export function CompanyPage() {
                   />
                   <p id={`${formId}-terms-hint`} className="mt-1 text-zinc-500">
                     {t("company.fields.termsHint")}
+                  </p>
+                </Field>
+                <Field id={`${formId}-terms-url`} label={t("company.fields.termsUrl")} error={errorAt(`termsUrlByType.${termsType}`)} className="mt-3">
+                  <input
+                    id={`${formId}-terms-url`}
+                    type="url"
+                    inputMode="url"
+                    placeholder="https://"
+                    value={input.termsUrlByType[termsType]}
+                    onChange={(event) => { patch({ termsUrlByType: { ...input.termsUrlByType, [termsType]: event.target.value } }); }}
+                    aria-describedby={`${formId}-terms-url-hint`}
+                    className={controlClass(false)}
+                  />
+                  <p id={`${formId}-terms-url-hint`} className="mt-1 text-zinc-500">
+                    {t("company.fields.termsUrlHint")}
                   </p>
                 </Field>
               </div>
