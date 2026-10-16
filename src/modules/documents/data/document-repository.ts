@@ -19,7 +19,14 @@ import {
   type NormalizedLine,
   type RelatedDocument,
 } from "../domain/model";
-import type { NumberSeries, SequenceStatus } from "../domain/numbering";
+import {
+  RESERVED_SEQUENCE_START,
+  isPlaceholderDisplay,
+  placeholderDisplay,
+  shownNumber,
+  type NumberSeries,
+  type SequenceStatus,
+} from "../domain/numbering";
 
 const nullableTotal = column.paise().nonnegative().nullable();
 
@@ -150,7 +157,8 @@ const convertedRow = z.object({
 });
 
 const nextRow = z.object({ next_sequence: column.integer().min(1) });
-const holderRow = z.object({ id: column.text(), display_number: column.text().nullable(), trashed: column.integer() });
+const holderRow = z.object({ id: column.text(), display_number: column.text().nullable() });
+const highestRow = z.object({ highest: column.integer() });
 
 export interface StoredLine {
   id: string;
@@ -233,8 +241,9 @@ export interface DocumentRepository {
   trash(documentId: string, at: string, userId: string | null): Promise<void>;
   restore(documentId: string): Promise<void>;
   /**
-   * Another document of the same type and fiscal year that already holds this sequence number or
-   * this printed number, whatever its status and whether or not it is in Trash. Null when free.
+   * Another document of the same type and fiscal year that already holds this sequence number or this
+   * printed number. Documents in Trash hold placeholders, never real numbers, so only a document whose
+   * number was not yet released (its files could not be removed) can show up here besides live ones.
    */
   numberHolder(
     type: DocumentType,
@@ -242,12 +251,19 @@ export interface DocumentRepository {
     sequence: number,
     displayNumber: string,
     exceptDocumentId: string,
-  ): Promise<{ id: string; displayNumber: string | null; trashed: boolean } | null>;
+  ): Promise<{ id: string; displayNumber: string | null } | null>;
+  /** The highest real number (below the reserved range) used by any document of this type and fiscal year; 0 when none. */
+  highestNumber(type: DocumentType, fiscalYear: string): Promise<number>;
   /**
-   * Changes only the number of a document in Trash. The database trigger refuses it for any other
-   * document and unless the matching `document.renumbered` audit row is already in this transaction.
+   * Gives a document in Trash its placeholder in place of its number. The database trigger allows this only
+   * for a document in Trash and only when the matching `document.number_released` audit row is already written.
    */
-  renumber(documentId: string, sequence: number, displayNumber: string): Promise<void>;
+  releaseNumber(documentId: string): Promise<void>;
+  /**
+   * Gives a document in Trash a real number in place of its placeholder, only with the matching
+   * `document.number_assigned` audit row already written (checked by the database trigger).
+   */
+  assignNumber(documentId: string, sequence: number, displayNumber: string): Promise<void>;
 }
 
 function badRow(detail: string): AppError {
@@ -338,7 +354,7 @@ function lineOf(row: z.output<typeof lineRow>): DocumentLine {
 }
 
 function relatedOf(row: z.output<typeof relatedRow>): RelatedDocument {
-  return { id: row.id, type: row.document_type, status: row.status, displayNumber: row.display_number };
+  return { id: row.id, type: row.document_type, status: row.status, displayNumber: shownNumber(row.display_number) };
 }
 
 const VERSION_COLUMNS = `id, version_no, is_final, document_date, valid_until, due_date, payment_terms, customer_reference,
@@ -495,8 +511,8 @@ export function createDocumentRepository(db: SqlExecutor): DocumentRepository {
         status: row.status,
         customerId: row.customer_id,
         fiscalYear: row.fiscal_year,
-        sequenceNumber: row.sequence_number,
-        displayNumber: row.display_number,
+        sequenceNumber: isPlaceholderDisplay(row.display_number) ? null : row.sequence_number,
+        displayNumber: shownNumber(row.display_number),
         cancelledAt: row.cancelled_at,
         cancellationReason: row.cancellation_reason,
         trashedAt: row.trashed_at,
@@ -777,7 +793,7 @@ export function createDocumentRepository(db: SqlExecutor): DocumentRepository {
           id: row.id,
           type: row.document_type,
           status: row.status,
-          displayNumber: row.display_number,
+          displayNumber: shownNumber(row.display_number),
           documentDate: row.document_date,
           customerName: row.customer_name,
           customerGstin: row.customer_gstin,
@@ -799,25 +815,48 @@ export function createDocumentRepository(db: SqlExecutor): DocumentRepository {
       const row = await selectOptional(
         db,
         holderRow,
-        `SELECT d.id, d.display_number,
-                EXISTS (SELECT 1 FROM document_trash t WHERE t.document_id = d.id) AS trashed
-         FROM documents d
+        `SELECT d.id, d.display_number FROM documents d
          WHERE d.document_type = ?1 AND d.id <> ?4
            AND ((d.fiscal_year = ?2 AND d.sequence_number = ?3) OR d.display_number = ?5)
          ORDER BY d.id LIMIT 1`,
         [type, fiscalYear, sequence, exceptDocumentId, displayNumber],
       );
-      return row ? { id: row.id, displayNumber: row.display_number, trashed: row.trashed === 1 } : null;
+      return row ? { id: row.id, displayNumber: row.display_number } : null;
     },
 
-    async renumber(documentId, sequence, displayNumber) {
+    async highestNumber(type, fiscalYear) {
+      const row = await selectOptional(
+        db,
+        highestRow,
+        `SELECT COALESCE(MAX(sequence_number), 0) AS highest FROM documents
+         WHERE document_type = ? AND fiscal_year = ? AND sequence_number < ?`,
+        [type, fiscalYear, RESERVED_SEQUENCE_START],
+      );
+      return row?.highest ?? 0;
+    },
+
+    async releaseNumber(documentId) {
+      const result = await db.execute(
+        `UPDATE documents SET display_number = ?1,
+           sequence_number = (SELECT COALESCE(MAX(d2.sequence_number), ?2 - 1) + 1 FROM documents d2
+                              WHERE d2.document_type = documents.document_type AND d2.fiscal_year = documents.fiscal_year
+                                AND d2.sequence_number >= ?2),
+           updated_at = ${NOW}
+         WHERE id = ?3 AND status IN ('FINALIZED', 'CANCELLED') AND sequence_number < ?2
+           AND EXISTS (SELECT 1 FROM document_trash t WHERE t.document_id = documents.id)`,
+        [placeholderDisplay(documentId), RESERVED_SEQUENCE_START, documentId],
+      );
+      if (result.changes !== 1) throw badRow(`documents ${documentId} is not an issued document in Trash with a number.`);
+    },
+
+    async assignNumber(documentId, sequence, displayNumber) {
       const result = await db.execute(
         `UPDATE documents SET sequence_number = ?, display_number = ?, updated_at = ${NOW}
-         WHERE id = ? AND status IN ('FINALIZED', 'CANCELLED')
+         WHERE id = ? AND status IN ('FINALIZED', 'CANCELLED') AND sequence_number >= ?
            AND EXISTS (SELECT 1 FROM document_trash t WHERE t.document_id = documents.id)`,
-        [sequence, displayNumber, documentId],
+        [sequence, displayNumber, documentId, RESERVED_SEQUENCE_START],
       );
-      if (result.changes !== 1) throw badRow(`documents ${documentId} is not an issued document in Trash.`);
+      if (result.changes !== 1) throw badRow(`documents ${documentId} is not an issued document in Trash without a number.`);
     },
   };
 }

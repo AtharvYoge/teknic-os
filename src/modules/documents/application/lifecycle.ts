@@ -6,7 +6,7 @@ import type { DocumentRepository } from "../data/document-repository";
 import { calculateDraft, resolveDocumentTaxContext } from "../domain/calculation";
 import { conversionInvalid, documentCannotBeCancelled, documentNotEditable, documentNotTrashable } from "../domain/errors";
 import type { CommercialDocument } from "../domain/model";
-import { formatDisplayNumber } from "../domain/numbering";
+import { MAX_SEQUENCE, formatDisplayNumber } from "../domain/numbering";
 import { isTermsUrl, termsSha256 } from "../domain/terms-qr";
 import { DocumentValidationError, type FieldError } from "../domain/validation";
 import { auditRecord, requireDocument, type DocumentDeps } from "./context";
@@ -192,8 +192,9 @@ export async function deleteDraft(deps: DocumentDeps, id: string): Promise<void>
 }
 
 /**
- * Hides an issued document from ordinary lists. The document, its number, versions, conversions and
- * audit history are untouched; only a document_trash row is added. Drafts are deleted instead.
+ * Puts an issued document in Trash: adds a document_trash row and records the move with the number it
+ * held. The number itself is released by `releaseDocumentNumber`, after the document's PDFs (named by
+ * that number) have been removed. Drafts are deleted instead.
  */
 export async function moveToTrash(deps: DocumentDeps, id: string): Promise<CommercialDocument> {
   return deps.db.transaction(
@@ -207,10 +208,14 @@ export async function moveToTrash(deps: DocumentDeps, id: string): Promise<Comme
       await repository.trash(id, at, deps.actor?.id ?? null);
       await deps.audit(
         tx,
-        auditRecord(deps, "document.trashed", id, "Moved document to Trash", null, {
-          status: document.status,
-          displayNumber: document.displayNumber,
-        }),
+        auditRecord(
+          deps,
+          "document.trashed",
+          id,
+          "Moved document to Trash",
+          { displayNumber: document.displayNumber, sequence: document.sequenceNumber },
+          { status: document.status, numberReleased: false },
+        ),
       );
       return requireDocument(repository, id);
     },
@@ -218,101 +223,123 @@ export async function moveToTrash(deps: DocumentDeps, id: string): Promise<Comme
   );
 }
 
-/** What the owner asked for when restoring: give the document this sequence number first. */
-export interface RenumberRequest {
-  sequence: number;
-}
-
-/**
- * The checks for a renumber, with nothing written. The number must be a whole number of 1 or more
- * that no other document of this type and fiscal year holds. Documents in Trash still hold theirs
- * (the unique indexes count them), so they are reported separately. Returns null when the number
- * is the document's own, which is an ordinary restore.
- */
-async function checkRenumber(
+/** Writes the audit row for a released number and swaps the number for its placeholder (inside `tx`). */
+async function releaseInTransaction(
+  deps: DocumentDeps,
+  tx: SqlExecutor,
   repository: DocumentRepository,
   document: CommercialDocument,
-  request: RenumberRequest,
-): Promise<{ sequence: number; displayNumber: string; fiscalYear: string } | null> {
-  if (document.trashedAt === null || document.status === "DRAFT" || document.fiscalYear === null || document.sequenceNumber === null) {
-    throw documentNotTrashable(document.id, document.trashedAt === null ? document.status : "TRASHED");
-  }
-  if (!Number.isSafeInteger(request.sequence) || request.sequence < 1 || request.sequence > MAX_RENUMBER) {
-    throw new DocumentValidationError([{ path: "newSequence", code: "sequence" }]);
-  }
-  if (request.sequence === document.sequenceNumber) return null;
-  const series = await repository.series(document.type);
-  const displayNumber = formatDisplayNumber(series, document.fiscalYear, request.sequence);
-  const holder = await repository.numberHolder(document.type, document.fiscalYear, request.sequence, displayNumber, document.id);
-  if (holder) {
-    throw new DocumentValidationError([{ path: "newSequence", code: holder.trashed ? "renumberHeldByTrash" : "renumberTaken" }]);
-  }
-  return { sequence: request.sequence, displayNumber, fiscalYear: document.fiscalYear };
-}
-
-/** Largest number the owner may enter; keeps the printed number far inside its 60 characters. */
-export const MAX_RENUMBER = 999_999_999;
-
-/** Read-only check run before any file is touched. Throws `DocumentValidationError` when the number is not allowed. */
-export async function validateRenumber(deps: DocumentDeps, id: string, request: RenumberRequest): Promise<void> {
-  await deps.db.transaction(
-    async (tx) => {
-      const repository = deps.repositoryFor(tx);
-      await checkRenumber(repository, await requireDocument(repository, id), request);
-    },
-    { label: "document.renumber_check" },
+): Promise<void> {
+  await deps.audit(
+    tx,
+    auditRecord(
+      deps,
+      "document.number_released",
+      document.id,
+      "Released the document's number while it is in Trash",
+      { displayNumber: document.displayNumber, sequence: document.sequenceNumber, fiscalYear: document.fiscalYear, type: document.type },
+      { displayNumber: null },
+    ),
   );
+  await repository.releaseNumber(document.id);
 }
 
 /**
- * Takes a document out of Trash. With `renumber` it is given another number first, in the same
- * transaction: audit row (old → new, who, when), the number change (allowed by the database only for
- * a document in Trash that has that audit row), a raise of the counter past the new number, then the
- * restore. Any failure rolls all of it back. The version, lines and snapshots are never touched; the
- * number lives only on the document row.
+ * A document in Trash holds no number: its number goes back to the pool and the document shows "XXX".
+ * The number it held is kept in the audit row. Does nothing for a document that already lacks one.
  */
-export async function restoreFromTrash(deps: DocumentDeps, id: string, renumber?: RenumberRequest): Promise<CommercialDocument> {
+export async function releaseDocumentNumber(deps: DocumentDeps, id: string): Promise<CommercialDocument> {
   return deps.db.transaction(
     async (tx) => {
       const repository = deps.repositoryFor(tx);
       const document = await requireDocument(repository, id);
-      if (document.trashedAt === null) {
-        if (renumber) throw documentNotTrashable(id, document.status);
-        return document;
-      }
-      const change = renumber ? await checkRenumber(repository, document, renumber) : null;
-      if (change) {
-        const counter = (await repository.sequences(change.fiscalYear)).find((item) => item.documentType === document.type);
-        const next = counter?.nextSequence ?? 1;
-        // A number at or above the counter would be issued again later: move the counter past it.
-        // The counter never goes down; numbers skipped by a jump are never issued.
-        const raisedTo = change.sequence >= next ? change.sequence + 1 : null;
-        await deps.audit(
-          tx,
-          auditRecord(
-            deps,
-            "document.renumbered",
-            id,
-            "Changed the document number while restoring it from Trash",
-            { displayNumber: document.displayNumber, sequence: document.sequenceNumber },
-            {
-              displayNumber: change.displayNumber,
-              sequence: change.sequence,
-              fiscalYear: change.fiscalYear,
-              type: document.type,
-              nextSequenceRaisedTo: raisedTo,
-            },
-          ),
-        );
-        await repository.renumber(id, change.sequence, change.displayNumber);
-        if (raisedTo !== null) await repository.setNextSequence(document.type, change.fiscalYear, raisedTo);
-      }
+      if (document.trashedAt === null) throw documentNotTrashable(id, document.status);
+      if (document.sequenceNumber !== null) await releaseInTransaction(deps, tx, repository, document);
+      return requireDocument(repository, id);
+    },
+    { label: "document.release_number" },
+  );
+}
+
+/** The number the owner chose for a document leaving Trash. */
+export interface RenumberRequest {
+  sequence: number;
+}
+
+/** Largest number an owner may enter; real numbers stay below the range reserved for placeholders. */
+export const MAX_RENUMBER = MAX_SEQUENCE;
+
+/**
+ * The checks for the number chosen on restore, with nothing written: a whole number of 1 or more that no
+ * other document of this type and fiscal year holds. Documents in Trash hold no number, so only live
+ * documents (and a document whose number was never released) can hold it.
+ */
+async function checkNumber(
+  repository: DocumentRepository,
+  document: CommercialDocument,
+  request: RenumberRequest | undefined,
+): Promise<{ sequence: number; displayNumber: string; fiscalYear: string }> {
+  if (document.trashedAt === null || document.status === "DRAFT" || document.fiscalYear === null) {
+    throw documentNotTrashable(document.id, document.trashedAt === null ? document.status : "TRASHED");
+  }
+  if (request === undefined) throw new DocumentValidationError([{ path: "newSequence", code: "numberRequired" }]);
+  if (!Number.isSafeInteger(request.sequence) || request.sequence < 1 || request.sequence > MAX_RENUMBER) {
+    throw new DocumentValidationError([{ path: "newSequence", code: "sequence" }]);
+  }
+  const series = await repository.series(document.type);
+  const displayNumber = formatDisplayNumber(series, document.fiscalYear, request.sequence);
+  const holder = await repository.numberHolder(document.type, document.fiscalYear, request.sequence, displayNumber, document.id);
+  if (holder) throw new DocumentValidationError([{ path: "newSequence", code: "renumberTaken" }]);
+  return { sequence: request.sequence, displayNumber, fiscalYear: document.fiscalYear };
+}
+
+/**
+ * Takes a document out of Trash under a number the owner chooses (required). One transaction: check the
+ * number, write the `document.number_assigned` audit row (who, when, the new number), give the document
+ * the number (the database trigger allows it only for a document in Trash with that audit row), raise the
+ * counter past the number if it is at or above it, remove the Trash row, audit the restore. Any failure
+ * rolls all of it back. The version, lines and snapshots are never touched; the number lives only on the
+ * document row.
+ */
+export async function restoreFromTrash(deps: DocumentDeps, id: string, number?: RenumberRequest): Promise<CommercialDocument> {
+  return deps.db.transaction(
+    async (tx) => {
+      const repository = deps.repositoryFor(tx);
+      const document = await requireDocument(repository, id);
+      if (document.trashedAt === null) throw documentNotTrashable(id, document.status);
+      const chosen = await checkNumber(repository, document, number);
+      // A document whose files could not be removed still holds its number: release it first.
+      if (document.sequenceNumber !== null) await releaseInTransaction(deps, tx, repository, document);
+      const counter = (await repository.sequences(chosen.fiscalYear)).find((item) => item.documentType === document.type);
+      const next = counter?.nextSequence ?? 1;
+      // A number at or above the counter would be issued again later: move the counter past it.
+      // The counter never rises past a gap by itself; numbers skipped by such a jump are never issued.
+      const raisedTo = chosen.sequence >= next ? chosen.sequence + 1 : null;
+      await deps.audit(
+        tx,
+        auditRecord(
+          deps,
+          "document.number_assigned",
+          id,
+          "Gave the document a number while restoring it from Trash",
+          { displayNumber: null },
+          {
+            displayNumber: chosen.displayNumber,
+            sequence: chosen.sequence,
+            fiscalYear: chosen.fiscalYear,
+            type: document.type,
+            nextSequenceRaisedTo: raisedTo,
+          },
+        ),
+      );
+      await repository.assignNumber(id, chosen.sequence, chosen.displayNumber);
+      if (raisedTo !== null) await repository.setNextSequence(document.type, chosen.fiscalYear, raisedTo);
       await repository.restore(id);
       await deps.audit(
         tx,
         auditRecord(deps, "document.restored", id, "Restored document from Trash", { trashedAt: document.trashedAt }, {
           status: document.status,
-          displayNumber: change?.displayNumber ?? document.displayNumber,
+          displayNumber: chosen.displayNumber,
         }),
       );
       return requireDocument(repository, id);

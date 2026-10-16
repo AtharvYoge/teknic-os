@@ -42,9 +42,9 @@ export const DOCUMENT_VALIDATION_CODES = [
   "prefix",
   "digits",
   "sequence",
-  "sequenceBackwards",
+  "sequenceInUse",
+  "numberRequired",
   "renumberTaken",
-  "renumberHeldByTrash",
   "termsTooLongForQr",
 ] as const;
 

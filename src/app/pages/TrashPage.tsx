@@ -39,11 +39,9 @@ export function TrashPage() {
   const [confirmDelete, setConfirmDelete] = useState<TrashedCustomer | null>(null);
   const [renumbering, setRenumbering] = useState<{
     id: string;
-    step: "ask" | "number";
     value: string;
     error: string | null;
     fiscalYear: string;
-    current: string;
   } | null>(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
@@ -84,14 +82,6 @@ export function TrashPage() {
     }
   };
 
-  const restoreDocument = (item: DocumentListItem, label: string, sequence?: number) => {
-    void run("Document restore failed", async () => {
-      await documents.restoreFromTrash(item.id, language, sequence === undefined ? undefined : { sequence });
-      setRenumbering(null);
-      return t("trash.restored", { name: label });
-    });
-  };
-
   const submitRenumber = async (item: DocumentListItem, label: string) => {
     if (!renumbering) return;
     const text = renumbering.value.trim();
@@ -127,11 +117,9 @@ export function TrashPage() {
       const full = await documents.get(item.id);
       setRenumbering({
         id: item.id,
-        step: "ask",
         value: "",
         error: null,
         fiscalYear: full.fiscalYear ?? "",
-        current: full.displayNumber ?? "",
       });
     } catch (cause) {
       setError(toAppError(cause));
@@ -280,37 +268,7 @@ export function TrashPage() {
                             className="basis-full rounded-md border-2 border-amber-300 bg-amber-50 px-4 py-3 text-amber-950"
                           >
                             <p className="font-medium">{t("trash.renumberQuestion")}</p>
-                            {renumbering.step === "ask" ? (
-                              <div className="mt-3 flex gap-2">
-                                <Button
-                                  disabled={busy}
-                                  onClick={() => {
-                                    restoreDocument(item, label);
-                                  }}
-                                >
-                                  {t("trash.renumberNo")}
-                                </Button>
-                                <Button
-                                  variant="primary"
-                                  disabled={busy}
-                                  onClick={() => {
-                                    setRenumbering({ ...renumbering, step: "number" });
-                                  }}
-                                >
-                                  {t("trash.renumberYes")}
-                                </Button>
-                                <Button
-                                  disabled={busy}
-                                  onClick={() => {
-                                    setRenumbering(null);
-                                  }}
-                                >
-                                  {t("common.cancel")}
-                                </Button>
-                              </div>
-                            ) : (
                               <div className="mt-2 flex flex-col gap-2">
-                                <p>{t("trash.renumberCurrent", { number: renumbering.current })}</p>
                                 <label className="max-w-xs text-zinc-700">
                                   {t("trash.renumberLabel", { year: renumbering.fiscalYear })}
                                   <input
@@ -349,7 +307,6 @@ export function TrashPage() {
                                   </Button>
                                 </div>
                               </div>
-                            )}
                           </div>
                         )}
                       </li>

@@ -14,7 +14,7 @@ import { createMigratedDatabase } from "@/test/database";
 
 const runtime: RuntimeInfo = {
   appVersion: "0.1.0",
-  schemaVersion: 15,
+  schemaVersion: 16,
   paths: {
     root: "C:\\TeknicOS",
     data: "C:\\TeknicOS\\data",
@@ -70,59 +70,48 @@ async function renderTrash(language: Language = "en") {
   return { services, first, second };
 }
 
-describe("Trash page: restore with a new number", () => {
-  it("restores as it is when the owner answers No", async () => {
-    const { services, first } = await renderTrash();
-    const user = userEvent.setup();
-    await user.click(await screen.findByRole("button", { name: "Restore" }));
-    const dialog = await screen.findByRole("alertdialog", { name: "Would you like to change the document number while restoring?" });
-    await user.click(within(dialog).getByRole("button", { name: "No, restore as it is" }));
-    expect(await screen.findByText(/was restored/)).toBeInTheDocument();
-    const restored = await services.documents.get(first.id);
-    expect(restored.trashedAt).toBeNull();
-    expect(restored.displayNumber).toBe(first.displayNumber);
-  });
-
-  it("asks for a number, warns about GST, explains a refused number, and restores with a free one", async () => {
+describe("Trash page: restore needs a number", () => {
+  it("shows XXX for a document in Trash and always asks for a number, with the GST warning and no skip", async () => {
     const { services, first, second } = await renderTrash();
     const user = userEvent.setup();
+    expect(await screen.findByText(/Quotation XXX/)).toBeInTheDocument();
     await user.click(await screen.findByRole("button", { name: "Restore" }));
     const dialog = await screen.findByRole("alertdialog");
-    await user.click(within(dialog).getByRole("button", { name: "Yes, change the number" }));
+    expect(within(dialog).getByText("Enter the number this document will have when restored.")).toBeInTheDocument();
     expect(within(dialog).getByText(/continuous series/)).toBeInTheDocument();
-    expect(within(dialog).getByText(`Current number: ${first.displayNumber ?? ""}`)).toBeInTheDocument();
+    expect(within(dialog).queryByRole("button", { name: /restore as it is/i })).toBeNull();
     const input = within(dialog).getByRole("textbox");
 
+    // Nothing entered, and zero, are refused.
+    await user.click(within(dialog).getByRole("button", { name: "Restore with this number" }));
+    expect(await within(dialog).findByText("Enter a number of 1 or more.")).toBeInTheDocument();
     await user.type(input, "0");
     await user.click(within(dialog).getByRole("button", { name: "Restore with this number" }));
     expect(await within(dialog).findByText("Enter a number of 1 or more.")).toBeInTheDocument();
 
+    // A live document's number is refused and nothing changes.
     await user.clear(input);
     await user.type(input, String(second.sequenceNumber));
     await user.click(within(dialog).getByRole("button", { name: "Restore with this number" }));
     expect(await within(dialog).findByText(/already has this number/)).toBeInTheDocument();
     expect((await services.documents.get(first.id)).trashedAt).not.toBeNull();
 
+    // The number the document used to hold is free again (it was released).
     await user.clear(input);
-    await user.type(input, "40");
+    await user.type(input, String(first.sequenceNumber));
     await user.click(within(dialog).getByRole("button", { name: "Restore with this number" }));
     expect(await screen.findByText(/was restored/)).toBeInTheDocument();
-    expect((await services.documents.get(first.id)).displayNumber).toBe("QTN/2026-27/040");
+    expect((await services.documents.get(first.id)).displayNumber).toBe(first.displayNumber);
   });
 
-  it("shows the question and the held-by-Trash message in Marathi", async () => {
-    const { services, first, second } = await renderTrash("mr");
-    await services.documents.moveToTrash(second.id);
+  it("asks in Marathi and explains a number that a live document holds", async () => {
+    const { second } = await renderTrash("mr");
     const user = userEvent.setup();
-    const buttons = await screen.findAllByRole("button", { name: "परत आणा" });
-    await user.click(buttons[0] as HTMLElement);
+    await user.click(await screen.findByRole("button", { name: "परत आणा" }));
     const dialog = await screen.findByRole("alertdialog");
-    expect(within(dialog).getByText("परत आणताना दस्तऐवजाचा क्रमांक बदलायचा आहे का?")).toBeInTheDocument();
-    await user.click(within(dialog).getByRole("button", { name: "होय, क्रमांक बदला" }));
-    const ownsFirst = dialog.textContent.includes(first.displayNumber ?? "");
-    const other = ownsFirst ? second : first;
-    await user.type(within(dialog).getByRole("textbox"), String(other.sequenceNumber));
+    expect(within(dialog).getByText("परत आणल्यावर या दस्तऐवजाला कोणता क्रमांक असेल ते लिहा.")).toBeInTheDocument();
+    await user.type(within(dialog).getByRole("textbox"), String(second.sequenceNumber));
     await user.click(within(dialog).getByRole("button", { name: "या क्रमांकासह परत आणा" }));
-    expect(await within(dialog).findByText(/कचरापेटीतील दुसऱ्या दस्तऐवजाकडे/)).toBeInTheDocument();
+    expect(await within(dialog).findByText(/चालू दस्तऐवजाकडे/)).toBeInTheDocument();
   });
 });

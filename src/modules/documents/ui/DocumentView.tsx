@@ -153,15 +153,15 @@ export function DocumentView({
 
   // Moving to Trash removes the PDFs; restoring writes them again. When that file step fails the
   // record change still stands: the screen shows it, with the error.
-  const changeTrash = (into: boolean) =>
+  const moveToTrash = () =>
     run("Document Trash change failed", async () => {
       try {
-        onChange(into ? await documents.moveToTrash(document.id) : await documents.restoreFromTrash(document.id, language));
+        onChange(await documents.moveToTrash(document.id));
         setFilesLeft(false);
       } catch (cause) {
         if (cause instanceof TrashFilesError && cause.document) {
           onChange(cause.document);
-          setFilesLeft(into);
+          setFilesLeft(true);
         }
         throw cause;
       } finally {
@@ -250,7 +250,8 @@ export function DocumentView({
               <Button
                 disabled={busy}
                 onClick={() => {
-                  void changeTrash(false);
+                  // Restoring needs a number chosen by the owner; the Trash page asks for it.
+                  void navigate("/trash");
                 }}
               >
                 {t("documents.actions.restore")}
@@ -617,7 +618,7 @@ export function DocumentView({
                     variant="primary"
                     disabled={busy}
                     onClick={() => {
-                      void changeTrash(true);
+                      void moveToTrash();
                     }}
                   >
                     {t("documents.actions.confirmTrash")}

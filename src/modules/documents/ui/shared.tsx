@@ -66,12 +66,12 @@ export function validationMessage(t: (key: ValidationKey) => string, code: Docum
       return t("documents.validation.digits");
     case "sequence":
       return t("documents.validation.sequence");
-    case "sequenceBackwards":
-      return t("documents.validation.sequenceBackwards");
+    case "sequenceInUse":
+      return t("documents.validation.sequenceInUse");
+    case "numberRequired":
+      return t("documents.validation.numberRequired");
     case "renumberTaken":
       return t("documents.validation.renumberTaken");
-    case "renumberHeldByTrash":
-      return t("documents.validation.renumberHeldByTrash");
     case "termsTooLongForQr":
       return t("documents.validation.termsTooLongForQr");
     default: {

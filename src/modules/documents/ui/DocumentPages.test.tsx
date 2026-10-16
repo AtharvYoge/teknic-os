@@ -256,11 +256,14 @@ describe("Document screens", () => {
     expect(removed).toEqual([finalized.id]);
     rendered.length = 0;
 
+    // The document shows XXX in place of its number while in Trash.
+    expect((await services.documents.get(finalized.id)).displayNumber).toBe("XXX");
+    // Restoring needs a number the owner chooses, so the button leads to the Trash page.
     await user.click(screen.getByRole("button", { name: "Restore from Trash" }));
     await waitFor(() => {
-      expect(screen.queryByText(/This document is in Trash since/)).not.toBeInTheDocument();
+      expect(window.location.hash).toBe("#/trash");
     });
-    const restored = await services.documents.get(finalized.id);
+    const restored = await services.documents.restoreFromTrash(finalized.id, "en", { sequence: 1 });
     expect(restored.displayNumber).toBe(number);
     expect(restored.version).toEqual(finalized.version);
     expect((await services.documents.search(emptySearch())).map((row) => row.id)).toEqual([finalized.id]);

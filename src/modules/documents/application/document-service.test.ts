@@ -330,7 +330,7 @@ describe("numbering", () => {
     expect((await s.documents.finalize((await make("QUOTATION")).id)).displayNumber).toBe("TQ/2030-31/0045");
     await expect(
       s.documents.updateNumbering({ documentType: "QUOTATION", prefix: "TQ", sequenceDigits: 4, nextSequence: 10 }),
-    ).rejects.toSatisfy((error) => error instanceof DocumentValidationError && error.fields[0]?.code === "sequenceBackwards");
+    ).rejects.toSatisfy((error) => error instanceof DocumentValidationError && error.fields[0]?.code === "sequenceInUse");
     const rows = await s.documents.numbering();
     expect(rows.find((row) => row.series.documentType === "QUOTATION")?.nextDisplayNumber).toBe("TQ/2030-31/0046");
   });

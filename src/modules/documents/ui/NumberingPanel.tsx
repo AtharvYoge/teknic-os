@@ -132,6 +132,7 @@ export function NumberingPanel() {
                 </label>
                 <span className="pb-1.5 text-zinc-600">
                   {t("settings.numberingPreview")}: <span className="font-mono text-zinc-900">{row.nextDisplayNumber}</span>
+                  <span className="ml-2 text-zinc-500">{t("settings.numberingLowest", { number: row.lowestAllowed })}</span>
                   {saved === type && <span className="ml-2 text-brand-700">{t("common.saved")}</span>}
                 </span>
                 <Button

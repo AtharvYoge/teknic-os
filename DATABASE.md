@@ -18,7 +18,8 @@ users; see `ARCHITECTURE.md` §7). Accessed by the application only through `Sql
 | `0012_document_appearance.sql` | logo choice and size, text size, bank-details default and per-draft choice (§6.12) | 12 ✅ |
 | `0013_terms_qr.sql` | terms as a QR code: company default, per-draft choice, captured QR content (§6.12a) | 13 ✅ |
 | `0014_terms_url.sql` | terms page link per document type for the QR (§6.12a) | 14 ✅ |
-| `0015_renumber_on_restore.sql` | one audited, Trash-only exception to the issued-document number lock (§6.12b) | 15 ✅ |
+| `0015_renumber_on_restore.sql` | one audited, Trash-only exception to the issued-document number lock (§6.12b); superseded by 0016 | 15 ✅ |
+| `0016_trash_releases_number.sql` | Trash releases a document's number, restore assigns one; the counter may be lowered below no live number (§6.12c) | 16 ✅ |
 
 Migrations live in `src-tauri/migrations/` and are applied by the Rust host at startup. `schema_migrations` is created
 by the runner itself.
@@ -174,7 +175,7 @@ An unnumbered draft may be deleted (audited).
 | Table | Key columns | Notes |
 |---|---|---|
 | `document_number_series` | `document_type`, `prefix`, `sequence_digits` | Typed format per type: `PREFIX/2026-27/001`. Seeded `QTN`, `PI`, `INV` (configuration, editable in Settings). |
-| `document_sequences` | `document_type`, `fiscal_year`, `next_sequence` | Incremented only inside the finalize transaction. Can be set higher to continue a manual series (decision 10); a trigger forbids moving it back. |
+| `document_sequences` | `document_type`, `fiscal_year`, `next_sequence` | Incremented only inside the finalize transaction. Can be set higher to continue a manual series (decision 10); a trigger forbids moving it below any real number a document of that type and fiscal year holds (§6.12c); documents in Trash hold none. |
 | `documents` | `id`, `document_type`, `status`, `customer_id`, `fiscal_year`, `sequence_number`, `display_number`, `current_version_id`, `cancelled_at`, `cancellation_reason` | Number columns empty exactly while `DRAFT`. `UNIQUE(document_type, fiscal_year, sequence_number)` and `UNIQUE(document_type, display_number)`. |
 | `document_versions` | dates (`document_date`, `valid_until`, `due_date`), `payment_terms`, `customer_reference` (+ date), `internal_reference`, `place_of_supply_state_code`, `company_state_code`, `tax_type`, `customer_name`/`customer_gstin` (search copies), `issuer_snapshot`, `customer_snapshot` (JSON), `terms`, `declaration`, `notes`, `jurisdiction`, totals `*_paise`, `rounding_adjustment_paise`, `is_final`, `finalized_at` | CHECKs keep the totals consistent (taxable = subtotal − discount, tax = CGST + SGST + IGST, grand = taxable + tax + round-off, balance = grand − advances). A final version must have its snapshots and totals. |
 | `document_lines` | `line_no`, `product_id`, `source_line_id`, `product_name`, `description`, `hsn_sac`, `unit`, `gst_rate_bp`, `approved_price_paise`, `unit_price_paise`, `quantity_milli`, discount (`NONE`/`PERCENT` bp/`FIXED` paise), engine amounts | `unit_price_paise` may differ from `approved_price_paise` (document override, audited); the product master is not changed. |
@@ -264,7 +265,7 @@ Migration 10 keeps every existing row.
 Both trash tables are owner-only on the database connection (`auth/policy.rs`), like the service permissions.
 A customer can be deleted for good only while no document refers to it (the `documents.customer_id` foreign key
 also refuses) and no evidence link names it. Its addresses, contact and aliases cascade; audit rows stay. Issued
-documents are never deleted, so their numbers are never reused. The one exception to "a number never changes" is the owner's renumber while restoring a document from Trash (§6.12b); it never frees a number for the counter to hand out again.
+documents are never deleted. A number changes only when its document is moved to Trash (the number is released) and when it is restored (the owner assigns one), both audited (§6.12c).
 
 Removing a trashed record's PDFs from the PC needs no migration (schema stays 12). The host checks the
 `document_trash` / `customer_trash` row before it removes anything, and the outcome is an audit row:
@@ -325,7 +326,7 @@ database remains the record of every document.
 The issuer snapshot gains optional `termsPresentation` (resolved; *Full page* when QR mode has no link), `termsUrl`
 and `termsSha256` (SHA-256 of the version's exact terms). Snapshots without them print the terms page. No existing row changes; backups and restores carry the columns like any other.
 
-### 6.12b Renumber on restore (migration 15)
+### 6.12b Renumber on restore (migration 15, superseded by §6.12c)
 
 Migration 15 changes no row and no table. It replaces the trigger `documents_issued_no_update` (§ 6.5) with one that keeps
 every earlier rule and adds a single exception.
@@ -343,6 +344,24 @@ so conversions need no change. The service writes the audit row first, then upda
 (`auth/policy.rs`, `DOCUMENT_OWNER_COLUMNS`). Audit: `document.renumbered` (`old_value` = old number and sequence;
 `new_value` = new number, sequence, fiscal year, type and the counter value it was raised to; `user_id` and `actor_name`
 = the owner; `occurred_at` = the time) followed by `document.restored`.
+
+### 6.12c Trash releases the number (migration 16)
+
+Migration 16 replaces two triggers and converts existing Trash rows; no table is rebuilt and no column changes.
+A document in Trash holds a placeholder: `display_number = 'XXX~' || id` and `sequence_number = 900000000 + k` (k unique
+per type and fiscal year). Real numbers are below 900 000 000 and cannot contain "~", so a placeholder never collides
+with a real number and the unique indexes still bind every live document.
+
+| Trigger | Rule |
+|---|---|
+| `documents_issued_no_update` | Keeps FINALIZED → CANCELLED only, and every earlier lock. Two exceptions, each only for a document with a `document_trash` row and its audit row already written: **release** (real number → placeholder; needs `audit_logs` action `document.number_released` whose `old_value` has the current displayNumber and sequence) and **assign** (placeholder → real number below 900 000 000; needs `document.number_assigned` whose `new_value` has the new displayNumber and sequence). |
+| `document_sequences_no_decrease` | `next_sequence` may go down only when no document of that type and fiscal year has a real number (`sequence_number < 900000000`) at or above the new value. Placeholders are ignored, so documents in Trash do not block. A trashed document that still holds its number (file removal pending) does. |
+
+Existing data: every document already in Trash that holds a number gets one `document.number_released` audit row
+(`old_value` = number and sequence, `user_id` empty, summary "Released the number of a document already in Trash
+(migration 16)") and then the placeholder. The original number is only in that audit row. Audit actions added:
+`document.number_released`, `document.number_assigned` (replaces `document.renumbered`, which stays in old logs).
+`document.trashed` now records the number in `old_value`. Backups carry placeholders, counters and triggers like any other data.
 
 Trash clean-up (no migration; `ARCHITECTURE.md` §9.4a) adds the audit actions `trash.customer_purged`,
 `trash.files_purged` and `trash.files_purge_failed`.

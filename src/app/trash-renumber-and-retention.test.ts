@@ -103,101 +103,85 @@ async function nextSequence(db: SqlDatabase): Promise<number> {
   return (await rows(db, z.object({ n: column.integer() }), "SELECT next_sequence AS n FROM document_sequences WHERE document_type = 'QUOTATION'"))[0]?.n ?? 0;
 }
 
-describe("renumber while restoring from Trash", () => {
-  it("gives a trashed document another number, atomically, with the audit row, the counter, the PDF name and an untouched version", async () => {
+const lowerTo = (services: AppServices, nextSequence: number) =>
+  services.documents.updateNumbering({ documentType: "QUOTATION", prefix: "QTN", sequenceDigits: 3, nextSequence });
+
+describe("a document in Trash holds no number; restoring needs one", () => {
+  it("releases the number when the document goes to Trash, with the old number in the audit rows, and shows XXX", async () => {
     const { db, owner, host, services, issue } = await seed();
     const first = await issue();
-    const second = await issue();
-    expect([first.displayNumber, second.displayNumber]).toEqual(["QTN/2026-27/001", "QTN/2026-27/002"]);
+    await issue();
     await services.documents.generatePdf(first.id, "en");
-    await services.documents.moveToTrash(first.id);
+
+    const trashed = await services.documents.moveToTrash(first.id);
+    expect(trashed.displayNumber).toBe("XXX");
+    expect(trashed.sequenceNumber).toBeNull();
+    expect(trashed.fiscalYear).toBe(first.fiscalYear);
+    expect(trashed.version).toEqual(first.version);
     expect([...host.files.keys()]).toEqual([]);
+    expect((await services.documents.search({ ...emptySearch(), trashed: true })).map((row) => row.displayNumber)).toEqual(["XXX"]);
 
-    const restored = await services.documents.restoreFromTrash(first.id, "en", { sequence: 50 });
-    expect(restored.trashedAt).toBeNull();
-    expect(restored.sequenceNumber).toBe(50);
-    expect(restored.displayNumber).toBe("QTN/2026-27/050");
-    expect(restored.fiscalYear).toBe(first.fiscalYear);
-    expect(restored.version).toEqual(first.version);
-    expect(restored.status).toBe("FINALIZED");
-    // The PDF carries the new number and no file keeps the old one.
-    expect([...host.files.keys()]).toEqual(["generated/QTN_2026-27_050.pdf"]);
-    // The counter moved past the new number, so 50 is never issued again.
-    expect(await nextSequence(db)).toBe(51);
-    expect((await issue()).displayNumber).toBe("QTN/2026-27/051");
-    expect(await count(db, "SELECT count(*) AS n FROM documents WHERE sequence_number = 1")).toBe(0);
-
-    const [audit] = await auditRows(db, "document.renumbered");
-    expect(audit?.entity_id).toBe(first.id);
-    expect(audit?.user_id).toBe(owner.id);
-    expect(audit?.occurred_at).toMatch(/^\d{4}-\d\d-\d\dT/);
-    expect(JSON.parse(audit?.old_value ?? "{}")).toEqual({ displayNumber: "QTN/2026-27/001", sequence: 1 });
-    expect(JSON.parse(audit?.new_value ?? "{}")).toMatchObject({ displayNumber: "QTN/2026-27/050", sequence: 50, fiscalYear: "2026-27", nextSequenceRaisedTo: 51 });
-    expect((await auditRows(db, "document.restored")).map((row) => row.entity_id)).toEqual([first.id]);
+    const [trashAudit] = await auditRows(db, "document.trashed");
+    expect(JSON.parse(trashAudit?.old_value ?? "{}")).toEqual({ displayNumber: "QTN/2026-27/001", sequence: 1 });
+    const [released] = await auditRows(db, "document.number_released");
+    expect(released?.entity_id).toBe(first.id);
+    expect(released?.user_id).toBe(owner.id);
+    expect(JSON.parse(released?.old_value ?? "{}")).toMatchObject({ displayNumber: "QTN/2026-27/001", sequence: 1, fiscalYear: "2026-27" });
+    // The number is free for another document of the same type and year.
+    expect(await count(db, "SELECT count(*) AS n FROM documents WHERE sequence_number = 1 AND display_number = 'QTN/2026-27/001'")).toBe(0);
   });
 
-  it("does not move the counter when the new number is below it, and treats the document's own number as a plain restore", async () => {
-    const { db, services, issue } = await seed();
-    const first = await issue();
-    await issue();
-    await issue();
-    await services.documents.moveToTrash(first.id);
-    expect(await nextSequence(db)).toBe(4);
-    await services.documents.restoreFromTrash(first.id, undefined, { sequence: 1 });
-    expect((await services.documents.get(first.id)).displayNumber).toBe("QTN/2026-27/001");
-    expect(await auditRows(db, "document.renumbered")).toEqual([]);
-
-    await services.documents.moveToTrash(first.id);
-    const moved = await services.documents.restoreFromTrash(first.id, undefined, { sequence: 3 + 7 });
-    expect(moved.displayNumber).toBe("QTN/2026-27/010");
-    expect(await nextSequence(db)).toBe(11);
-    await services.documents.moveToTrash(first.id);
-    // Moving to a free number below the counter leaves the counter alone and frees 10 again.
-    const lower = await services.documents.restoreFromTrash(first.id, undefined, { sequence: 8 });
-    expect(lower.displayNumber).toBe("QTN/2026-27/008");
-    expect(await nextSequence(db)).toBe(11);
-  });
-
-  it("refuses an approved document's number and another trashed document's number, and writes nothing", async () => {
-    const { db, services, issue } = await seed();
+  it("restore always needs a number; the document's old number is free, a live one is not", async () => {
+    const { db, owner, host, services, staffServices, issue } = await seed();
     const first = await issue();
     const second = await issue();
+    await services.documents.generatePdf(first.id, "en");
     await services.documents.moveToTrash(first.id);
     const before = await nextSequence(db);
 
-    const approved = await services.documents.restoreFromTrash(first.id, "en", { sequence: 2 }).catch((error: unknown) => error);
-    expect(approved).toBeInstanceOf(DocumentValidationError);
-    expect((approved as DocumentValidationError).fields).toEqual([{ path: "newSequence", code: "renumberTaken" }]);
-
-    await services.documents.cancel(second.id, "Synthetic reason");
-    await expect(services.documents.restoreFromTrash(first.id, "en", { sequence: 2 })).rejects.toMatchObject({
-      fields: [{ path: "newSequence", code: "renumberTaken" }],
+    await expect(services.documents.restoreFromTrash(first.id, "en", undefined as never)).rejects.toMatchObject({
+      fields: [{ path: "newSequence", code: "numberRequired" }],
     });
-
-    await services.documents.moveToTrash(second.id);
-    const held = await services.documents.restoreFromTrash(first.id, "en", { sequence: 2 }).catch((error: unknown) => error);
-    expect((held as DocumentValidationError).fields).toEqual([{ path: "newSequence", code: "renumberHeldByTrash" }]);
-
-    for (const bad of [0, -3, 1.5, Number.NaN, 1_000_000_000]) {
+    await expect(staffServices.documents.restoreFromTrash(first.id, "en", { sequence: 9 })).rejects.toMatchObject({ code: "NOT_AUTHORIZED" });
+    await expect(services.documents.restoreFromTrash(second.id, "en", { sequence: 9 })).rejects.toMatchObject({ code: "DOCUMENT_NOT_TRASHABLE" });
+    for (const bad of [0, -3, 1.5, Number.NaN, 900_000_000]) {
       await expect(services.documents.restoreFromTrash(first.id, "en", { sequence: bad })).rejects.toMatchObject({
         fields: [{ path: "newSequence", code: "sequence" }],
       });
     }
+    const taken = await services.documents.restoreFromTrash(first.id, "en", { sequence: 2 }).catch((error: unknown) => error);
+    expect(taken).toBeInstanceOf(DocumentValidationError);
+    expect((taken as DocumentValidationError).fields).toEqual([{ path: "newSequence", code: "renumberTaken" }]);
     const unchanged = await services.documents.get(first.id);
     expect(unchanged.trashedAt).not.toBeNull();
-    expect(unchanged.displayNumber).toBe("QTN/2026-27/001");
+    expect(unchanged.displayNumber).toBe("XXX");
     expect(await nextSequence(db)).toBe(before);
-    expect(await auditRows(db, "document.renumbered")).toEqual([]);
-  });
+    expect(await auditRows(db, "document.number_assigned")).toEqual([]);
 
-  it("is only for a trashed issued document, only for the owner", async () => {
-    const { db, services, staffServices, issue } = await seed();
-    const quote = await issue();
-    await expect(services.documents.restoreFromTrash(quote.id, "en", { sequence: 9 })).rejects.toMatchObject({ code: "DOCUMENT_NOT_TRASHABLE" });
-    await services.documents.moveToTrash(quote.id);
-    await expect(staffServices.documents.restoreFromTrash(quote.id, "en", { sequence: 9 })).rejects.toMatchObject({ code: "NOT_AUTHORIZED" });
-    expect((await services.documents.get(quote.id)).displayNumber).toBe("QTN/2026-27/001");
-    expect(await auditRows(db, "document.renumbered")).toEqual([]);
+    // The number it used to hold is free again.
+    const same = await services.documents.restoreFromTrash(first.id, "en", { sequence: 1 });
+    expect(same.displayNumber).toBe("QTN/2026-27/001");
+    expect(same.version).toEqual(first.version);
+    expect([...host.files.keys()]).toEqual(["generated/QTN_2026-27_001.pdf"]);
+
+    // Another number: the PDF carries it, the counter moves past it, the audit row records who and what.
+    await services.documents.moveToTrash(first.id);
+    const moved = await services.documents.restoreFromTrash(first.id, "en", { sequence: 50 });
+    expect(moved.displayNumber).toBe("QTN/2026-27/050");
+    expect(moved.sequenceNumber).toBe(50);
+    expect([...host.files.keys()]).toEqual(["generated/QTN_2026-27_050.pdf"]);
+    expect(await nextSequence(db)).toBe(51);
+    expect((await issue()).displayNumber).toBe("QTN/2026-27/051");
+    const assigned = await auditRows(db, "document.number_assigned");
+    const last = assigned[assigned.length - 1];
+    expect(last?.user_id).toBe(owner.id);
+    expect(JSON.parse(last?.new_value ?? "{}")).toMatchObject({ displayNumber: "QTN/2026-27/050", sequence: 50, fiscalYear: "2026-27", nextSequenceRaisedTo: 51 });
+    expect(await auditRows(db, "document.restored")).toHaveLength(2);
+
+    // A number below the counter leaves the counter alone.
+    await services.documents.moveToTrash(first.id);
+    expect((await services.documents.restoreFromTrash(first.id, "en", { sequence: 8 })).displayNumber).toBe("QTN/2026-27/008");
+    expect(await nextSequence(db)).toBe(52);
   });
 
   it("renumbers a cancelled document and prints the cancelled file name under the new number", async () => {
@@ -210,23 +194,25 @@ describe("renumber while restoring from Trash", () => {
     expect([...host.files.keys()]).toEqual(["generated/QTN_2026-27_007-cancelled.pdf"]);
   });
 
-  it("removes PDFs still under the old number before it changes, while the document is in Trash", async () => {
+  it("keeps the number held, and the counter blocked, while a failed file removal is pending, then releases it", async () => {
     const { host, services, issue } = await seed();
     const quote = await issue();
-    await services.documents.moveToTrash(quote.id);
-    host.files.set("generated/QTN_2026-27_001.pdf", quote.id);
-    await services.documents.restoreFromTrash(quote.id, "en", { sequence: 4 });
-    expect([...host.files.keys()]).toEqual(["generated/QTN_2026-27_004.pdf"]);
+    await services.documents.generatePdf(quote.id, "en");
+    host.failures.document = "generated/QTN_2026-27_001.pdf: file in use";
+    await expect(services.documents.moveToTrash(quote.id)).rejects.toMatchObject({ code: "TRASH_FILES_FAILED" });
+    const held = await services.documents.get(quote.id);
+    expect(held.trashedAt).not.toBeNull();
+    expect(held.displayNumber).toBe("QTN/2026-27/001");
+    await expect(lowerTo(services, 1)).rejects.toMatchObject({ fields: [{ code: "sequenceInUse" }] });
 
-    await services.documents.moveToTrash(quote.id);
-    host.failures.document = "generated/QTN_2026-27_004.pdf: file in use";
-    await expect(services.documents.restoreFromTrash(quote.id, "en", { sequence: 6 })).rejects.toMatchObject({ code: "TRASH_FILES_FAILED" });
-    const stillTrashed = await services.documents.get(quote.id);
-    expect(stillTrashed.trashedAt).not.toBeNull();
-    expect(stillTrashed.displayNumber).toBe("QTN/2026-27/004");
+    host.failures.document = null;
+    await services.documents.removeTrashedFiles(quote.id);
+    expect((await services.documents.get(quote.id)).displayNumber).toBe("XXX");
+    expect((await lowerTo(services, 1)).nextSequence).toBe(1);
+    // A document still holding its number can be restored with a number too.
   });
 
-  it("rolls the whole change back when any step of the restore fails", async () => {
+  it("rolls the whole restore back when any step fails", async () => {
     const { db, owner, services, issue } = await seed();
     const quote = await issue();
     await services.documents.moveToTrash(quote.id);
@@ -240,29 +226,81 @@ describe("renumber while restoring from Trash", () => {
     await expect(failing.restoreFromTrash(quote.id, undefined, { sequence: 90 })).rejects.toThrow("audit failed");
     const after = await services.documents.get(quote.id);
     expect(after.trashedAt).not.toBeNull();
-    expect(after.displayNumber).toBe("QTN/2026-27/001");
+    expect(after.displayNumber).toBe("XXX");
     expect(await nextSequence(db)).toBe(2);
-    expect(await auditRows(db, "document.renumbered")).toEqual([]);
+    expect(await auditRows(db, "document.number_assigned")).toEqual([]);
   });
 
-  it("leaves every immutability rule in force: no other edit, no number change outside Trash, no counter decrease", async () => {
+  it("changes the number only by trashing and restoring: every other edit, direct number change and delete is refused", async () => {
     const { db, services, issue } = await seed();
     const quote = await issue();
+    const direct = (sequence: number) => db.execute("UPDATE documents SET sequence_number = ?, display_number = ? WHERE id = ?", [sequence, `QTN/2026-27/${String(sequence).padStart(3, "0")}`, quote.id]);
+    await expect(direct(5)).rejects.toThrow();
     await services.documents.moveToTrash(quote.id);
-    const direct = "UPDATE documents SET sequence_number = 5, display_number = 'QTN/2026-27/005' WHERE id = ?";
-    await expect(db.execute(direct, [quote.id])).rejects.toThrow();
+    await expect(direct(5)).rejects.toThrow();
     await services.documents.restoreFromTrash(quote.id, undefined, { sequence: 5 });
-
-    await expect(db.execute(direct.replace("5", "6").replace("005", "006"), [quote.id])).rejects.toThrow();
-    await expect(db.execute("UPDATE documents SET display_number = 'X/1' WHERE id = ?", [quote.id])).rejects.toThrow();
+    await expect(direct(6)).rejects.toThrow();
+    await expect(db.execute("UPDATE documents SET display_number = 'XXX~x' WHERE id = ?", [quote.id])).rejects.toThrow();
     await expect(db.execute("UPDATE documents SET customer_id = NULL WHERE id = ?", [quote.id])).rejects.toThrow();
     await expect(db.execute("UPDATE document_versions SET notes = 'x' WHERE document_id = ?", [quote.id])).rejects.toThrow();
     await expect(db.execute("DELETE FROM documents WHERE id = ?", [quote.id])).rejects.toThrow();
-    await expect(db.execute("UPDATE document_sequences SET next_sequence = 1")).rejects.toThrow();
-    // The Settings rule is unchanged: the counter cannot be set back below the next number.
-    await expect(
-      services.documents.updateNumbering({ documentType: "QUOTATION", prefix: "QTN", sequenceDigits: 3, nextSequence: 1 }),
-    ).rejects.toMatchObject({ fields: [{ code: "sequenceBackwards" }] });
+  });
+});
+
+describe("the Settings counter can be lowered when no live document is at or above the new value", () => {
+  it("goes to 1 with no documents at all, and to exactly the highest number plus one", async () => {
+    const { services, issue } = await seed();
+    expect((await lowerTo(services, 40)).nextSequence).toBe(40);
+    expect((await lowerTo(services, 1)).nextSequence).toBe(1);
+    expect((await issue()).displayNumber).toBe("QTN/2026-27/001");
+    expect((await issue()).displayNumber).toBe("QTN/2026-27/002");
+    await lowerTo(services, 200);
+    await issue();
+    // The highest number in use is 200: 201 is the lowest allowed.
+    expect((await services.documents.numbering()).find((row) => row.series.documentType === "QUOTATION")?.lowestAllowed).toBe(201);
+    await expect(lowerTo(services, 200)).rejects.toMatchObject({ fields: [{ path: "nextSequence", code: "sequenceInUse" }] });
+    await expect(lowerTo(services, 5)).rejects.toMatchObject({ fields: [{ path: "nextSequence", code: "sequenceInUse" }] });
+    expect((await lowerTo(services, 201)).nextSequence).toBe(201);
+    expect((await lowerTo(services, 250)).nextSequence).toBe(250);
+    await expect(lowerTo(services, 900_000_000)).rejects.toMatchObject({ fields: [{ code: "sequence" }] });
+    await expect(lowerTo(services, 0)).rejects.toMatchObject({ fields: [{ code: "sequence" }] });
+  });
+
+  it("ignores documents in Trash: lowering to 1 works, a new document takes 1, and the trashed one needs a new number", async () => {
+    const { db, services, issue } = await seed();
+    const test1 = await issue();
+    const test2 = await issue();
+    // A live document at or above the new value still blocks it.
+    await expect(lowerTo(services, 1)).rejects.toMatchObject({ fields: [{ code: "sequenceInUse" }] });
+    await services.documents.moveToTrash(test2.id);
+    await expect(lowerTo(services, 1)).rejects.toMatchObject({ fields: [{ code: "sequenceInUse" }] });
+    expect((await services.documents.numbering())[0]?.lowestAllowed).toBe(2);
+    await services.documents.moveToTrash(test1.id);
+    expect((await services.documents.numbering())[0]?.lowestAllowed).toBe(1);
+    expect((await lowerTo(services, 1)).nextSequence).toBe(1);
+
+    const fresh = await issue();
+    expect(fresh.displayNumber).toBe("QTN/2026-27/001");
+    expect((await issue()).displayNumber).toBe("QTN/2026-27/002");
+    expect((await services.documents.get(test1.id)).displayNumber).toBe("XXX");
+    // Restoring a trashed document forces a choice, and 1 is now taken by a live document.
+    await expect(services.documents.restoreFromTrash(test1.id, "en", { sequence: 1 })).rejects.toMatchObject({ fields: [{ code: "renumberTaken" }] });
+    const back = await services.documents.restoreFromTrash(test1.id, "en", { sequence: 3 });
+    expect(back.displayNumber).toBe("QTN/2026-27/003");
+    expect(await nextSequence(db)).toBe(4);
+    // Everything is audited.
+    expect((await auditRows(db, "document.number_released")).map((row) => row.entity_id)).toEqual([test2.id, test1.id]);
+    expect(await auditRows(db, "document.number_assigned")).toHaveLength(1);
+  });
+
+  it("is refused for staff, by the service and by the database", async () => {
+    const { db, staffServices, issue, services } = await seed();
+    await issue();
+    await expect(lowerTo(staffServices, 1)).rejects.toMatchObject({ code: "NOT_AUTHORIZED" });
+    await services.documents.moveToTrash((await services.documents.search({ ...emptySearch() }))[0]?.id ?? "");
+    // The database trigger itself allows a lowering only below no real number, however it is asked.
+    await issue();
+    await expect(db.execute("UPDATE document_sequences SET next_sequence = 1 WHERE document_type = 'QUOTATION'")).rejects.toThrow();
   });
 });
 
@@ -358,11 +396,11 @@ describe("30-day Trash clean-up", () => {
     expect([...host.files.keys()]).toEqual(["generated/QTN_2026-27_002.pdf"]);
     const purged = await auditRows(db, "trash.files_purged");
     expect(purged.map((row) => row.entity_id)).toEqual([old.id]);
-    expect(JSON.parse(purged[0]?.new_value ?? "{}")).toMatchObject({ displayNumber: "QTN/2026-27/001", files: ["generated/QTN_2026-27_001.pdf"] });
+    expect(JSON.parse(purged[0]?.new_value ?? "{}")).toMatchObject({ displayNumber: "XXX", files: ["generated/QTN_2026-27_001.pdf"] });
     expect(await count(db, "SELECT count(*) AS n FROM audit_logs")).toBe(audits + 1);
     const kept = await services.documents.get(old.id);
     expect(kept.trashedAt).not.toBeNull();
-    expect(kept.displayNumber).toBe("QTN/2026-27/001");
+    expect(kept.displayNumber).toBe("XXX");
     expect(kept.version).toEqual(old.version);
 
     // Nothing left to remove: no further work and no further audit rows.

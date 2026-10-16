@@ -355,34 +355,45 @@ Each numbered document stores `fiscal_year` (e.g. `2026-27`, from the document's
 type and fiscal year and can be raised to continue manual numbering. Allocation happens only inside the finalize
 transaction (`BEGIN IMMEDIATE` serializes writers, including two app instances; tested with two connections).
 `UNIQUE(document_type, fiscal_year, sequence_number)` and `UNIQUE(document_type, display_number)` are the last line
-of defence. A cancelled document keeps its number; numbers are never reused.
+of defence. A cancelled document keeps its number. A number is given back only when its document is moved to Trash (below).
 
-**Renumber on restore.** When the owner restores a finalized or cancelled document from Trash, the Trash page asks
-"Would you like to change the document number while restoring?". *No* restores exactly as before. *Yes* takes a positive
-whole number for that document's own type and fiscal year. The number must not be held by any other document of that
-type and year: finalized and cancelled documents hold theirs, and so do documents in Trash (they still occupy the unique
-index), and the message says which case it is. The document's own number counts as no change. The number is formatted
-with the type's current prefix and digits. Nothing else changes: the version, lines and issuer/customer snapshots hold no
-number, so the finalized content is byte-for-byte the same, and conversions link by id.
+**Trash releases the number.** A document in Trash holds no number and shows "XXX". Moving it to Trash is
+`moveToTrash` (Trash row + `document.trashed` audit row carrying the number), then the host removes its PDFs (named by
+the number), and only then `releaseDocumentNumber` writes `document.number_released` (old number, sequence, fiscal
+year, type; who; when) and swaps the number for a placeholder. If the file removal fails the document stays in Trash
+still holding its number (and still blocks lowering the counter) until "Remove files again" succeeds.
+*Representation.* The two number columns stay NOT NULL, so the table, its CHECKs, foreign keys and both unique indexes
+are untouched and still bind every live document. A released document gets `display_number = 'XXX~<id>'` (a "~" can
+never be in a real number, which is limited to `A–Z 0–9 -`) and a `sequence_number` of 900 000 000 or more (real
+numbers stay below that; the owner cannot enter one above 899 999 999). The fiscal year is kept so a restore knows the
+series. The repository maps placeholders to `displayNumber = "XXX"`, `sequenceNumber = null`, so lists, search,
+conversion links and the Trash page show XXX; the PDF builder refuses a document in Trash.
+The database trigger from migration 16 allows the number columns of an issued document to change in exactly two ways,
+each only for a document with a Trash row and only with its audit row already written: release (real → placeholder,
+needs `document.number_released` with the old number and sequence) and assign (placeholder → real below 900 000 000,
+needs `document.number_assigned` with the new number and sequence). Nothing else on the row may change.
 
-The change is one transaction (`restoreFromTrash` in `lifecycle.ts`): validate, write the `document.renumbered` audit row
-(old → new, who, when), update the two number columns (the trigger from migration 15 allows this only for a document
-that is in Trash and has that exact audit row), raise `next_sequence` past the new number if the new number is at or
-above it, remove the Trash row, write `document.restored`. Any failure rolls all of it back. Before the transaction the
-host removes PDFs still on disk under the old number (the host requires the Trash row), and after it the PDF and its
-customer-folder copy are written again under the new number from the stored version. Owner only (`document.trash`);
-staff are refused in the service and on the database connection.
+**Restore needs a number.** The Trash page always asks for one ("Enter the number this document will have when
+restored."); there is no skip. The number is a whole number from 1 to 899 999 999 that no other document of that type
+and fiscal year holds (live documents hold theirs; the document's old number is free again unless something took it).
+One transaction (`restoreFromTrash` in `lifecycle.ts`): validate, write `document.number_assigned` (who, when, new
+number, counter raise), give the document the number (trigger-checked), raise `next_sequence` past it if it is at or
+above it, remove the Trash row, write `document.restored`. Any failure rolls all of it back. Afterwards the PDF and its
+customer-folder copy are written under the new number from the stored version. The version, lines and snapshots hold no
+number, so the finalized content is byte-for-byte unchanged; conversions link by id. Owner only (`document.trash`);
+staff are refused in the service and on the database connection. The document page's Restore button opens the Trash page.
 
-*Counter.* The counter never goes down. A new number at or above `next_sequence` raises it to one past that number, so
-the number is never issued again; numbers skipped by such a jump are never issued either. A number below the counter
-leaves the counter alone. Freeing a low number this way does not make the counter hand it out: finalization always takes
-`next_sequence`. Settings can only raise the counter (rule above), so "start again at 1" is not possible once a number
-has been issued in that fiscal year.
+*Counter (Settings, owner only).* The next number may be set to any whole number from 1 to 899 999 999 as long as no
+document of that type in the current fiscal year holds a number at or above it; documents in Trash do not count. The
+Numbering panel shows the lowest allowed value (highest number in use + 1). The rule is checked in
+`numbering.ts` and again by the trigger `document_sequences_no_decrease` in SQL, so it cannot be bypassed. A number
+released this way can be issued again, which is safe only because no live document at or above it exists. A number
+that a restore assigns at or above the counter raises the counter past it.
 
 *GST caveat.* Rule 46 of the CGST Rules expects tax invoice numbers to be consecutive and unique within a financial year.
-A renumber can leave a gap or put numbers out of date order, and a copy already given to a customer keeps the old number
-and will no longer match. The dialog says so; use it only for test or mistaken documents. The audit log keeps the full
-old → new history.
+Releasing numbers, restarting at 1 or assigning a number out of order can leave a gap or repeat a number that was
+already printed or sent; a copy already given to a customer keeps its old number and will no longer match. The restore
+dialog says so; use it only for test or mistaken documents. The audit log keeps every release and assignment.
 
 ### 9.4 Company profile and snapshots (decision 11)
 Typed tables (`companies`, `company_addresses`, `company_bank_accounts`, `company_contacts`,
@@ -441,7 +452,7 @@ in it. Files the user put there are kept and listed. The folder is found by the 
 the same name is not affected. Restoring the customer (`customer_files_restore`) copies the PDFs of its active
 documents back from `generated/`. Audit actions: `customer.files_removed`, `customer.files_remove_failed`.
 Backups are not changed: a backup taken before the Trash still holds the old `generated/` PDFs, and a restore
-keeps the Trash rows. A backup holds renumbered numbers, the raised counter and the Trash rows exactly as they were, and a restore keeps them and the triggers (tested in `backup/tests.rs`).
+keeps the Trash rows. A backup holds released placeholders, the counter and the Trash rows exactly as they were, and a restore keeps them and the triggers (tested in `backup/tests.rs`).
 
 ### 9.5 Audit (decision 12)
 `recordAudit(tx, …)` inserts into `audit_logs` inside the same transaction as the business change. Company saves

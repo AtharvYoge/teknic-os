@@ -188,7 +188,9 @@ describe("document deletion and Trash", () => {
     const hidden = await services.documents.moveToTrash(first.id);
     expect(hidden.trashedAt).not.toBeNull();
     expect(hidden.status).toBe("FINALIZED");
-    expect(hidden.displayNumber).toBe(first.displayNumber);
+    // A document in Trash holds no number: it shows XXX until it is restored under a number.
+    expect(hidden.displayNumber).toBe("XXX");
+    expect(hidden.sequenceNumber).toBeNull();
     await expect(services.documents.moveToTrash(first.id)).rejects.toMatchObject({ code: "DOCUMENT_NOT_TRASHABLE" });
     expect((await services.documents.search(emptySearch())).map((row) => row.id)).toEqual([draft.id]);
     expect((await services.documents.search({ ...emptySearch(), trashed: true })).map((row) => row.id)).toEqual([first.id]);
@@ -200,8 +202,9 @@ describe("document deletion and Trash", () => {
     expect((await services.documents.moveToTrash(cancelled.id)).trashedAt).not.toBeNull();
     expect(await services.documents.search(emptySearch())).toEqual([]);
 
-    const back = await services.documents.restoreFromTrash(first.id);
+    const back = await services.documents.restoreFromTrash(first.id, undefined, { sequence: first.sequenceNumber ?? 1 });
     expect(back.trashedAt).toBeNull();
+    expect(back.displayNumber).toBe(first.displayNumber);
     expect(back.version).toEqual(first.version);
     expect((await services.documents.search(emptySearch())).map((row) => row.id)).toEqual([first.id]);
     expect(await count(db, "SELECT count(*) AS n FROM documents")).toBe(2);
@@ -225,7 +228,7 @@ describe("document deletion and Trash", () => {
 
     await expect(staffServices.documents.moveToTrash(finalized.id)).rejects.toMatchObject({ code: "NOT_AUTHORIZED" });
     await services.documents.moveToTrash(finalized.id);
-    await expect(staffServices.documents.restoreFromTrash(finalized.id)).rejects.toMatchObject({ code: "NOT_AUTHORIZED" });
+    await expect(staffServices.documents.restoreFromTrash(finalized.id, undefined, { sequence: 1 })).rejects.toMatchObject({ code: "NOT_AUTHORIZED" });
 
     expect(Object.keys(TOOL_SCHEMAS).filter((name) => /trash|restore|delete_customer/.test(name))).toEqual([]);
     expect(await copilotSearch()).not.toContain(finalized.id);
@@ -314,12 +317,12 @@ describe("Trash and the files on the PC", () => {
       displayNumber: quote.displayNumber,
       files: ["Customers/folder/QTN_2026-27_001-mr.pdf", "Customers/folder/QTN_2026-27_001.pdf", "generated/QTN_2026-27_001-mr.pdf", "generated/QTN_2026-27_001.pdf"],
     });
-    expect(await count(db, "SELECT count(*) AS n FROM audit_logs")).toBe(audits + 2);
+    expect(await count(db, "SELECT count(*) AS n FROM audit_logs")).toBe(audits + 3);
     expect((await services.documents.get(quote.id)).version).toEqual(quote.version);
 
     // Restore after the files are gone (a fresh service stands in for an application restart).
     const restarted = createServices(db, host.renderer, fixedAccess(owner));
-    const back = await restarted.documents.restoreFromTrash(quote.id, "en");
+    const back = await restarted.documents.restoreFromTrash(quote.id, "en", { sequence: 1 });
     expect(back.trashedAt).toBeNull();
     expect(host.files.get("generated/QTN_2026-27_001.pdf")).toBe(quote.id);
     expect(host.files.get("Customers/folder/QTN_2026-27_001.pdf")).toBe(quote.id);
@@ -353,12 +356,15 @@ describe("Trash and the files on the PC", () => {
     expect(failure.params.files).toBe("could not remove 1 file(s): generated/QTN_2026-27_001.pdf: file in use");
     expect(failure.document?.trashedAt).not.toBeNull();
     expect((await services.documents.get(quote.id)).trashedAt).not.toBeNull();
+    // The number is released only once the files are gone.
+    expect((await services.documents.get(quote.id)).displayNumber).toBe(quote.displayNumber);
     expect(host.files.has("generated/QTN_2026-27_001.pdf")).toBe(true);
     expect(await auditRows(db, "document.files_removed")).toEqual([]);
     expect((await auditRows(db, "document.files_remove_failed")).map((row) => row.entity_id)).toEqual([quote.id]);
 
     await services.documents.removeTrashedFiles(quote.id);
     expect(host.files.size).toBe(0);
+    expect((await services.documents.get(quote.id)).displayNumber).toBe("XXX");
     expect((await auditRows(db, "document.files_removed")).map((row) => row.entity_id)).toEqual([quote.id]);
     const active = await issue();
     await expect(services.documents.removeTrashedFiles(active.id)).rejects.toMatchObject({ code: "DOCUMENT_NOT_TRASHABLE" });
@@ -369,7 +375,7 @@ describe("Trash and the files on the PC", () => {
     const quote = await issue();
     await services.documents.moveToTrash(quote.id);
     const failing = createServices(db, { ...host.renderer, render: () => Promise.reject(new Error("disk full")) }, fixedAccess(owner));
-    const failure = await failing.documents.restoreFromTrash(quote.id, "en").catch((error: unknown) => error);
+    const failure = await failing.documents.restoreFromTrash(quote.id, "en", { sequence: 1 }).catch((error: unknown) => error);
     expect(failure).toBeInstanceOf(TrashFilesError);
     if (!(failure instanceof TrashFilesError)) throw new Error("expected TrashFilesError");
     expect(failure.messageKey).toBe("errors.restorePdfFailed");

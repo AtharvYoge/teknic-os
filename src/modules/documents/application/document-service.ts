@@ -21,8 +21,8 @@ import {
   deleteDraft,
   finalizeDocument,
   moveToTrash,
+  releaseDocumentNumber,
   restoreFromTrash,
-  validateRenumber,
   type RenumberRequest,
 } from "./lifecycle";
 import { numbering, updateNumbering, type NumberingRow, type NumberingUpdate } from "./numbering";
@@ -56,11 +56,12 @@ export interface DocumentService {
   /**
    * Brings the document back; with `pdfLanguage`, writes its PDF and customer-folder copy again
    * from the stored version. A PDF that cannot be written throws `TrashFilesError` after the restore.
-   * With `renumber` the document first takes that sequence number (same type and fiscal year, free
-   * of every other document including those in Trash), atomically with the restore and audited;
-   * a refused number throws `DocumentValidationError` (field `newSequence`) and changes nothing.
+   * The number is required: a document in Trash holds none (it shows "XXX"), so the owner chooses one
+   * that no live document of the same type and fiscal year holds. It is assigned atomically with the
+   * restore and audited; a refused number throws `DocumentValidationError` (field `newSequence`) and
+   * changes nothing.
    */
-  restoreFromTrash(id: string, pdfLanguage?: Language, renumber?: RenumberRequest): Promise<CommercialDocument>;
+  restoreFromTrash(id: string, pdfLanguage: Language | undefined, number: RenumberRequest): Promise<CommercialDocument>;
   /**
    * Retention: removes any PDFs still on disk for a document that has been in Trash. The record stays.
    * Writes one `trash.files_purged` audit row only when something was removed, and
@@ -121,26 +122,21 @@ export function createDocumentService(
     moveToTrash: async (id) => {
       const allowed = await authorize(deps, "document.trash");
       const document = await moveToTrash(allowed, id);
+      // The PDFs are named by the number, so they go first; only then is the number released. A failed
+      // removal leaves the record in Trash with its number until "Remove files again" succeeds.
       await removeDocumentFiles(allowed, renderer, document);
-      return document;
+      return releaseDocumentNumber(allowed, id);
     },
     removeTrashedFiles: async (id) => {
       const allowed = await authorize(deps, "document.trash");
       const document = await db.transaction((tx) => requireDocument(deps.repositoryFor(tx), id), { label: "document.get" });
       if (document.trashedAt === null) throw documentNotTrashable(id, document.status);
       await removeDocumentFiles(allowed, renderer, document);
-      return document;
+      return releaseDocumentNumber(allowed, id);
     },
-    restoreFromTrash: async (id, pdfLanguage, renumber) => {
+    restoreFromTrash: async (id, pdfLanguage, number) => {
       const allowed = await authorize(deps, "document.trash");
-      if (renumber) {
-        // Checked first, so a refused number touches nothing. The PDFs under the old number (if a
-        // removal ever failed) go while the document is still in Trash, which the host requires.
-        await validateRenumber(allowed, id, renumber);
-        const before = await db.transaction((tx) => requireDocument(deps.repositoryFor(tx), id), { label: "document.get" });
-        await removeDocumentFiles(allowed, renderer, before);
-      }
-      const document = await restoreFromTrash(allowed, id, renumber);
+      const document = await restoreFromTrash(allowed, id, number);
       await recreateDocumentFiles(allowed, renderer, document, pdfLanguage);
       return document;
     },
@@ -148,7 +144,9 @@ export function createDocumentService(
       const allowed = await authorize(deps, "document.trash");
       const document = await db.transaction((tx) => requireDocument(deps.repositoryFor(tx), id), { label: "document.get" });
       if (document.trashedAt === null) throw documentNotTrashable(id, document.status);
-      return purgeDocumentFiles(allowed, renderer, document);
+      const removed = await purgeDocumentFiles(allowed, renderer, document);
+      await releaseDocumentNumber(allowed, id);
+      return removed;
     },
     removeCustomerFiles: async (customerId) => removeCustomerFiles(await authorize(deps, "document.trash"), renderer, customerId),
     restoreCustomerFiles: async (customerId) => {

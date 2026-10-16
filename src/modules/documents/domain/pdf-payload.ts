@@ -135,6 +135,7 @@ export function buildPdfPayload(
   if (
     !version.isFinal ||
     document.displayNumber === null ||
+    document.trashedAt !== null ||
     issuer === null ||
     buyer === null ||
     totals === null ||
