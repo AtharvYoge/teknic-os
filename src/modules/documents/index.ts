@@ -1,5 +1,6 @@
 export { createDocumentService } from "./application/document-service";
 export type { DocumentService } from "./application/document-service";
+export type { RenumberRequest } from "./application/lifecycle";
 export type { DocumentClock } from "./application/context";
 export type { DraftPreview } from "./application/drafts";
 export type { NumberingRow, NumberingUpdate } from "./application/numbering";

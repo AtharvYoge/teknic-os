@@ -18,6 +18,7 @@ users; see `ARCHITECTURE.md` §7). Accessed by the application only through `Sql
 | `0012_document_appearance.sql` | logo choice and size, text size, bank-details default and per-draft choice (§6.12) | 12 ✅ |
 | `0013_terms_qr.sql` | terms as a QR code: company default, per-draft choice, captured QR content (§6.12a) | 13 ✅ |
 | `0014_terms_url.sql` | terms page link per document type for the QR (§6.12a) | 14 ✅ |
+| `0015_renumber_on_restore.sql` | one audited, Trash-only exception to the issued-document number lock (§6.12b) | 15 ✅ |
 
 Migrations live in `src-tauri/migrations/` and are applied by the Rust host at startup. `schema_migrations` is created
 by the runner itself.
@@ -263,7 +264,7 @@ Migration 10 keeps every existing row.
 Both trash tables are owner-only on the database connection (`auth/policy.rs`), like the service permissions.
 A customer can be deleted for good only while no document refers to it (the `documents.customer_id` foreign key
 also refuses) and no evidence link names it. Its addresses, contact and aliases cascade; audit rows stay. Issued
-documents are never deleted, so their numbers are never reused.
+documents are never deleted, so their numbers are never reused. The one exception to "a number never changes" is the owner's renumber while restoring a document from Trash (§6.12b); it never frees a number for the counter to hand out again.
 
 Removing a trashed record's PDFs from the PC needs no migration (schema stays 12). The host checks the
 `document_trash` / `customer_trash` row before it removes anything, and the outcome is an audit row:
@@ -323,6 +324,28 @@ database remains the record of every document.
 
 The issuer snapshot gains optional `termsPresentation` (resolved; *Full page* when QR mode has no link), `termsUrl`
 and `termsSha256` (SHA-256 of the version's exact terms). Snapshots without them print the terms page. No existing row changes; backups and restores carry the columns like any other.
+
+### 6.12b Renumber on restore (migration 15)
+
+Migration 15 changes no row and no table. It replaces the trigger `documents_issued_no_update` (§ 6.5) with one that keeps
+every earlier rule and adds a single exception.
+
+| Rule | Notes |
+|---|---|
+| Unchanged | An issued document may only go FINALIZED → CANCELLED. Versions, lines and advances of a finalized version cannot change. An issued document cannot be deleted. `document_sequences_no_decrease` still stops the counter from moving backwards. `UNIQUE(document_type, fiscal_year, sequence_number)` and `UNIQUE(document_type, display_number)` still apply. |
+| The exception | `sequence_number` and `display_number` of a FINALIZED or CANCELLED `documents` row may change, and nothing else on the row, when (1) the document has a `document_trash` row and (2) `audit_logs` already holds a `document.renumbered` row for that document whose `old_value.displayNumber` is the current number, and whose `new_value.displayNumber` and `new_value.sequence` are the new ones. |
+
+The number lives only on the `documents` row. The immutable version, its lines and its issuer and customer snapshots
+contain no document number, so a renumber changes none of them. Relations (`document_relations`) point to documents by id,
+so conversions need no change. The service writes the audit row first, then updates the number, then raises
+`document_sequences.next_sequence` to one past the new number when the new number is at or above it, then removes the
+`document_trash` row, all in one transaction. The webview connection may change these two columns only as owner
+(`auth/policy.rs`, `DOCUMENT_OWNER_COLUMNS`). Audit: `document.renumbered` (`old_value` = old number and sequence;
+`new_value` = new number, sequence, fiscal year, type and the counter value it was raised to; `user_id` and `actor_name`
+= the owner; `occurred_at` = the time) followed by `document.restored`.
+
+Trash clean-up (no migration; `ARCHITECTURE.md` §9.4a) adds the audit actions `trash.customer_purged`,
+`trash.files_purged` and `trash.files_purge_failed`.
 
 ### 6.13 Settings
 

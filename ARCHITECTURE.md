@@ -357,6 +357,33 @@ transaction (`BEGIN IMMEDIATE` serializes writers, including two app instances; 
 `UNIQUE(document_type, fiscal_year, sequence_number)` and `UNIQUE(document_type, display_number)` are the last line
 of defence. A cancelled document keeps its number; numbers are never reused.
 
+**Renumber on restore.** When the owner restores a finalized or cancelled document from Trash, the Trash page asks
+"Would you like to change the document number while restoring?". *No* restores exactly as before. *Yes* takes a positive
+whole number for that document's own type and fiscal year. The number must not be held by any other document of that
+type and year: finalized and cancelled documents hold theirs, and so do documents in Trash (they still occupy the unique
+index), and the message says which case it is. The document's own number counts as no change. The number is formatted
+with the type's current prefix and digits. Nothing else changes: the version, lines and issuer/customer snapshots hold no
+number, so the finalized content is byte-for-byte the same, and conversions link by id.
+
+The change is one transaction (`restoreFromTrash` in `lifecycle.ts`): validate, write the `document.renumbered` audit row
+(old → new, who, when), update the two number columns (the trigger from migration 15 allows this only for a document
+that is in Trash and has that exact audit row), raise `next_sequence` past the new number if the new number is at or
+above it, remove the Trash row, write `document.restored`. Any failure rolls all of it back. Before the transaction the
+host removes PDFs still on disk under the old number (the host requires the Trash row), and after it the PDF and its
+customer-folder copy are written again under the new number from the stored version. Owner only (`document.trash`);
+staff are refused in the service and on the database connection.
+
+*Counter.* The counter never goes down. A new number at or above `next_sequence` raises it to one past that number, so
+the number is never issued again; numbers skipped by such a jump are never issued either. A number below the counter
+leaves the counter alone. Freeing a low number this way does not make the counter hand it out: finalization always takes
+`next_sequence`. Settings can only raise the counter (rule above), so "start again at 1" is not possible once a number
+has been issued in that fiscal year.
+
+*GST caveat.* Rule 46 of the CGST Rules expects tax invoice numbers to be consecutive and unique within a financial year.
+A renumber can leave a gap or put numbers out of date order, and a copy already given to a customer keeps the old number
+and will no longer match. The dialog says so; use it only for test or mistaken documents. The audit log keeps the full
+old → new history.
+
 ### 9.4 Company profile and snapshots (decision 11)
 Typed tables (`companies`, `company_addresses`, `company_bank_accounts`, `company_contacts`,
 `company_document_defaults`) hold the profile **as it is today**. `toIssuerSnapshot()` returns a detached,
@@ -380,6 +407,19 @@ document and no evidence link refers to it. Trash, restore and permanent deletio
 has no Trash or customer-deletion tool. The Trash page (`/trash`) lists both kinds with Restore, and offers
 permanent deletion only for an unused customer.
 
+**Clean-up after 30 days** (`src/app/trash-retention.ts`, started from `App.tsx` for the owner only). Once after the owner
+signs in and then every hour while the app is open, one pass runs using the database clock
+(`strftime('now')`), never the webview clock. It acts only on what has been in Trash for 30 days or more:
+an unused customer (no document, no evidence link) has its folder files removed first and, only if that worked, is deleted
+permanently, with one `trash.customer_purged` audit row; an issued document keeps its record, number, versions and audit
+history, and only leftover TEKNIC OS PDFs are removed by the same safe host command (`trash.files_purged` is written only
+when a file was removed, so repeated passes leave no trace; a failure keeps the record and writes
+`trash.files_purge_failed` once per reason). Issued documents are never deleted from the database. Drafts, historical
+evidence, `originals/`, `documents/`, `backups/`, the audit log and users are never touched. Restoring an item removes its
+Trash row, so a later move to Trash starts a new 30 days. The Trash page shows the days left for an unused customer. There
+is no automatic pre-purge backup (the backup feature needs a destination the user picks); the purge only deletes data that
+the safe checks already allow the owner to delete by hand, and a backup taken earlier restores it.
+
 **Files on the PC.** Moving a document to Trash also removes its PDFs from the active folders, after the
 database change. The Rust host (`src-tauri/src/filesystem/trash_files.rs`, command `document_files_remove`,
 owner only, document must have a `document_trash` row) builds every path itself and removes only TEKNIC OS
@@ -401,7 +441,7 @@ in it. Files the user put there are kept and listed. The folder is found by the 
 the same name is not affected. Restoring the customer (`customer_files_restore`) copies the PDFs of its active
 documents back from `generated/`. Audit actions: `customer.files_removed`, `customer.files_remove_failed`.
 Backups are not changed: a backup taken before the Trash still holds the old `generated/` PDFs, and a restore
-keeps the Trash rows.
+keeps the Trash rows. A backup holds renumbered numbers, the raised counter and the Trash rows exactly as they were, and a restore keeps them and the triggers (tested in `backup/tests.rs`).
 
 ### 9.5 Audit (decision 12)
 `recordAudit(tx, …)` inserts into `audit_logs` inside the same transaction as the business change. Company saves

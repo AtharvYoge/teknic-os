@@ -59,7 +59,9 @@ e-invoicing/IRN integration, accounting ledger export. The architecture must not
 4. **Numbering.** Configurable prefix, padding and reset rule per document type. Numbers are allocated
    atomically; duplicates are impossible.
 5. **Immutability.** A finalized document cannot be edited or deleted. Cancelling it keeps its number. A correction
-   is a new document. An unnumbered draft can be deleted.
+   is a new document. An unnumbered draft can be deleted. The only way an issued number changes is the owner
+   restoring the document from Trash under another free number of the same type and fiscal year (audited, with a
+   warning that GST invoice numbers should stay consecutive).
 6. **Import safety.** Imported originals are never deleted, moved, renamed or overwritten. Source path and SHA-256
    hash are always kept. Low-confidence extracted values are flagged and never treated as authoritative.
 7. **Confirmation only when it matters.** Confirm: delete, finalize, change approved price, change document number,

@@ -794,6 +794,8 @@ export const en = {
       digits: "Use 1 to 6 digits.",
       sequence: "Enter a number of 1 or more.",
       sequenceBackwards: "The next number cannot be lower than the current one.",
+      renumberTaken: "Another document of this type already has this number in this financial year. Choose a different number.",
+      renumberHeldByTrash: "Another document that is in Trash still holds this number. Numbers of documents in Trash stay taken until they are changed. Choose a different number.",
       termsTooLongForQr: "These terms are too long for a QR code. Shorten them or set Terms on this document to Full page; nothing is cut off.",
     },
     pdf: {
@@ -876,7 +878,16 @@ export const en = {
     confirm: "Confirm delete",
     deleted: "{{name}} was deleted permanently.",
     inUse: "Used by {{documents}} document(s) and {{evidence}} historical record(s), so it can only stay in Trash or be restored.",
-    issuedNote: "Issued documents are never deleted, so their numbers are never reused. They can only be restored.",
+    issuedNote: "Issued documents are never deleted, so their numbers are never reused. They can only be restored, and the owner may give one a different number while restoring it.",
+    daysLeft: "Deleted permanently in {{count}} day(s) unless restored",
+    autoCleanNote: "An unused customer in Trash for 30 days is deleted permanently. Issued documents stay; only leftover PDF files are removed.",
+    renumberQuestion: "Would you like to change the document number while restoring?",
+    renumberNo: "No, restore as it is",
+    renumberYes: "Yes, change the number",
+    renumberCurrent: "Current number: {{number}}",
+    renumberLabel: "New number (financial year {{year}})",
+    renumberWarning: "GST invoice numbers should form one continuous series. A different number can leave a gap or put numbers out of order, and any copy already sent with the old number will no longer match. Use this only for test or mistaken documents. The change is recorded in the audit log.",
+    renumberConfirm: "Restore with this number",
   },
 
   crash: {

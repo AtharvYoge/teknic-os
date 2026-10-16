@@ -46,6 +46,7 @@ pub static MIGRATIONS: &[Migration] = &[
     migration!(12, "document_appearance", "0012_document_appearance.sql"),
     migration!(13, "terms_qr", "0013_terms_qr.sql"),
     migration!(14, "terms_url", "0014_terms_url.sql"),
+    migration!(15, "renumber_on_restore", "0015_renumber_on_restore.sql"),
 ];
 
 const CREATE_MIGRATIONS_TABLE: &str = "
@@ -879,8 +880,11 @@ mod tests {
                finalized_at = '2030-04-01T04:30:00.000Z', is_final = 1 WHERE id = '01ARZ3NDEKTSV4RRFFQ69G5FE2';",
         ).unwrap();
 
-        assert_eq!(migrate(&mut connection, MIGRATIONS).unwrap(), vec![13, 14]);
-        assert_eq!(schema_version(&connection).unwrap(), 14);
+        assert_eq!(
+            migrate(&mut connection, MIGRATIONS).unwrap(),
+            vec![13, 14, 15]
+        );
+        assert_eq!(schema_version(&connection).unwrap(), 15);
         let (terms, presentation, qr, total): (String, Option<String>, Option<String>, i64) = connection
             .query_row(
                 "SELECT terms, terms_presentation, terms_qr, grand_total_paise FROM document_versions",
@@ -903,6 +907,111 @@ mod tests {
         assert!(connection
             .execute("UPDATE document_versions SET terms_qr = 'x'", [])
             .is_err());
+        assert!(migrate(&mut connection, MIGRATIONS).unwrap().is_empty());
+    }
+
+    const FINAL_DOC: &str = "01ARZ3NDEKTSV4RRFFQ69G5FE1";
+
+    /// A finalized quotation numbered 1 in 2030-31, and a second one numbered 2.
+    fn two_finalized(database: &crate::database::Database) {
+        let run = |sql: &str| database.execute(sql, &[]).unwrap();
+        run("INSERT INTO customers (id, name, name_normalized) VALUES ('01ARZ3NDEKTSV4RRFFQ69G5FE0', 'Sample Customer', 'sample customer')");
+        for (n, doc, version, line) in [
+            (
+                1,
+                "01ARZ3NDEKTSV4RRFFQ69G5FE1",
+                "01ARZ3NDEKTSV4RRFFQ69G5FE2",
+                "01ARZ3NDEKTSV4RRFFQ69G5FE3",
+            ),
+            (
+                2,
+                "01ARZ3NDEKTSV4RRFFQ69G5FF1",
+                "01ARZ3NDEKTSV4RRFFQ69G5FF2",
+                "01ARZ3NDEKTSV4RRFFQ69G5FF3",
+            ),
+        ] {
+            run(&format!("INSERT INTO documents (id, document_type, customer_id) VALUES ('{doc}', 'QUOTATION', '01ARZ3NDEKTSV4RRFFQ69G5FE0')"));
+            run(&format!("INSERT INTO document_versions (id, document_id, version_no, document_date) VALUES ('{version}', '{doc}', 1, '2030-04-01')"));
+            run(&format!(
+                "UPDATE documents SET current_version_id = '{version}' WHERE id = '{doc}'"
+            ));
+            run(&format!("INSERT INTO document_lines (id, version_id, line_no, product_name, unit_price_paise, quantity_milli, discount_kind, gst_rate_bp,
+                   gross_paise, line_discount_paise, taxable_paise, cgst_paise, sgst_paise, igst_paise, tax_paise, line_total_paise)
+                 VALUES ('{line}', '{version}', 1, 'NC Cutter', 85000000, 1000, 'NONE', 1800,
+                   85000000, 0, 85000000, 0, 0, 15300000, 15300000, 100300000)"));
+            run(&format!("UPDATE document_versions SET issuer_snapshot = '{{}}', customer_snapshot = '{{}}', customer_name = 'Sample Customer',
+                   company_state_code = '27', place_of_supply_state_code = '29', tax_type = 'INTER', subtotal_paise = 85000000,
+                   discount_paise = 0, taxable_paise = 85000000, cgst_paise = 0, sgst_paise = 0, igst_paise = 15300000,
+                   total_tax_paise = 15300000, grand_total_paise = 100300000, total_advance_paise = 0, balance_due_paise = 100300000,
+                   finalized_at = '2030-04-01T04:30:00.000Z', is_final = 1 WHERE id = '{version}'"));
+            run(&format!("UPDATE documents SET status = 'FINALIZED', fiscal_year = '2030-31', sequence_number = {n},
+                   display_number = 'QTN/2030-31/00{n}' WHERE id = '{doc}'"));
+        }
+    }
+
+    #[test]
+    fn a_number_changes_only_for_a_trashed_document_with_a_matching_audit_row() {
+        let (_dir, path) = migrated_database();
+        let database = crate::database::Database::open(&path).unwrap();
+        two_finalized(&database);
+        let run = |sql: &str| database.execute(sql, &[]);
+        let renumber = format!("UPDATE documents SET sequence_number = 7, display_number = 'QTN/2030-31/007' WHERE id = '{FINAL_DOC}'");
+
+        // Not in Trash, no audit row: refused.
+        assert!(run(&renumber).is_err());
+        // In Trash but no audit row: refused.
+        run(&format!("INSERT INTO document_trash (document_id, trashed_at) VALUES ('{FINAL_DOC}', '2030-04-02T00:00:00.000Z')")).unwrap();
+        assert!(run(&renumber).is_err());
+        // An audit row for a different number does not help.
+        run(&format!("INSERT INTO audit_logs (id, user_id, action, entity_type, entity_id, old_value, new_value, summary)
+             VALUES ('01ARZ3NDEKTSV4RRFFQ69G5AA1', NULL, 'document.renumbered', 'document', '{FINAL_DOC}',
+             '{{\"displayNumber\":\"QTN/2030-31/001\"}}', '{{\"displayNumber\":\"QTN/2030-31/008\",\"sequence\":8}}', 'Renumbered')")).unwrap();
+        assert!(run(&renumber).is_err());
+        // The matching audit row, but another column changed with it: refused.
+        run(&format!("INSERT INTO audit_logs (id, user_id, action, entity_type, entity_id, old_value, new_value, summary)
+             VALUES ('01ARZ3NDEKTSV4RRFFQ69G5AA2', NULL, 'document.renumbered', 'document', '{FINAL_DOC}',
+             '{{\"displayNumber\":\"QTN/2030-31/001\"}}', '{{\"displayNumber\":\"QTN/2030-31/007\",\"sequence\":7}}', 'Renumbered')")).unwrap();
+        assert!(run(&format!("UPDATE documents SET sequence_number = 7, display_number = 'QTN/2030-31/007', fiscal_year = '2031-32' WHERE id = '{FINAL_DOC}'")).is_err());
+        assert!(run(&format!("UPDATE documents SET sequence_number = 7, display_number = 'QTN/2030-31/007', customer_id = NULL WHERE id = '{FINAL_DOC}'")).is_err());
+        // Another document's number is protected by the unique index, even with an audit row.
+        assert!(run(&format!("UPDATE documents SET sequence_number = 2, display_number = 'QTN/2030-31/002' WHERE id = '{FINAL_DOC}'")).is_err());
+        // The audited renumber of the trashed document succeeds.
+        run(&renumber).unwrap();
+        // The version and its lines still cannot change, and the other document is untouched.
+        assert!(run("UPDATE document_versions SET notes = 'x'").is_err());
+        assert!(run("UPDATE document_lines SET unit_price_paise = 1").is_err());
+        assert!(run("UPDATE documents SET sequence_number = 9, display_number = 'QTN/2030-31/009' WHERE id = '01ARZ3NDEKTSV4RRFFQ69G5FF1'").is_err());
+        // Out of Trash, the document is frozen again.
+        run(&format!(
+            "DELETE FROM document_trash WHERE document_id = '{FINAL_DOC}'"
+        ))
+        .unwrap();
+        assert!(run(&format!("UPDATE documents SET sequence_number = 1, display_number = 'QTN/2030-31/001' WHERE id = '{FINAL_DOC}'")).is_err());
+        assert!(run(&format!("DELETE FROM documents WHERE id = '{FINAL_DOC}'")).is_err());
+        // The counter still cannot move backwards.
+        run("INSERT INTO document_sequences (document_type, fiscal_year, next_sequence) VALUES ('QUOTATION', '2030-31', 8)").unwrap();
+        assert!(run("UPDATE document_sequences SET next_sequence = 1").is_err());
+    }
+
+    #[test]
+    fn the_renumber_migration_keeps_a_populated_version_14_database_intact() {
+        let (_dir, mut connection) = connection();
+        migrate(&mut connection, &MIGRATIONS[..14]).unwrap();
+        assert_eq!(schema_version(&connection).unwrap(), 14);
+        connection.execute_batch(
+            "INSERT INTO customers (id, name, name_normalized) VALUES ('01ARZ3NDEKTSV4RRFFQ69G5FE0', 'Sample Customer', 'sample customer');
+             INSERT INTO documents (id, document_type, customer_id) VALUES ('01ARZ3NDEKTSV4RRFFQ69G5FE1', 'QUOTATION', '01ARZ3NDEKTSV4RRFFQ69G5FE0');",
+        ).unwrap();
+        assert_eq!(migrate(&mut connection, MIGRATIONS).unwrap(), vec![15]);
+        assert_eq!(schema_version(&connection).unwrap(), 15);
+        let count: i64 = connection
+            .query_row("SELECT count(*) FROM documents", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(count, 1);
+        let triggers: i64 = connection
+            .query_row("SELECT count(*) FROM sqlite_master WHERE type = 'trigger' AND name = 'documents_issued_no_update'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(triggers, 1);
         assert!(migrate(&mut connection, MIGRATIONS).unwrap().is_empty());
     }
 }

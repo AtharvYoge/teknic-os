@@ -1,3 +1,5 @@
+import { z } from "zod";
+import { column, selectRows } from "@/core/database";
 import { AppError, type ErrorMessageKey } from "@/core/errors";
 import type { Language } from "@/i18n";
 import type { CommercialDocument } from "../domain/model";
@@ -61,6 +63,64 @@ export async function removeDocumentFiles(deps: DocumentDeps, renderer: PdfRende
       .catch(() => undefined);
     throw error;
   }
+}
+
+/**
+ * Retention clean-up of a document that has been in Trash: removes whatever PDFs are still on
+ * disk (the host checks the Trash row and only touches TEKNIC OS PDFs of that number). Nothing
+ * to remove means nothing is written, so an hourly run leaves no trace. The record is never touched.
+ */
+export async function purgeDocumentFiles(deps: DocumentDeps, renderer: PdfRenderer, document: CommercialDocument): Promise<string[]> {
+  if (!renderer.removeDocumentFiles) return [];
+  let removed: string[];
+  try {
+    removed = await renderer.removeDocumentFiles(document.id);
+  } catch (cause) {
+    const error = new TrashFilesError("errors.trashFilesFailed", document, cause);
+    const reason = error.params.files ?? "";
+    const known = await deps.db.transaction(
+      (tx) =>
+        selectRows(
+          tx,
+          z.object({ n: column.integer() }),
+          `SELECT count(*) AS n FROM audit_logs WHERE action = 'trash.files_purge_failed' AND entity_id = ?
+             AND json_extract(new_value, '$.reason') = ?`,
+          [document.id, reason],
+        ),
+      { label: "trash.files_purge_known" },
+    );
+    if ((known[0]?.n ?? 0) === 0) {
+      await deps.db
+        .transaction(
+          (tx) =>
+            deps.audit(
+              tx,
+              auditRecord(deps, "trash.files_purge_failed", document.id, "Could not remove the files of a document in Trash", null, {
+                displayNumber: document.displayNumber,
+                reason,
+              }),
+            ),
+          { label: "trash.files_purge_failed" },
+        )
+        .catch(() => undefined);
+    }
+    throw error;
+  }
+  if (removed.length > 0) {
+    await deps.db.transaction(
+      (tx) =>
+        deps.audit(
+          tx,
+          auditRecord(deps, "trash.files_purged", document.id, "Removed leftover files of a document in Trash after 30 days", null, {
+            displayNumber: document.displayNumber,
+            trashedAt: document.trashedAt,
+            files: removed,
+          }),
+        ),
+      { label: "trash.files_purged" },
+    );
+  }
+  return removed;
 }
 
 /** Writes the restored document's PDF again (and its customer-folder copy) from the stored version. */

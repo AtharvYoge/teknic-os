@@ -195,7 +195,7 @@ fn backup_then_destroy_then_restore_then_continue() {
     let report =
         create_backup(&office.paths, &destination, "0.1.0", at(1_700_000_111_042)).unwrap();
     assert_eq!(report.integrity, "ok");
-    assert_eq!(report.schema_version, 14);
+    assert_eq!(report.schema_version, 15);
     assert!(report.file_count >= 2);
     let manifest: Manifest =
         serde_json::from_str(&fs::read_to_string(report.path.join("manifest.json")).unwrap())
@@ -249,7 +249,7 @@ fn backup_then_destroy_then_restore_then_continue() {
     )
     .unwrap();
     assert_eq!(restored.integrity, "ok");
-    assert_eq!(restored.schema_version, 14);
+    assert_eq!(restored.schema_version, 15);
     assert!(restored.migrated_from.is_none());
     assert!(restored.safety_backup.is_some());
 
@@ -562,7 +562,7 @@ fn an_older_backup_is_migrated_after_restore() {
     )
     .unwrap();
     assert_eq!(restored.migrated_from, Some(1));
-    assert_eq!(restored.schema_version, 14);
+    assert_eq!(restored.schema_version, 15);
     let connection = open_connection(&current.database_file).unwrap();
     let companies: i64 = connection
         .query_row("SELECT COUNT(*) FROM companies", [], |row| row.get(0))
@@ -573,7 +573,82 @@ fn an_older_backup_is_migrated_after_restore() {
             row.get(0)
         })
         .unwrap();
-    assert_eq!(version, 14);
+    assert_eq!(version, 15);
+}
+
+#[test]
+fn a_renumbered_trashed_document_and_its_counter_survive_backup_and_restore() {
+    let office = office();
+    seed(&office);
+    let quotation = nid(5);
+    exec(
+        &office.paths,
+        &format!(
+            "INSERT INTO document_trash (document_id, trashed_at) VALUES ('{quotation}', '2026-09-01T00:00:00.000Z');
+             INSERT INTO audit_logs (id, action, entity_type, entity_id, old_value, new_value, summary)
+               VALUES ('{audit}', 'document.renumbered', 'document', '{quotation}',
+                 '{{\"displayNumber\":\"QTN/2026-27/001\"}}',
+                 '{{\"displayNumber\":\"QTN/2026-27/007\",\"sequence\":7}}', 'Renumbered');
+             UPDATE documents SET sequence_number = 7, display_number = 'QTN/2026-27/007' WHERE id = '{quotation}';
+             INSERT INTO document_sequences (document_type, fiscal_year, next_sequence) VALUES ('QUOTATION', '2026-27', 8)
+               ON CONFLICT (document_type, fiscal_year) DO UPDATE SET next_sequence = 8;",
+            audit = nid(30),
+        ),
+    );
+    let destination = office._temp.path().join("usb-drive");
+    let report =
+        create_backup(&office.paths, &destination, "0.1.0", at(1_700_000_111_042)).unwrap();
+    exec(
+        &office.paths,
+        "UPDATE companies SET legal_name = 'Changed Engineering'",
+    );
+
+    let database = Database::open(&office.paths.database_file).unwrap();
+    restore_backup(
+        &database,
+        &office.paths,
+        &report.path,
+        MIGRATIONS,
+        at(1_700_000_222_000),
+        false,
+    )
+    .unwrap();
+    assert_eq!(
+        query_string(
+            &office.paths,
+            &format!("SELECT display_number FROM documents WHERE id = '{quotation}'")
+        ),
+        "QTN/2026-27/007"
+    );
+    assert_eq!(
+        query_string(
+            &office.paths,
+            &format!("SELECT CAST(count(*) AS TEXT) FROM document_trash WHERE document_id = '{quotation}'")
+        ),
+        "1"
+    );
+    assert_eq!(
+        query_string(&office.paths, "SELECT CAST(next_sequence AS TEXT) FROM document_sequences WHERE document_type = 'QUOTATION'"),
+        "8"
+    );
+    assert_eq!(
+        query_string(
+            &office.paths,
+            "SELECT CAST(count(*) AS TEXT) FROM audit_logs WHERE action = 'document.renumbered'"
+        ),
+        "1"
+    );
+    // The restored database still enforces the rules: no unaudited renumber, no counter decrease.
+    let connection = open_connection(&office.paths.database_file).unwrap();
+    assert!(connection
+        .execute(
+            &format!("UPDATE documents SET sequence_number = 9, display_number = 'QTN/2026-27/009' WHERE id = '{quotation}'"),
+            []
+        )
+        .is_err());
+    assert!(connection
+        .execute("UPDATE document_sequences SET next_sequence = 1", [])
+        .is_err());
 }
 
 fn exec_on(paths: &AppPaths, sql: &str) {

@@ -23,7 +23,8 @@ import { AppShell } from "./layout/AppShell";
 import { PLANNED_ITEMS } from "./navigation";
 import { PlannedModulePage } from "./pages/PlannedModulePage";
 import { TrashPage } from "./pages/TrashPage";
-import { SessionProvider } from "./session-context";
+import { SessionProvider, useSession } from "./session-context";
+import { startTrashRetention } from "./trash-retention";
 
 /** Lets existing screen tests open the shell without a Rust session. Production always passes `session`. */
 const SCREEN_TEST_USER: SignedInUser = {
@@ -65,6 +66,17 @@ function HomeRoute() {
   return <DashboardPage />;
 }
 
+/** Owner only: cleans Trash once after sign-in, then hourly while the app stays open. Renders nothing. */
+function TrashRetentionRunner() {
+  const services = useServices();
+  const { user } = useSession();
+  useEffect(
+    () => startTrashRetention(services, { id: user.id, displayName: user.displayName, role: user.role }),
+    [services, user.id, user.displayName, user.role],
+  );
+  return null;
+}
+
 function SignedInApp({ user, onSignedOut }: { user: SignedInUser; onSignedOut: () => void }) {
   function signOut() {
     if (!isTauri()) {
@@ -76,6 +88,7 @@ function SignedInApp({ user, onSignedOut }: { user: SignedInUser; onSignedOut: (
 
   return (
     <SessionProvider value={{ user, signOut }}>
+      <TrashRetentionRunner />
       <HashRouter>
         <Routes>
           <Route element={<AppShell />}>

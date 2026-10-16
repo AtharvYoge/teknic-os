@@ -150,6 +150,7 @@ const convertedRow = z.object({
 });
 
 const nextRow = z.object({ next_sequence: column.integer().min(1) });
+const holderRow = z.object({ id: column.text(), display_number: column.text().nullable(), trashed: column.integer() });
 
 export interface StoredLine {
   id: string;
@@ -231,6 +232,22 @@ export interface DocumentRepository {
   search(filters: DocumentSearch): Promise<DocumentListItem[]>;
   trash(documentId: string, at: string, userId: string | null): Promise<void>;
   restore(documentId: string): Promise<void>;
+  /**
+   * Another document of the same type and fiscal year that already holds this sequence number or
+   * this printed number, whatever its status and whether or not it is in Trash. Null when free.
+   */
+  numberHolder(
+    type: DocumentType,
+    fiscalYear: string,
+    sequence: number,
+    displayNumber: string,
+    exceptDocumentId: string,
+  ): Promise<{ id: string; displayNumber: string | null; trashed: boolean } | null>;
+  /**
+   * Changes only the number of a document in Trash. The database trigger refuses it for any other
+   * document and unless the matching `document.renumbered` audit row is already in this transaction.
+   */
+  renumber(documentId: string, sequence: number, displayNumber: string): Promise<void>;
 }
 
 function badRow(detail: string): AppError {
@@ -776,6 +793,31 @@ export function createDocumentRepository(db: SqlExecutor): DocumentRepository {
 
     async restore(documentId) {
       await db.execute("DELETE FROM document_trash WHERE document_id = ?", [documentId]);
+    },
+
+    async numberHolder(type, fiscalYear, sequence, displayNumber, exceptDocumentId) {
+      const row = await selectOptional(
+        db,
+        holderRow,
+        `SELECT d.id, d.display_number,
+                EXISTS (SELECT 1 FROM document_trash t WHERE t.document_id = d.id) AS trashed
+         FROM documents d
+         WHERE d.document_type = ?1 AND d.id <> ?4
+           AND ((d.fiscal_year = ?2 AND d.sequence_number = ?3) OR d.display_number = ?5)
+         ORDER BY d.id LIMIT 1`,
+        [type, fiscalYear, sequence, exceptDocumentId, displayNumber],
+      );
+      return row ? { id: row.id, displayNumber: row.display_number, trashed: row.trashed === 1 } : null;
+    },
+
+    async renumber(documentId, sequence, displayNumber) {
+      const result = await db.execute(
+        `UPDATE documents SET sequence_number = ?, display_number = ?, updated_at = ${NOW}
+         WHERE id = ? AND status IN ('FINALIZED', 'CANCELLED')
+           AND EXISTS (SELECT 1 FROM document_trash t WHERE t.document_id = documents.id)`,
+        [sequence, displayNumber, documentId],
+      );
+      if (result.changes !== 1) throw badRow(`documents ${documentId} is not an issued document in Trash.`);
     },
   };
 }

@@ -43,6 +43,8 @@ export const DOCUMENT_VALIDATION_CODES = [
   "digits",
   "sequence",
   "sequenceBackwards",
+  "renumberTaken",
+  "renumberHeldByTrash",
   "termsTooLongForQr",
 ] as const;
 
