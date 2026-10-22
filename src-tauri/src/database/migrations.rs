@@ -1160,7 +1160,10 @@ mod tests {
                  INSERT INTO document_trash (document_id, trashed_at) VALUES ('01ARZ3NDEKTSV4RRFFQ69G5FE1', '2030-04-02T00:00:00.000Z');",
             )
             .unwrap();
-        assert_eq!(migrate(&mut connection, MIGRATIONS).unwrap(), vec![16, 17, 18]);
+        assert_eq!(
+            migrate(&mut connection, MIGRATIONS).unwrap(),
+            vec![16, 17, 18]
+        );
         let (seq, shown): (i64, String) = connection
             .query_row("SELECT sequence_number, display_number FROM documents WHERE id = '01ARZ3NDEKTSV4RRFFQ69G5FE1'", [], |r| Ok((r.get(0)?, r.get(1)?)))
             .unwrap();
