@@ -102,6 +102,7 @@ const document: CommercialDocument = {
     termsPresentation: null,
     termsQr: null,
     roundingAdjustmentPaise: 0,
+    spiral: null,
     totals: {
       subtotalPaise: 85_000_000,
       discountPaise: 0,

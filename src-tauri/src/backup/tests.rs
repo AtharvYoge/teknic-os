@@ -195,7 +195,7 @@ fn backup_then_destroy_then_restore_then_continue() {
     let report =
         create_backup(&office.paths, &destination, "0.1.0", at(1_700_000_111_042)).unwrap();
     assert_eq!(report.integrity, "ok");
-    assert_eq!(report.schema_version, 18);
+    assert_eq!(report.schema_version, 19);
     assert!(report.file_count >= 2);
     let manifest: Manifest =
         serde_json::from_str(&fs::read_to_string(report.path.join("manifest.json")).unwrap())
@@ -249,7 +249,7 @@ fn backup_then_destroy_then_restore_then_continue() {
     )
     .unwrap();
     assert_eq!(restored.integrity, "ok");
-    assert_eq!(restored.schema_version, 18);
+    assert_eq!(restored.schema_version, 19);
     assert!(restored.migrated_from.is_none());
     assert!(restored.safety_backup.is_some());
 
@@ -562,7 +562,7 @@ fn an_older_backup_is_migrated_after_restore() {
     )
     .unwrap();
     assert_eq!(restored.migrated_from, Some(1));
-    assert_eq!(restored.schema_version, 18);
+    assert_eq!(restored.schema_version, 19);
     let connection = open_connection(&current.database_file).unwrap();
     let companies: i64 = connection
         .query_row("SELECT COUNT(*) FROM companies", [], |row| row.get(0))
@@ -573,7 +573,7 @@ fn an_older_backup_is_migrated_after_restore() {
             row.get(0)
         })
         .unwrap();
-    assert_eq!(version, 18);
+    assert_eq!(version, 19);
 }
 
 #[test]

@@ -18,6 +18,7 @@ import {
   type NormalizedAdvance,
   type NormalizedLine,
   type RelatedDocument,
+  type SpiralDetails,
 } from "../domain/model";
 import {
   RESERVED_SEQUENCE_START,
@@ -44,6 +45,14 @@ const documentRow = z.object({
   trashed_at: column.text().nullable(),
   created_at: column.timestamp(),
   updated_at: column.timestamp(),
+});
+
+const spiralSchema = z.object({
+  rows: z.array(z.object({ description: z.string(), type: z.string() })),
+  note: z.string().nullable(),
+  kindAttn: z.string().nullable(),
+  discussionDate: z.string().nullable(),
+  basicOnly: z.boolean(),
 });
 
 const versionRow = z.object({
@@ -73,6 +82,7 @@ const versionRow = z.object({
   terms_presentation: z.enum(TERMS_PRESENTATIONS).nullable(),
   terms_qr: column.text().nullable(),
   rounding_adjustment_paise: column.paise(),
+  spiral: column.json(spiralSchema).nullable(),
   subtotal_paise: nullableTotal,
   discount_paise: nullableTotal,
   taxable_paise: nullableTotal,
@@ -137,6 +147,7 @@ const listRow = z.object({
   customer_gstin: column.text().nullable(),
   grand_total_paise: nullableTotal,
   trashed_at: column.text().nullable(),
+  spiral: column.boolean(),
 });
 
 const seriesRow = z.object({
@@ -195,6 +206,7 @@ export interface DraftVersionWrite {
   showBankDetails: boolean | null;
   termsPresentation: TermsPresentation | null;
   roundingAdjustmentPaise: number;
+  spiral: SpiralDetails | null;
   totals: DocumentTotals | null;
 }
 
@@ -360,7 +372,7 @@ function relatedOf(row: z.output<typeof relatedRow>): RelatedDocument {
 const VERSION_COLUMNS = `id, version_no, is_final, document_date, valid_until, due_date, payment_terms, customer_reference,
   customer_reference_date, internal_reference, place_of_supply_state_code, company_state_code, tax_type, customer_name,
   customer_gstin, issuer_snapshot, customer_snapshot, terms, declaration, notes, jurisdiction, issuer_address_kind,
-  show_bank_details, terms_presentation, terms_qr, rounding_adjustment_paise,
+  show_bank_details, terms_presentation, terms_qr, rounding_adjustment_paise, spiral,
   subtotal_paise, discount_paise, taxable_paise, cgst_paise, sgst_paise, igst_paise, total_tax_paise, grand_total_paise,
   total_advance_paise, balance_due_paise, finalized_at`;
 
@@ -399,6 +411,7 @@ function draftParams(write: DraftVersionWrite): (string | number | null)[] {
     write.showBankDetails === null ? null : write.showBankDetails ? 1 : 0,
     write.termsPresentation,
     write.roundingAdjustmentPaise,
+    write.spiral ? JSON.stringify(write.spiral) : null,
     t?.subtotalPaise ?? null,
     t?.discountPaise ?? null,
     t?.taxablePaise ?? null,
@@ -414,7 +427,7 @@ function draftParams(write: DraftVersionWrite): (string | number | null)[] {
 
 const DRAFT_COLUMNS = `document_date, valid_until, due_date, payment_terms, customer_reference, customer_reference_date,
   internal_reference, place_of_supply_state_code, company_state_code, tax_type, customer_name, customer_gstin, terms,
-  declaration, notes, jurisdiction, issuer_address_kind, show_bank_details, terms_presentation, rounding_adjustment_paise, subtotal_paise, discount_paise, taxable_paise, cgst_paise,
+  declaration, notes, jurisdiction, issuer_address_kind, show_bank_details, terms_presentation, rounding_adjustment_paise, spiral, subtotal_paise, discount_paise, taxable_paise, cgst_paise,
   sgst_paise, igst_paise, total_tax_paise, grand_total_paise, total_advance_paise, balance_due_paise`;
 
 const DRAFT_NAMES = DRAFT_COLUMNS.split(",").map((name) => name.trim());
@@ -461,6 +474,7 @@ export function createDocumentRepository(db: SqlExecutor): DocumentRepository {
       termsPresentation: row.terms_presentation,
       termsQr: row.terms_qr,
       roundingAdjustmentPaise: row.rounding_adjustment_paise,
+      spiral: row.spiral,
       totals: totalsOf(row),
       finalizedAt: row.finalized_at,
       lines: lines.map(lineOf),
@@ -762,7 +776,7 @@ export function createDocumentRepository(db: SqlExecutor): DocumentRepository {
         db,
         listRow,
         `SELECT d.id, d.document_type, d.status, d.display_number, v.document_date, v.customer_name, v.customer_gstin,
-                v.grand_total_paise, t.trashed_at
+                v.grand_total_paise, t.trashed_at, v.spiral IS NOT NULL AS spiral
          FROM documents d
          JOIN document_versions v ON v.id = d.current_version_id
          LEFT JOIN document_trash t ON t.document_id = d.id
@@ -776,6 +790,7 @@ export function createDocumentRepository(db: SqlExecutor): DocumentRepository {
            AND (?4 IS NULL OR v.document_date >= ?4)
            AND (?5 IS NULL OR v.document_date <= ?5)
            AND (?7 IS NULL OR d.customer_id = ?7)
+           AND (?8 IS NULL OR (v.spiral IS NOT NULL) = ?8)
          ORDER BY v.document_date DESC, d.created_at DESC, d.id DESC
          LIMIT ${SEARCH_LIMIT}`,
         [
@@ -786,6 +801,7 @@ export function createDocumentRepository(db: SqlExecutor): DocumentRepository {
           filters.dateTo.trim() === "" ? null : filters.dateTo.trim(),
           filters.trashed ? 1 : 0,
           filters.customerId ?? null,
+          filters.spiral === undefined || filters.spiral === null ? null : filters.spiral ? 1 : 0,
         ],
       );
       return rows.map(
@@ -799,6 +815,7 @@ export function createDocumentRepository(db: SqlExecutor): DocumentRepository {
           customerGstin: row.customer_gstin,
           grandTotalPaise: row.grand_total_paise,
           trashedAt: row.trashed_at,
+          spiral: row.spiral,
         }),
       );
     },

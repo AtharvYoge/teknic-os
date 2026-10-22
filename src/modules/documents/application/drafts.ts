@@ -117,6 +117,7 @@ function draftWrite(draft: NormalizedDraft, context: DraftContext, result: Docum
     showBankDetails: draft.showBankDetails,
     termsPresentation: draft.termsPresentation,
     roundingAdjustmentPaise: draft.roundingAdjustmentPaise,
+    spiral: draft.spiral,
     totals: result ? totalsOf(result) : null,
   };
 }

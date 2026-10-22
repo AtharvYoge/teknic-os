@@ -656,3 +656,85 @@ describe("PDF payload", () => {
     await expect(s.documents.pdfPayload(draft.id, "en")).rejects.toMatchObject({ code: "DOCUMENT_NOT_EDITABLE" });
   });
 });
+
+describe("Spiral Machinery layout", () => {
+  const spiral = {
+    rows: [
+      { description: "Main Spiral\nMin. Dia. 75 mm", type: "10 HP x 2 Nos AC Motor" },
+      { description: "  ", type: "" },
+      { description: "Cascade glue tank", type: "304SS x 1.5 thick" },
+    ],
+    note: "Raw material in your scope.",
+    kindAttn: "Mr. Sir",
+    discussionDate: "2030-03-15",
+    basicOnly: true,
+  };
+
+  it("keeps the spec rows with the version, prices the machine as an ordinary line, and seals the layout", async () => {
+    const s = await setup();
+    const input = await draftFor(s, s.interCustomerId, [await cutterLine(s, { productName: "Spiral Machine", unitPrice: "34,00,000" })], { spiral });
+    const draft = await s.documents.createDraft("QUOTATION", input);
+    expect(draft.version.spiral).toEqual({
+      rows: [spiral.rows[0], spiral.rows[2]],
+      note: spiral.note,
+      kindAttn: spiral.kindAttn,
+      discussionDate: spiral.discussionDate,
+      basicOnly: true,
+    });
+    const standard = await s.documents.createDraft("QUOTATION", await draftFor(s, s.interCustomerId, [await cutterLine(s, { unitPrice: "34,00,000" })]));
+    // The same priced line gives the same totals in both layouts: the engine is unchanged.
+    expect(draft.version.totals).toEqual(standard.version.totals);
+    expect(standard.version.spiral).toBeNull();
+
+    const finalized = await s.documents.finalize(draft.id);
+    expect(finalized.version.spiral).toEqual(draft.version.spiral);
+    const payload = await s.documents.pdfPayload(draft.id, "en");
+    expect(payload.spiral).toMatchObject({
+      kindAttn: { value: "Mr. Sir" },
+      rows: [
+        { no: "1.", description: "Main Spiral\nMin. Dia. 75 mm", type: "10 HP x 2 Nos AC Motor" },
+        { no: "2.", description: "Cascade glue tank", type: "304SS x 1.5 thick" },
+      ],
+      basicCost: { label: "Total Basic cost of Spiral Machine" },
+      note: { text: "Raw material in your scope." },
+      basicOnly: true,
+    });
+    expect(payload.spiral?.intro).toContain("Quotation");
+    expect((await s.documents.pdfPayload(standard.id, "en").catch(() => null))?.spiral).toBeUndefined();
+
+    // Only Spiral documents in the Spiral filter, and the list marks them.
+    const listed = await s.documents.search({ ...emptySearch(), spiral: true });
+    expect(listed.map((row) => row.id)).toEqual([draft.id]);
+    expect(listed[0]?.spiral).toBe(true);
+    expect((await s.documents.search({ ...emptySearch(), spiral: false })).map((row) => row.id)).toEqual([standard.id]);
+
+    // A tax invoice always shows GST: "basic cost only" is dropped on conversion.
+    const line = finalized.version.lines[0];
+    if (!line) throw new Error("missing line");
+    const invoice = await s.documents.convert(finalized.id, [{ sourceLineId: line.id, quantityMilli: 1000 }]);
+    expect(invoice.version.spiral?.rows).toHaveLength(2);
+    const pi = await s.documents.finalize(invoice.id);
+    expect((await s.documents.pdfPayload(pi.id, "en")).spiral?.basicOnly).toBe(pi.type === "TAX_INVOICE" ? false : true);
+  });
+
+  it("never prints basic cost only on a tax invoice", async () => {
+    const s = await setup();
+    const base = await s.documents.newDraft("TAX_INVOICE");
+    const draft = await s.documents.createDraft("TAX_INVOICE", {
+      ...base,
+      customerId: s.interCustomerId,
+      lines: [await cutterLine(s)],
+      spiral,
+    });
+    await s.documents.finalize(draft.id);
+    const payload = await s.documents.pdfPayload(draft.id, "en");
+    expect(payload.spiral?.basicOnly).toBe(false);
+    expect(payload.taxSummary.rows.length).toBeGreaterThan(0);
+  });
+
+  it("refuses an invalid discussion date", async () => {
+    const s = await setup();
+    const input = await draftFor(s, s.interCustomerId, [await cutterLine(s)], { spiral: { ...spiral, discussionDate: "15-03-2030" } });
+    await expect(s.documents.createDraft("QUOTATION", input)).rejects.toBeInstanceOf(DocumentValidationError);
+  });
+});

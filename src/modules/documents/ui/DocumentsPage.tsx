@@ -40,7 +40,7 @@ export function DocumentsPage() {
   }, [documents, filters]);
 
   const filtered =
-    filters.query.trim() !== "" || filters.type !== null || filters.status !== null || filters.dateFrom !== "" || filters.dateTo !== "";
+    filters.query.trim() !== "" || filters.type !== null || filters.status !== null || (filters.spiral ?? null) !== null || filters.dateFrom !== "" || filters.dateTo !== "";
 
   return (
     <div className="mx-auto max-w-6xl">
@@ -107,6 +107,21 @@ export function DocumentsPage() {
           </select>
         </label>
         <label className="flex flex-col text-zinc-600">
+          {t("documents.spiral.layout")}
+          <select
+            value={filters.spiral === true ? "SPIRAL" : filters.spiral === false ? "STANDARD" : ""}
+            onChange={(event) => {
+              const value = event.target.value;
+              setFilters((current) => ({ ...current, spiral: value === "SPIRAL" ? true : value === "STANDARD" ? false : null }));
+            }}
+            className="h-8 rounded border border-zinc-300 bg-white px-2"
+          >
+            <option value="">{t("documents.spiral.filterAll")}</option>
+            <option value="SPIRAL">{t("documents.spiral.filterSpiral")}</option>
+            <option value="STANDARD">{t("documents.spiral.filterStandard")}</option>
+          </select>
+        </label>
+        <label className="flex flex-col text-zinc-600">
           {t("documents.filterFrom")}
           <input
             type="date"
@@ -163,6 +178,11 @@ export function DocumentsPage() {
                     <Link to={`/documents/${item.id}`} className="font-medium text-zinc-900 hover:text-brand-700">
                       {item.displayNumber ?? t("documents.draftNumber")}
                     </Link>
+                    {item.spiral && (
+                      <span className="ml-2 rounded bg-amber-100 px-1.5 py-0.5 text-[11px] font-medium text-amber-800">
+                        {t("documents.spiral.badge")}
+                      </span>
+                    )}
                   </td>
                   <td className="px-4 py-2 text-zinc-700">{t(`documents.types.${item.type}`)}</td>
                   <td className="px-4 py-2 text-zinc-700">{item.customerName ?? t("documents.noValue")}</td>

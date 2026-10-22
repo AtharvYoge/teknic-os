@@ -14,7 +14,7 @@ import { createMigratedDatabase } from "@/test/database";
 
 const runtime: RuntimeInfo = {
   appVersion: "0.1.0",
-  schemaVersion: 18,
+  schemaVersion: 19,
   paths: {
     root: "C:\\TeknicOS",
     data: "C:\\TeknicOS\\data",

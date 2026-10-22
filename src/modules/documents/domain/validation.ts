@@ -10,7 +10,11 @@ import {
 import {
   MAX_ADVANCES,
   MAX_LINES,
+  MAX_SPIRAL_ROWS,
   type DocumentDraftInput,
+  type SpiralDetails,
+  type SpiralInput,
+  type SpiralRow,
   type DraftLineInput,
   type NormalizedAdvance,
   type NormalizedDraft,
@@ -167,6 +171,27 @@ function termsChoiceOf(value: string | undefined, fields: FieldError[]): Normali
   return null;
 }
 
+function spiralOf(input: SpiralInput | null | undefined, fields: FieldError[]): SpiralDetails | null {
+  if (!input) return null;
+  const rows: SpiralRow[] = [];
+  input.rows.forEach((row, index) => {
+    const description = row.description.trim();
+    const type = row.type.trim();
+    if (description === "" && type === "") return;
+    if (description.length > 2000) fields.push({ path: `spiral.rows.${String(index)}.description`, code: "tooLong" });
+    if (type.length > 2000) fields.push({ path: `spiral.rows.${String(index)}.type`, code: "tooLong" });
+    rows.push({ description, type });
+  });
+  if (rows.length > MAX_SPIRAL_ROWS) fields.push({ path: "spiral.rows", code: "tooLong" });
+  return {
+    rows,
+    note: optional(input.note, "spiral.note", 8000, fields),
+    kindAttn: optional(input.kindAttn, "spiral.kindAttn", 200, fields),
+    discussionDate: optionalDate(input.discussionDate, "spiral.discussionDate", fields),
+    basicOnly: input.basicOnly,
+  };
+}
+
 export function parseDraftInput(input: DocumentDraftInput): NormalizedDraft {
   const fields: FieldError[] = [];
 
@@ -222,6 +247,7 @@ export function parseDraftInput(input: DocumentDraftInput): NormalizedDraft {
     showBankDetails: bankChoiceOf(input.showBankDetails, fields),
     termsPresentation: termsChoiceOf(input.termsPresentation, fields),
     roundingAdjustmentPaise: roundingAdjustmentPaise ?? 0,
+    spiral: spiralOf(input.spiral, fields),
     lines,
     advances,
   };

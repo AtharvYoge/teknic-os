@@ -2,7 +2,7 @@ import { amountInWords, formatDate, formatMoney, formatPercent, formatQuantity }
 import { summarizeByHsn } from "@/core/money";
 import type { en } from "@/i18n/locales/en";
 import type { Language } from "@/i18n/languages";
-import type { CommercialDocument } from "./model";
+import { basicOnlyAllowed, type CommercialDocument } from "./model";
 import {
   DEFAULT_PRESENTATION,
   documentLayout,
@@ -86,8 +86,27 @@ export interface PdfPayload {
   termsQr: { text: string; above: string; below: string } | null;
   /** Null when the document hides bank details or no account was captured. */
   bank: { title: string; rows: PdfRow[] } | null;
+  /**
+   * Spiral Machinery layout only (absent otherwise): the specification table, the basic cost and
+   * the note. `basicOnly` hides the totals and the tax summary (never on a tax invoice).
+   */
+  spiral?: {
+    kindAttn: PdfRow | null;
+    intro: string;
+    heading: string;
+    columns: { no: string; description: string; type: string };
+    rows: { no: string; description: string; type: string }[];
+    basicCost: PdfRow;
+    note: { label: string; text: string } | null;
+    basicOnly: boolean;
+  };
   signatory: { forCompany: string; name: string | null; designation: string | null; label: string };
   footer: string;
+}
+
+/** "PROFORMA INVOICE" → "Proforma invoice", for use inside a sentence. Scripts without case are unchanged. */
+function sentenceCase(title: string): string {
+  return title.charAt(0) + title.slice(1).toLowerCase();
 }
 
 interface AddressLike {
@@ -297,7 +316,24 @@ export function buildPdfPayload(
   ].filter((section): section is { title: string; text: string } => section.text !== null && section.text !== "");
 
   const bank = showsBankDetails(issuer) ? issuer.bankAccount : null;
+  const spiralLabels = labels.spiral;
+  const spiral: PdfPayload["spiral"] = version.spiral
+    ? {
+        kindAttn: version.spiral.kindAttn ? { label: spiralLabels.kindAttn, value: version.spiral.kindAttn } : null,
+        intro: (version.spiral.discussionDate ? spiralLabels.intro : spiralLabels.introNoDate)
+          .replace("{{title}}", sentenceCase(labels.titles[document.type]))
+          .replace("{{date}}", version.spiral.discussionDate ? date(version.spiral.discussionDate) : ""),
+        heading: spiralLabels.heading,
+        columns: { no: spiralLabels.no, description: spiralLabels.description, type: spiralLabels.type },
+        rows: version.spiral.rows.map((row, index) => ({ no: `${String(index + 1)}.`, description: row.description, type: row.type })),
+        // The stored subtotal of the priced machine line(s); nothing is calculated here.
+        basicCost: { label: spiralLabels.basicCost, value: money(totals.subtotalPaise) },
+        note: version.spiral.note ? { label: spiralLabels.note, text: version.spiral.note } : null,
+        basicOnly: version.spiral.basicOnly && basicOnlyAllowed(document.type),
+      }
+    : undefined;
   return {
+    ...(spiral ? { spiral } : {}),
     language,
     documentId: document.id,
     finalizedAt: version.finalizedAt,

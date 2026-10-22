@@ -1,5 +1,5 @@
 import { formatMoney, formatPercent, formatQuantity } from "@/core/format";
-import type { DocumentDraftInput, DocumentLine, DocumentVersion, DraftLineInput } from "./model";
+import { spiralToInput, type DocumentDraftInput, type DocumentLine, type DocumentVersion, type DraftLineInput } from "./model";
 
 /** Rupee text for an editable price field. Same grouping as the screen displays. */
 export function paiseToInput(paise: number): string {
@@ -56,6 +56,7 @@ export function versionToInput(customerId: string | null, version: DocumentVersi
     showBankDetails: version.showBankDetails === null ? "" : version.showBankDetails ? "SHOW" : "HIDE",
     termsPresentation: version.termsPresentation ?? "",
     roundingAdjustment: signedPaiseToInput(version.roundingAdjustmentPaise),
+    spiral: spiralToInput(version.spiral),
     lines: version.lines.map(lineToInput),
     advances: version.advances.map((advance) => ({
       receivedOn: advance.receivedOn,

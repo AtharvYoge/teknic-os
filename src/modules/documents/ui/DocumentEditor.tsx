@@ -18,6 +18,7 @@ import type { DraftPreview } from "../application/drafts";
 import { DISCOUNT_KINDS, type DiscountKind, type DocumentDraftInput, type DocumentType, type DraftLineInput } from "../domain/model";
 import { DocumentValidationError, type FieldError } from "../domain/validation";
 import type { DocumentNotice } from "./DocumentPage";
+import { SpiralPanel } from "./SpiralPanel";
 import { Field, TotalsTable, controlClass, errorsByPath, linkButtonClass, textareaClass, unitText, validationMessage } from "./shared";
 
 const GENERAL_PATHS = ["issuer", "customer", "lines", "advances", "totals", "product", "placeOfSupply"];
@@ -399,6 +400,8 @@ export function DocumentEditor({
             </Field>
           </div>
         </Panel>
+
+        <SpiralPanel type={type} input={input} patch={patch} errorAt={errorAt} />
 
         <Panel title={t("documents.sections.items")}>
           <input

@@ -1,7 +1,7 @@
 import { businessDateOf } from "@/core/india";
 import { createCompanyRepository } from "@/modules/company";
 import { conversionInvalid } from "../domain/errors";
-import type { CommercialDocument, ConversionSelection, ConvertibleLine, NormalizedDraft, NormalizedLine } from "../domain/model";
+import { basicOnlyAllowed, type CommercialDocument, type ConversionSelection, type ConvertibleLine, type NormalizedDraft, type NormalizedLine } from "../domain/model";
 import { CONVERSION_TARGET } from "../domain/numbering";
 import { DocumentValidationError, type FieldError } from "../domain/validation";
 import { auditRecord, requireDocument, type DocumentDeps } from "./context";
@@ -107,6 +107,8 @@ export async function convertDocument(
         showBankDetails: null,
         termsPresentation: null,
         roundingAdjustmentPaise: 0,
+        // The layout carries over; a tax invoice always shows HSN/SAC and GST.
+        spiral: version.spiral ? { ...version.spiral, basicOnly: version.spiral.basicOnly && basicOnlyAllowed(targetType) } : null,
         lines,
         advances: complete
           ? version.advances.map((advance) => ({

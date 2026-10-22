@@ -798,6 +798,71 @@ mod tests {
         }
     }
 
+    fn spiral_document(base: &str, basic_only: bool) -> String {
+        let mut value: serde_json::Value = serde_json::from_str(base).unwrap();
+        let rows: Vec<serde_json::Value> = (1..=8)
+            .map(|n| {
+                json!({
+                    "no": format!("{n}."),
+                    "description": format!("Synthetic unit {n}\nMin. Dia. 75 mm\nMax. 400 mm"),
+                    "type": format!("10 HP x {n} Nos AC Motor with VFD control panel\nHeavy duty gear box"),
+                })
+            })
+            .collect();
+        value["spiral"] = json!({
+            "kindAttn": { "label": "Kind Attn.:", "value": "Mr. Sir" },
+            "intro": "We have herewith given below our lowest Quotation as per discussion dated 15/06/2026.",
+            "heading": "Only Spiral Machinery Details",
+            "columns": { "no": "Sr. No.", "description": "Description", "type": "Type" },
+            "rows": rows,
+            "basicCost": { "label": "Total Basic cost of Spiral Machine", "value": "₹34,00,000.00" },
+            "note": { "label": "Note:", "text": "Raw material in your scope.\nGoods once sold will not be taken back." },
+            "basicOnly": basic_only,
+        });
+        serde_json::to_string(&value).unwrap()
+    }
+
+    #[test]
+    fn the_spiral_table_renders_inside_the_margins_without_overlap() {
+        for base in [ENGLISH, MARATHI] {
+            for basic_only in [false, true] {
+                let pages = pages_of(&spiral_document(base, basic_only), &[]);
+                let mut texts = Vec::new();
+                for page in &pages {
+                    let mut on_page = Vec::new();
+                    text_boxes(page, Point::zero(), &mut on_page);
+                    for (at, width, _, text) in &on_page {
+                        assert!(at.x >= Abs::mm(12.0), "{text:?} left of the margin");
+                        assert!(
+                            at.x + *width <= Abs::mm(198.0),
+                            "{text:?} past the right margin"
+                        );
+                    }
+                    // No two runs on the same baseline overlap horizontally.
+                    for (i, a) in on_page.iter().enumerate() {
+                        for b in on_page.iter().skip(i + 1) {
+                            if (a.0.y - b.0.y).abs() < Abs::pt(0.5) && a.2 < Abs::pt(72.0) {
+                                let apart = a.0.x + a.1 <= b.0.x + Abs::pt(0.5)
+                                    || b.0.x + b.1 <= a.0.x + Abs::pt(0.5);
+                                assert!(apart, "{:?} overlaps {:?}", a.3, b.3);
+                            }
+                        }
+                    }
+                    texts.extend(on_page.into_iter().map(|t| t.3));
+                }
+                let all = texts.join(" ");
+                assert!(all.contains("Mr. Sir"));
+                assert!(all.contains("34,00,000.00"));
+                assert!(all.contains("Synthetic"));
+                // Basic cost only: no item table rate column and no tax summary.
+                let tax_title = if base == ENGLISH { "summary" } else { "" };
+                if basic_only && !tax_title.is_empty() {
+                    assert!(!all.contains(tax_title), "tax summary printed: {all}");
+                }
+            }
+        }
+    }
+
     fn long_document(base: &str, font_scale: f64) -> String {
         let mut value: serde_json::Value =
             serde_json::from_str(&with_layout(base, font_scale, 18)).unwrap();

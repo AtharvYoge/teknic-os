@@ -47,6 +47,42 @@ export interface DraftLineInput {
   discountValue: string;
 }
 
+/**
+ * Spiral Machinery layout: a specification table (Description | Type, no prices) above the price.
+ * The machine itself is an ordinary priced line, so totals and tax come from the existing engine.
+ */
+export interface SpiralRow {
+  description: string;
+  type: string;
+}
+
+export const MAX_SPIRAL_ROWS = 100;
+/** Product name of the priced line a Spiral document starts with. */
+export const SPIRAL_MACHINE_NAME = "Spiral Machine";
+
+export interface SpiralInput {
+  rows: readonly SpiralRow[];
+  note: string;
+  kindAttn: string;
+  /** "YYYY-MM-DD" or "". */
+  discussionDate: string;
+  /** Quotation and Proforma Invoice only: the PDF shows just the basic cost, without HSN/GST and totals. */
+  basicOnly: boolean;
+}
+
+export interface SpiralDetails {
+  rows: readonly SpiralRow[];
+  note: string | null;
+  kindAttn: string | null;
+  discussionDate: string | null;
+  basicOnly: boolean;
+}
+
+/** A tax invoice always shows HSN/SAC, GST and the tax summary. */
+export function basicOnlyAllowed(type: DocumentType): boolean {
+  return type !== "TAX_INVOICE";
+}
+
 export interface DraftAdvanceInput {
   receivedOn: string;
   amount: string;
@@ -76,6 +112,8 @@ export interface DocumentDraftInput {
   termsPresentation: string;
   /** Explicit round-off in rupees, may be negative. "" is none. */
   roundingAdjustment: string;
+  /** Null: the standard layout. */
+  spiral?: SpiralInput | null;
   lines: readonly DraftLineInput[];
   advances: readonly DraftAdvanceInput[];
 }
@@ -121,6 +159,7 @@ export interface NormalizedDraft {
   /** Null: the company setting at finalization. */
   termsPresentation: TermsPresentation | null;
   roundingAdjustmentPaise: number;
+  spiral: SpiralDetails | null;
   lines: readonly NormalizedLine[];
   advances: readonly NormalizedAdvance[];
 }
@@ -197,6 +236,8 @@ export interface DocumentVersion {
   termsQr: string | null;
   roundingAdjustmentPaise: number;
   totals: DocumentTotals | null;
+  /** Null: the standard layout. Sealed with the version like every other field. */
+  spiral: SpiralDetails | null;
   finalizedAt: string | null;
   lines: readonly DocumentLine[];
   advances: readonly DocumentAdvance[];
@@ -240,6 +281,7 @@ export interface DocumentListItem {
   customerGstin: string | null;
   grandTotalPaise: number | null;
   trashedAt: string | null;
+  spiral: boolean;
 }
 
 export interface DocumentSearch {
@@ -253,6 +295,8 @@ export interface DocumentSearch {
   trashed: boolean;
   /** Only this customer's documents (the customer document register). Null: every customer. */
   customerId?: string | null;
+  /** true: only Spiral Machinery documents; false: only standard ones; null/absent: both. */
+  spiral?: boolean | null;
 }
 
 /** A finalized source line and how much of it is still available to convert. */
@@ -290,7 +334,23 @@ export function emptyDraftInput(documentDate: string): DocumentDraftInput {
     showBankDetails: "",
     termsPresentation: "",
     roundingAdjustment: "",
+    spiral: null,
     lines: [],
     advances: [],
+  };
+}
+
+export function emptySpiralInput(): SpiralInput {
+  return { rows: [{ description: "", type: "" }], note: "", kindAttn: "", discussionDate: "", basicOnly: false };
+}
+
+export function spiralToInput(spiral: SpiralDetails | null): SpiralInput | null {
+  if (!spiral) return null;
+  return {
+    rows: spiral.rows.map((row) => ({ ...row })),
+    note: spiral.note ?? "",
+    kindAttn: spiral.kindAttn ?? "",
+    discussionDate: spiral.discussionDate ?? "",
+    basicOnly: spiral.basicOnly,
   };
 }

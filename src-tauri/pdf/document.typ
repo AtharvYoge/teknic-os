@@ -120,55 +120,78 @@
   ),
 )
 
-#v(4pt)
+// Spiral Machinery layout: a specification table without prices, then the basic cost and the
+// note. The machine is one priced line, shown through the totals and the tax summary below.
+#let spiral = d.at("spiral", default: none)
+// "Show only basic cost" (never on a tax invoice): no totals or tax summary.
+#let full = spiral == none or not spiral.basicOnly
 
-#let c = d.columns
-#table(
-  columns: (auto, 1fr, auto, auto, auto, auto, auto, auto, auto, auto),
-  align: (x, y) => if x >= 3 and x != 4 { right } else { left },
-  table.header(
-    ..(c.no, c.description, c.hsn, c.quantity, c.unit, c.rate, c.discount, c.taxable, c.gst, c.amount)
-      .map(h => text(weight: "bold", h)),
-  ),
-  ..d.lines
-    .map(l => (
-      l.no,
-      [#text(weight: "bold", l.name)#if l.description != "" [ \ #text(size: fs(7.5 * description-scale), fill: muted, l.description)]],
-      l.hsn,
-      l.quantity,
-      l.unit,
-      l.rate,
-      l.discount,
-      l.taxable,
-      l.gst,
-      l.amount,
-    ))
-    .flatten(),
-)
+#if spiral != none [
+  #if spiral.kindAttn != none [#label(spiral.kindAttn.label) #text(weight: "bold", spiral.kindAttn.value) \ ]
+  #if spiral.intro != none [#spiral.intro]
+  #v(2pt)
+  #align(center, text(size: fs(10), weight: "bold", spiral.heading))
+  #table(
+    columns: (auto, 1fr, 1fr),
+    align: left,
+    table.header(..(spiral.columns.no, spiral.columns.description, spiral.columns.type).map(h => text(weight: "bold", h))),
+    ..spiral.rows.map(r => (r.no, r.description, r.type)).flatten(),
+    table.cell(colspan: 3, text(weight: "bold", spiral.basicCost.label + " : " + spiral.basicCost.value)),
+    ..if spiral.note != none { (table.cell(colspan: 3, [#text(weight: "bold", spiral.note.label) \ #spiral.note.text]),) },
+  )
+]
 
-// Full width, so the amounts end on the same right edge as the item table's Amount column.
-#block(breakable: false, width: 100%, align(right, table(
-  columns: (auto, auto),
-  stroke: none,
-  align: (left, right),
-  inset: (x: 4pt, y: 2pt),
-  ..d.totals
-    .map(r => if r.strong { (text(weight: "bold", r.label), text(weight: "bold", r.value)) } else { (r.label, r.value) })
-    .flatten(),
-)))
+#if spiral == none [
+  #let c = d.columns
+  #table(
+    columns: (auto, 1fr, auto, auto, auto, auto, auto, auto, auto, auto),
+    align: (x, y) => if x >= 3 and x != 4 { right } else { left },
+    table.header(
+      ..(c.no, c.description, c.hsn, c.quantity, c.unit, c.rate, c.discount, c.taxable, c.gst, c.amount)
+        .map(h => text(weight: "bold", h)),
+    ),
+    ..d.lines
+      .map(l => (
+        l.no,
+        [#text(weight: "bold", l.name)#if l.description != "" [ \ #text(size: fs(7.5 * description-scale), fill: muted, l.description)]],
+        l.hsn,
+        l.quantity,
+        l.unit,
+        l.rate,
+        l.discount,
+        l.taxable,
+        l.gst,
+        l.amount,
+      ))
+      .flatten(),
+  )
+]
 
-#block(breakable: false)[#label(d.amountInWords.label) \ #text(weight: "bold", d.amountInWords.value)]
-#v(4pt)
+#if full [
+  // Full width, so the amounts end on the same right edge as the item table's Amount column.
+  #block(breakable: false, width: 100%, align(right, table(
+    columns: (auto, auto),
+    stroke: none,
+    align: (left, right),
+    inset: (x: 4pt, y: 2pt),
+    ..d.totals
+      .map(r => if r.strong { (text(weight: "bold", r.label), text(weight: "bold", r.value)) } else { (r.label, r.value) })
+      .flatten(),
+  )))
 
-// The heading stays with the table; a long summary continues on the next page with its header.
-#block(sticky: true, below: 3pt, text(weight: "bold", d.taxSummary.title))
-#table(
-  columns: range(d.taxSummary.headers.len()).map(_ => 1fr),
-  align: (x, y) => if x == 0 { left } else { right },
-  table.header(..d.taxSummary.headers.map(h => text(weight: "bold", h))),
-  ..d.taxSummary.rows.flatten(),
-)
-#block(breakable: false)[#label(d.taxSummary.words.label) \ #d.taxSummary.words.value]
+  #block(breakable: false)[#label(d.amountInWords.label) \ #text(weight: "bold", d.amountInWords.value)]
+  #v(4pt)
+
+  // The heading stays with the table; a long summary continues on the next page with its header.
+  #block(sticky: true, below: 3pt, text(weight: "bold", d.taxSummary.title))
+  #table(
+    columns: range(d.taxSummary.headers.len()).map(_ => 1fr),
+    align: (x, y) => if x == 0 { left } else { right },
+    table.header(..d.taxSummary.headers.map(h => text(weight: "bold", h))),
+    ..d.taxSummary.rows.flatten(),
+  )
+  #block(breakable: false)[#label(d.taxSummary.words.label) \ #d.taxSummary.words.value]
+]
 
 #if d.advances != none [
   #block(sticky: true, below: 3pt, text(weight: "bold", d.advances.title))

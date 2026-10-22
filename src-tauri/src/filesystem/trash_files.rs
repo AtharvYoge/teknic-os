@@ -15,7 +15,7 @@ use serde::Serialize;
 
 use crate::error::{HostError, HostResult};
 use crate::filesystem::customers::{
-    checked_customer_id, export_copy, folder_for_customer, type_folder,
+    checked_customer_id, document_dir, export_copy, folder_for_customer, SPIRAL_FOLDER, SPIRAL_SQL,
 };
 use crate::filesystem::AppPaths;
 
@@ -122,6 +122,7 @@ struct IssuedDocument {
     display_number: String,
     customer_id: Option<String>,
     trashed: bool,
+    spiral: bool,
 }
 
 fn issued_documents(
@@ -131,7 +132,7 @@ fn issued_documents(
 ) -> HostResult<Vec<IssuedDocument>> {
     let sql = format!(
         "SELECT d.id, d.document_type, d.display_number, d.customer_id,
-                EXISTS (SELECT 1 FROM document_trash t WHERE t.document_id = d.id)
+                EXISTS (SELECT 1 FROM document_trash t WHERE t.document_id = d.id), {SPIRAL_SQL}
          FROM documents d WHERE d.display_number IS NOT NULL AND {filter}"
     );
     let mut statement = connection.prepare(&sql)?;
@@ -142,6 +143,7 @@ fn issued_documents(
             display_number: row.get(2)?,
             customer_id: row.get(3)?,
             trashed: row.get(4)?,
+            spiral: row.get(5)?,
         })
     })?;
     Ok(rows.collect::<Result<_, _>>()?)
@@ -195,11 +197,13 @@ pub fn document_files(
         files.extend(matching_files(&paths.generated, &document.display_number)?);
     }
     let shares_folder = others.iter().any(|other| {
-        other.document_type == document.document_type && other.customer_id == document.customer_id
+        other.document_type == document.document_type
+            && other.customer_id == document.customer_id
+            && other.spiral == document.spiral
     });
     if let (Some(customer_id), false) = (&document.customer_id, shares_folder) {
         if let Some(folder) = find_customer_folder(&paths.customers, customer_id)? {
-            let dir = folder.join(type_folder(&document.document_type)?);
+            let dir = document_dir(&folder, &document.document_type, document.spiral)?;
             files.extend(matching_files(&dir, &document.display_number)?);
         }
     }
@@ -295,19 +299,23 @@ pub fn remove_customer_files(
 
     let mut result = CustomerFiles::default();
     let mut owned = Vec::new();
-    for (kind, sub) in TYPE_FOLDERS {
-        let dir = folder.join(sub);
-        for document in documents.iter().filter(|d| d.document_type == kind) {
-            owned.extend(matching_files(&dir, &document.display_number)?);
-        }
+    for document in &documents {
+        let dir = document_dir(&folder, &document.document_type, document.spiral)?;
+        owned.extend(matching_files(&dir, &document.display_number)?);
     }
     result.removed = remove_all(paths, &owned)?;
 
-    for (_, sub) in TYPE_FOLDERS {
-        let dir = folder.join(sub);
-        if is_real_dir(&dir) && fs::read_dir(&dir)?.next().is_none() {
-            fs::remove_dir(&dir)?;
+    for base in [folder.join(SPIRAL_FOLDER), folder.clone()] {
+        for (_, sub) in TYPE_FOLDERS {
+            let dir = base.join(sub);
+            if is_real_dir(&dir) && fs::read_dir(&dir)?.next().is_none() {
+                fs::remove_dir(&dir)?;
+            }
         }
+    }
+    let spiral = folder.join(SPIRAL_FOLDER);
+    if is_real_dir(&spiral) && fs::read_dir(&spiral)?.next().is_none() {
+        fs::remove_dir(&spiral)?;
     }
     let mut leftovers = Vec::new();
     collect_files(&folder, &mut leftovers)?;
@@ -364,7 +372,7 @@ pub fn restore_customer_files(
         if shared {
             continue;
         }
-        let dir = folder.join(type_folder(&document.document_type)?);
+        let dir = document_dir(&folder, &document.document_type, document.spiral)?;
         for stem in stems(&base) {
             let name = format!("{stem}.pdf");
             let source = paths.generated.join(&name);
