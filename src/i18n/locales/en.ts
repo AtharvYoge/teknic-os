@@ -350,7 +350,7 @@ export const en = {
       descriptionScaleHint: "Only the description under each item name, {{min}}% to {{max}}% of the standard size.",
       logoLayout: "Logo area of the document header",
       logoLayoutText: "Company name and address",
-      logoLayoutHint: "Drag a logo to move it; drag its corner to resize. Arrow keys move, + and - resize. Logos stay inside the logo area, left of the company text.",
+      logoLayoutHint: "Drag a logo up or down to move it; drag its corner to resize. Up and down arrow keys move, + and - resize. Logos stay inside the logo area, left of the company text.",
       logoLayoutReset: "Reset to standard layout",
       logoPosition: "{{name}}: {{x}} mm from left, {{y}} mm from top, {{height}} mm high",
       cropEdit: "Edit / crop",

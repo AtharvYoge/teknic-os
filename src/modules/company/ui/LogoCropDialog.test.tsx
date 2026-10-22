@@ -76,12 +76,12 @@ describe("logo crop and layout", () => {
         />
       </I18nextProvider>,
     );
+    // Logos move up and down only.
+    fireEvent.keyDown(screen.getByTestId("logo-en"), { key: "ArrowDown" });
+    expect(onChange).toHaveBeenLastCalledWith("en", { xMm: 0, yMm: 1, heightMm: 18 });
+    onChange.mockClear();
     fireEvent.keyDown(screen.getByTestId("logo-en"), { key: "ArrowRight" });
-    expect(onChange).toHaveBeenLastCalledWith("en", {
-      xMm: 1,
-      yMm: 0,
-      heightMm: 18,
-    });
+    expect(onChange).not.toHaveBeenCalled();
     fireEvent.keyDown(screen.getByTestId("logo-en"), { key: "ArrowUp" });
     expect(onChange).toHaveBeenLastCalledWith("en", {
       xMm: 0,

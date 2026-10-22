@@ -63,12 +63,10 @@ export function LogoLayoutEditor({
   const onPointerMove = (event: PointerEvent<HTMLDivElement>) => {
     const active = drag.current;
     if (!active) return;
-    const dx = (event.clientX - active.startX) / SCALE;
     const dy = (event.clientY - active.startY) / SCALE;
     if (active.mode === "move")
       apply(active.slot, {
         ...active.from,
-        xMm: active.from.xMm + dx,
         yMm: active.from.yMm + dy,
       });
     else
@@ -99,8 +97,6 @@ export function LogoLayoutEditor({
     from: LogoPlacement,
   ) => {
     const moves: Record<string, Partial<LogoPlacement>> = {
-      ArrowLeft: { xMm: from.xMm - 1 },
-      ArrowRight: { xMm: from.xMm + 1 },
       ArrowUp: { yMm: from.yMm - 1 },
       ArrowDown: { yMm: from.yMm + 1 },
       "+": { heightMm: from.heightMm + 1 },
