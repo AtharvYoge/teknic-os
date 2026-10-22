@@ -55,7 +55,7 @@ describe("logo crop and layout", () => {
     });
   });
 
-  it("moves and resizes a logo with the keyboard, clamped to the area, and resets", async () => {
+  it("moves a logo up and down with the keyboard, clamped to the area, and resets", async () => {
     const i18n = await createI18n("en");
     const onChange = vi.fn();
     const onReset = vi.fn();
@@ -88,19 +88,13 @@ describe("logo crop and layout", () => {
       yMm: 0,
       heightMm: 18,
     });
+    // No resizing in the editor: size comes from the crop and the logo height.
+    onChange.mockClear();
     fireEvent.keyDown(screen.getByTestId("logo-mr"), { key: "+" });
-    // 22 + 19 would pass the bottom of the area: the logo moves up to fit.
-    expect(onChange).toHaveBeenLastCalledWith("mr", {
-      xMm: 0,
-      yMm: 21,
-      heightMm: 19,
-    });
-    fireEvent.keyDown(screen.getByTestId("logo-mr"), { key: "-" });
-    expect(onChange).toHaveBeenLastCalledWith("mr", {
-      xMm: 0,
-      yMm: 22,
-      heightMm: 17,
-    });
+    expect(onChange).not.toHaveBeenCalled();
+    expect(screen.queryByText("", { selector: ".cursor-nwse-resize" })).toBeNull();
+    fireEvent.keyDown(screen.getByTestId("logo-mr"), { key: "ArrowDown" });
+    expect(onChange).toHaveBeenLastCalledWith("mr", { xMm: 0, yMm: 22, heightMm: 18 });
     fireEvent.click(
       screen.getByRole("button", { name: "Reset to standard layout" }),
     );

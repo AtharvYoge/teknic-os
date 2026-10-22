@@ -15,6 +15,7 @@ import { MAX_LOGO_BYTES, type CompanyLogo, type LogoMediaType } from "../domain/
 import {
   ADDRESS_KINDS,
   DESCRIPTION_SCALE_PERCENT,
+  INFO_GAP_MM,
   DOCUMENT_TYPES,
   FONT_SCALE_PERCENT,
   LOGO_DISPLAYS,
@@ -768,6 +769,30 @@ export function CompanyPage({ cropper = canvasCropper }: { cropper?: LogoCropper
               </div>
               <p id={`${formId}-font-scale-hint`} className="mt-1 text-zinc-500">
                 {t("company.fields.fontScaleHint", { min: FONT_SCALE_PERCENT.min, max: FONT_SCALE_PERCENT.max })}
+              </p>
+            </Field>
+            <Field id={`${formId}-info-gap`} label={t("company.fields.infoGap")} error={errorAt("infoGapMm")}>
+              <div className="flex items-center gap-3">
+                <input
+                  id={`${formId}-info-gap`}
+                  type="range"
+                  min={INFO_GAP_MM.min}
+                  max={INFO_GAP_MM.max}
+                  step={1}
+                  value={input.infoGapMm}
+                  onChange={(event) => {
+                    patch({ infoGapMm: Number(event.target.value) });
+                  }}
+                  aria-describedby={`${formId}-info-gap-hint`}
+                  aria-valuetext={t("company.fields.infoGapValue", { value: input.infoGapMm })}
+                  className="grow"
+                />
+                <span aria-hidden className="w-14 text-right tabular-nums">
+                  {t("company.fields.infoGapValue", { value: input.infoGapMm })}
+                </span>
+              </div>
+              <p id={`${formId}-info-gap-hint`} className="mt-1 text-zinc-500">
+                {t("company.fields.infoGapHint", { min: INFO_GAP_MM.min, max: INFO_GAP_MM.max })}
               </p>
             </Field>
             <Field id={`${formId}-description-scale`} label={t("company.fields.descriptionScale")} error={errorAt("descriptionScalePercent")}>

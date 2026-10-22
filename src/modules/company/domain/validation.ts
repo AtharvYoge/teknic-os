@@ -16,7 +16,7 @@ import {
   type GstStateCode,
 } from "@/core/india";
 import { inspectLogo } from "./logo";
-import { DESCRIPTION_SCALE_PERCENT, DOCUMENT_TYPES, FONT_SCALE_PERCENT, LOGO_AREA_MM, logoCropSchema, logoPlacementSchema, LOGO_DISPLAYS, LOGO_HEIGHT_MM, TERMS_PRESENTATIONS, type AddressInput, type BankInput, type CompanyInput, type NormalizedCompany, type PostalAddress, type SharedDocumentText, type TermsByType } from "./model";
+import { DESCRIPTION_SCALE_PERCENT, INFO_GAP_MM, DOCUMENT_TYPES, FONT_SCALE_PERCENT, LOGO_AREA_MM, logoCropSchema, logoPlacementSchema, LOGO_DISPLAYS, LOGO_HEIGHT_MM, TERMS_PRESENTATIONS, type AddressInput, type BankInput, type CompanyInput, type NormalizedCompany, type PostalAddress, type SharedDocumentText, type TermsByType } from "./model";
 
 export const COMPANY_VALIDATION_CODES = [
   "required",
@@ -177,6 +177,7 @@ export function parseCompanyInput(input: CompanyInput): NormalizedCompany {
   const logoHeightMm = whole(input.logoHeightMm, LOGO_HEIGHT_MM, "logoHeightMm");
   const fontScalePercent = whole(input.fontScalePercent, FONT_SCALE_PERCENT, "fontScalePercent");
   const descriptionScalePercent = whole(input.descriptionScalePercent, DESCRIPTION_SCALE_PERCENT, "descriptionScalePercent");
+  const infoGapMm = whole(input.infoGapMm, INFO_GAP_MM, "infoGapMm");
   // A placement must keep the whole logo height inside the logo area.
   const placementOf = (value: NormalizedCompany["logoPlacementEn"] | undefined, path: string): NormalizedCompany["logoPlacementEn"] => {
     if (!value) return null;
@@ -248,6 +249,7 @@ export function parseCompanyInput(input: CompanyInput): NormalizedCompany {
     logoPlacementEn,
     logoPlacementMr,
     descriptionScalePercent,
+    infoGapMm,
     logoSource,
     logoMrSource,
     logoCrop,

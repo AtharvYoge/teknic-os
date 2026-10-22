@@ -59,21 +59,28 @@
     (path: path, x: x, y: calc.min(y, logo-area-height - h), h: h)
   })
   let bottom = calc.max(..spots.map(s => s.y + s.h))
-  box(width: logo-box-width, height: calc.min(bottom, logo-area-height), {
-    for s in spots {
-      context {
-        let natural = measure(image(s.path, height: s.h))
-        let w = calc.min(natural.width, logo-box-width)
-        let x = calc.max(0mm, calc.min(s.x, logo-box-width - w))
-        place(top + left, dx: x, dy: s.y, if natural.width > logo-box-width { image(s.path, width: w) } else { image(s.path, height: s.h) })
+  // The area is only as wide as the logos need, so the company information starts right after them.
+  context {
+    let drawn = spots.map(s => {
+      let natural = measure(image(s.path, height: s.h))
+      let w = calc.min(natural.width, logo-box-width)
+      (..s, w: w, x: calc.max(0mm, calc.min(s.x, logo-box-width - w)), wide: natural.width > logo-box-width)
+    })
+    let right = calc.max(..drawn.map(s => s.x + s.w))
+    box(width: right, height: calc.min(bottom, logo-area-height), {
+      for s in drawn {
+        place(top + left, dx: s.x, dy: s.y, if s.wide { image(s.path, width: s.w) } else { image(s.path, height: s.h) })
       }
-    }
-  })
+    })
+  }
 }
+
+// Gap between the logos and the company information. Documents captured before the setting keep 10pt.
+#let info-gap = if "infoGapMm" in layout { layout.infoGapMm * 1mm } else { 10pt }
 
 #grid(
   columns: (auto, 1fr, auto),
-  column-gutter: 10pt,
+  column-gutter: (info-gap, 10pt),
   align: (left + top, left + top, right + top),
   logo-cell,
   [

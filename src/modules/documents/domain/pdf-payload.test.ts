@@ -153,7 +153,9 @@ const document: CommercialDocument = {
 describe("PDF payload", () => {
   it("has the shape the Typst template and its Rust fixtures expect", () => {
     const labels = resources.en.translation;
-    const payload = buildPdfPayload(document, "en", labels.documents.pdf, labels.products.units, (code) => code);
+    // A current snapshot carries every layout value the template reads.
+    const current = withIssuer({ infoGapMm: 4 });
+    const payload = buildPdfPayload(current, "en", labels.documents.pdf, labels.products.units, (code) => code);
     expect(shape(payload)).toEqual(shape(english));
     expect(shape(payload)).toEqual(shape(marathi));
   });
@@ -238,6 +240,9 @@ describe("PDF payload", () => {
     expect(build(mrOnly).layout.logoPlacements).toEqual([mr]);
     // Older snapshots have none: the stacked layout applies.
     const older = withIssuer({ logo: EN_LOGO, logoMr: MR_LOGO, logoDisplay: "BOTH" });
+    // The gap goes along when captured; older snapshots leave it out and keep their header.
+    expect(build(withIssuer({ infoGapMm: 6 })).layout.infoGapMm).toBe(6);
+    expect("infoGapMm" in build(older).layout).toBe(false);
     expect(build(older).layout.logoPlacements).toEqual([null, null]);
     expect(build(both).totals).toEqual(build(document).totals);
   });

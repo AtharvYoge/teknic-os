@@ -53,6 +53,7 @@ function profile(over: Partial<CompanyProfile> = {}): CompanyProfile {
     logoPlacementEn: null,
     logoPlacementMr: null,
     descriptionScalePercent: 100,
+    infoGapMm: 4,
     logoSource: null,
     logoMrSource: null,
     logoCrop: null,

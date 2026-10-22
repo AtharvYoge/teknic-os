@@ -1,6 +1,6 @@
 {
   "language": "en",
-  "layout": { "fontScale": 1, "logoHeightMm": 18, "descriptionScale": 1, "logoPlacements": [] },
+  "layout": { "fontScale": 1, "logoHeightMm": 18, "descriptionScale": 1, "infoGapMm": 4, "logoPlacements": [] },
   "documentId": "01ARZ3NDEKTSV4RRFFQ69G5FD0",
   "finalizedAt": "2030-04-01T04:30:00.000Z",
   "title": "PROFORMA INVOICE",

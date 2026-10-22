@@ -45,6 +45,8 @@ export const LOGO_HEIGHT_MM = { min: 10, default: 18, max: 30 } as const;
 export const FONT_SCALE_PERCENT = { min: 85, default: 100, max: 125 } as const;
 /** Item description text size, percent of the standard size. Limits match the database CHECK. */
 export const DESCRIPTION_SCALE_PERCENT = { min: 70, default: 100, max: 130 } as const;
+/** Gap between the logos and the company information in the header, in mm. */
+export const INFO_GAP_MM = { min: 0, default: 4, max: 40 } as const;
 /** The header area logos may be placed in (mm). Placements are clamped to it. */
 export const LOGO_AREA_MM = { width: 70, height: 40 } as const;
 
@@ -126,6 +128,7 @@ export interface CompanyInput {
   logoPlacementEn: LogoPlacement | null;
   logoPlacementMr: LogoPlacement | null;
   descriptionScalePercent: number;
+  infoGapMm: number;
   /** The uploaded original of the logo, kept for re-cropping. Null: the logo itself is the original. */
   logoSource: CompanyLogo | null;
   logoMrSource: CompanyLogo | null;
@@ -202,6 +205,7 @@ export interface CompanyProfile {
   logoPlacementEn: LogoPlacement | null;
   logoPlacementMr: LogoPlacement | null;
   descriptionScalePercent: number;
+  infoGapMm: number;
   /** The uploaded original of the logo, kept for re-cropping. Null: the logo itself is the original. */
   logoSource: CompanyLogo | null;
   logoMrSource: CompanyLogo | null;
@@ -282,6 +286,7 @@ export const issuerSnapshotSchema = z.object({
   logoPlacementMr: logoPlacementSchema.nullable().optional(),
   /** Absent on older snapshots: 100. */
   descriptionScalePercent: z.int().min(DESCRIPTION_SCALE_PERCENT.min).max(DESCRIPTION_SCALE_PERCENT.max).optional(),
+  infoGapMm: z.int().min(INFO_GAP_MM.min).max(INFO_GAP_MM.max).optional(),
   /** The resolved choice for this document. Absent on older snapshots: shown when there is an account. */
   showBankDetails: z.boolean().optional(),
   /** The resolved choice for this document. Absent on older snapshots: the terms page. */
@@ -342,6 +347,7 @@ export function emptyCompanyInput(): CompanyInput {
     logoPlacementEn: null,
     logoPlacementMr: null,
     descriptionScalePercent: DESCRIPTION_SCALE_PERCENT.default,
+    infoGapMm: INFO_GAP_MM.default,
     logoSource: null,
     logoMrSource: null,
     logoCrop: null,
@@ -397,6 +403,7 @@ export function profileToInput(profile: CompanyProfile): CompanyInput {
     logoPlacementEn: profile.logoPlacementEn ? { ...profile.logoPlacementEn } : null,
     logoPlacementMr: profile.logoPlacementMr ? { ...profile.logoPlacementMr } : null,
     descriptionScalePercent: profile.descriptionScalePercent,
+    infoGapMm: profile.infoGapMm,
     logoSource: profile.logoSource,
     logoMrSource: profile.logoMrSource,
     logoCrop: profile.logoCrop ? { ...profile.logoCrop } : null,
@@ -490,6 +497,7 @@ export function toIssuerSnapshot(
     logoPlacementEn: profile.logoPlacementEn ? { ...profile.logoPlacementEn } : null,
     logoPlacementMr: profile.logoPlacementMr ? { ...profile.logoPlacementMr } : null,
     descriptionScalePercent: profile.descriptionScalePercent,
+    infoGapMm: profile.infoGapMm,
     showBankDetails: showBankDetails ?? profile.showBankDetails,
     termsPresentation: termsPresentation ?? profile.termsPresentation,
     phone: profile.phone,
@@ -526,6 +534,7 @@ export interface CompanyAuditValue {
   logoPlacementEn: LogoPlacement | null;
   logoPlacementMr: LogoPlacement | null;
   descriptionScalePercent: number;
+  infoGapMm: number;
   showBankDetails: boolean;
   termsPresentation: TermsPresentation;
   registeredAddress: PostalAddress | null;
@@ -565,6 +574,7 @@ export function companyAuditValue(profile: CompanyProfile): CompanyAuditValue {
     logoPlacementEn: profile.logoPlacementEn ? { ...profile.logoPlacementEn } : null,
     logoPlacementMr: profile.logoPlacementMr ? { ...profile.logoPlacementMr } : null,
     descriptionScalePercent: profile.descriptionScalePercent,
+    infoGapMm: profile.infoGapMm,
     showBankDetails: profile.showBankDetails,
     termsPresentation: profile.termsPresentation,
     registeredAddress: profile.registeredAddress ? { ...profile.registeredAddress } : null,
@@ -601,6 +611,7 @@ export interface NormalizedCompany {
   logoPlacementEn: LogoPlacement | null;
   logoPlacementMr: LogoPlacement | null;
   descriptionScalePercent: number;
+  infoGapMm: number;
   /** The uploaded original of the logo, kept for re-cropping. Null: the logo itself is the original. */
   logoSource: CompanyLogo | null;
   logoMrSource: CompanyLogo | null;

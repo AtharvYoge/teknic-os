@@ -45,7 +45,7 @@ export interface PdfPayload {
    * Text scale (1 = the original 8.5 pt body), logo height in mm, description text scale and, per
    * printed logo, its placement in the logo area (null: stacked), from the finalized snapshot.
    */
-  layout: { fontScale: number; logoHeightMm: number; descriptionScale: number; logoPlacements: ({ xMm: number; yMm: number; heightMm: number } | null)[] };
+  layout: { fontScale: number; logoHeightMm: number; descriptionScale: number; infoGapMm?: number; logoPlacements: ({ xMm: number; yMm: number; heightMm: number } | null)[] };
   issuer: { name: string; tradeName: string | null; legalName: string | null; tagline: string | null; lines: string[]; hasLogo: boolean };
   billTo: { heading: string; name: string; lines: string[] };
   shipTo: { heading: string; name: string; lines: string[] };

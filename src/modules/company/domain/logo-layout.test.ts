@@ -68,12 +68,15 @@ describe("logo layout", () => {
       logoSource: LOGO,
       logoCrop: { left: 10, top: 0, right: 5, bottom: 0 },
       descriptionScalePercent: 130,
+      infoGapMm: 12,
     });
     expect(parsed.logoPlacementEn).toEqual({ xMm: 10, yMm: 0, heightMm: 18 });
     expect(parsed.logoPlacementMr).toEqual({ xMm: 0, yMm: 22, heightMm: 18 });
     expect(parsed.logoSource).toEqual(LOGO);
     expect(parsed.logoCrop).toEqual({ left: 10, top: 0, right: 5, bottom: 0 });
     expect(parsed.descriptionScalePercent).toBe(130);
+    expect(parsed.infoGapMm).toBe(12);
+    expect(parseCompanyInput(base).infoGapMm).toBe(4);
     expect(parseCompanyInput(base).logoPlacementEn).toBeNull();
     expect(parseCompanyInput(base).descriptionScalePercent).toBe(100);
     for (const bad of [
@@ -85,6 +88,8 @@ describe("logo layout", () => {
       },
       { descriptionScalePercent: 69 },
       { descriptionScalePercent: 131 },
+      { infoGapMm: -1 },
+      { infoGapMm: 41 },
     ]) {
       expect(() => parseCompanyInput({ ...base, ...bad })).toThrow(
         CompanyValidationError,

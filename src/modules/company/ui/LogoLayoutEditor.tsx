@@ -22,7 +22,6 @@ export interface LayoutLogo {
 
 interface Drag {
   slot: "en" | "mr";
-  mode: "move" | "resize";
   startX: number;
   startY: number;
   from: LogoPlacement;
@@ -30,7 +29,7 @@ interface Drag {
 
 /**
  * The logo area of the document header (70 x 40 mm), drawn to scale. Each logo can be dragged to a
- * new position, resized from its corner handle, or moved with the arrow keys (+ and - resize).
+ * new position, or moved with the up and down arrow keys. Size comes from the crop and the logo height.
  * Everything is clamped to the area, which the PDF keeps left of the company name and address.
  */
 export function LogoLayoutEditor({
@@ -64,28 +63,17 @@ export function LogoLayoutEditor({
     const active = drag.current;
     if (!active) return;
     const dy = (event.clientY - active.startY) / SCALE;
-    if (active.mode === "move")
-      apply(active.slot, {
-        ...active.from,
-        yMm: active.from.yMm + dy,
-      });
-    else
-      apply(active.slot, {
-        ...active.from,
-        heightMm: active.from.heightMm + dy,
-      });
+    apply(active.slot, { ...active.from, yMm: active.from.yMm + dy });
   };
   const start = (
     event: PointerEvent<HTMLElement>,
     slot: "en" | "mr",
-    mode: Drag["mode"],
     from: LogoPlacement,
   ) => {
     event.preventDefault();
     event.stopPropagation();
     drag.current = {
       slot,
-      mode,
       startX: event.clientX,
       startY: event.clientY,
       from,
@@ -99,9 +87,6 @@ export function LogoLayoutEditor({
     const moves: Record<string, Partial<LogoPlacement>> = {
       ArrowUp: { yMm: from.yMm - 1 },
       ArrowDown: { yMm: from.yMm + 1 },
-      "+": { heightMm: from.heightMm + 1 },
-      "=": { heightMm: from.heightMm + 1 },
-      "-": { heightMm: from.heightMm - 1 },
     };
     const move = moves[event.key];
     if (!move) return;
@@ -149,7 +134,7 @@ export function LogoLayoutEditor({
                 })}
                 data-testid={`logo-${item.slot}`}
                 onPointerDown={(event) => {
-                  start(event, item.slot, "move", at);
+                  start(event, item.slot, at);
                 }}
                 onKeyDown={(event) => {
                   onKey(event, item.slot, at);
@@ -174,13 +159,6 @@ export function LogoLayoutEditor({
                   }}
                   className="h-full w-auto select-none"
                   style={{ maxWidth: LOGO_AREA_MM.width * SCALE }}
-                />
-                <span
-                  aria-hidden
-                  onPointerDown={(event) => {
-                    start(event, item.slot, "resize", at);
-                  }}
-                  className="absolute -right-1 -bottom-1 h-3 w-3 cursor-nwse-resize rounded-sm border border-white bg-brand-600"
                 />
               </div>
             );

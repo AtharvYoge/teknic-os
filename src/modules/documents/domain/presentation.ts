@@ -115,11 +115,13 @@ export function logoPlacements(issuer: IssuerSnapshot, language: Language, prese
 }
 
 /** Text scale and logo height captured with the document; older snapshots keep the original sizes. */
-export function documentLayout(issuer: IssuerSnapshot): { fontScale: number; logoHeightMm: number; descriptionScale: number } {
+export function documentLayout(issuer: IssuerSnapshot): { fontScale: number; logoHeightMm: number; descriptionScale: number; infoGapMm?: number } {
   return {
     fontScale: (issuer.fontScalePercent ?? FONT_SCALE_PERCENT.default) / 100,
     logoHeightMm: issuer.logoHeightMm ?? LOGO_HEIGHT_MM.default,
     descriptionScale: (issuer.descriptionScalePercent ?? DESCRIPTION_SCALE_PERCENT.default) / 100,
+    // Older snapshots have no gap: the template keeps their original header.
+    ...(issuer.infoGapMm === undefined ? {} : { infoGapMm: issuer.infoGapMm }),
   };
 }
 
