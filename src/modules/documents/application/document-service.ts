@@ -27,6 +27,7 @@ import {
 } from "./lifecycle";
 import { numbering, updateNumbering, type NumberingRow, type NumberingUpdate } from "./numbering";
 import { AppError } from "@/core/errors";
+import { previewDraftPdf, type DraftPdfPreview } from "./draft-preview";
 import { generatePdf, pdfPayload, unavailableRenderer, type CustomerFiles, type PdfRenderer, type RenderedPdf } from "./pdf";
 import { purgeDocumentFiles, recreateDocumentFiles, removeCustomerFiles, removeDocumentFiles, restoreCustomerFiles } from "./trash-files";
 
@@ -80,6 +81,14 @@ export interface DocumentService {
   /** Renders the PDF and copies it into the linked customer's folder for its document type. */
   generatePdf(id: string, language: Language): Promise<RenderedPdf>;
   openPdf(path: string): Promise<void>;
+  /**
+   * Draft preview: lays the draft out exactly as Finalize would, watermarked, into a temp folder.
+   * Consumes no number, changes no status, writes no audit row and no file under generated/ or a
+   * customer folder.
+   */
+  previewPdf(id: string, language: Language): Promise<DraftPdfPreview>;
+  /** Removes every preview file (viewer closed). */
+  clearPreviews(): Promise<void>;
   /** Creates the customer's document folder. Null outside the desktop app. */
   provisionCustomerFolder(customerId: string): Promise<string | null>;
   openCustomerFolder(customerId: string): Promise<void>;
@@ -160,6 +169,10 @@ export function createDocumentService(
     pdfPayload: (id, language) => pdfPayload(deps, id, language),
     generatePdf: (id, language) => generatePdf(deps, renderer, id, language),
     openPdf: (path) => renderer.open(path),
+    previewPdf: async (id, language) => previewDraftPdf(await authorize(deps, "document.draft"), renderer, id, language),
+    clearPreviews: async () => {
+      await renderer.clearPreviews?.();
+    },
     provisionCustomerFolder: async (customerId) => (renderer.provisionCustomerFolder ? renderer.provisionCustomerFolder(customerId) : null),
     openCustomerFolder: async (customerId) => {
       if (!renderer.openCustomerFolder) {

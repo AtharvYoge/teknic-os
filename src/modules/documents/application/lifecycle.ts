@@ -44,106 +44,110 @@ export async function assertWithinSource(
  * → audit, all in one transaction. Nothing slow happens here: no PDF, no files, no network.
  */
 export async function finalizeDocument(deps: DocumentDeps, id: string): Promise<CommercialDocument> {
-  return deps.db.transaction(
-    async (tx) => {
-      const repository = deps.repositoryFor(tx);
-      const document = await requireDocument(repository, id);
-      if (document.status !== "DRAFT") throw documentNotEditable(id, document.status);
-      const version = document.version;
+  return deps.db.transaction((tx) => finalizeWithin(deps, tx, id), { label: "document.finalize" });
+}
 
-      const fields: FieldError[] = [];
-      const company = await createCompanyRepository(tx).loadCurrent();
-      if (!company) fields.push({ path: "issuer", code: "issuerRequired" });
-      else if (company.stateCode === null) fields.push({ path: "issuer", code: "issuerState" });
-      if (company && document.type === "TAX_INVOICE" && company.gstin === null) fields.push({ path: "issuer", code: "issuerGstin" });
+/**
+ * The finalize steps on an open transaction. Draft preview runs exactly these steps and then
+ * rolls the transaction back, so a preview is laid out from the same snapshots, totals and next
+ * number a real finalize would produce, while nothing (number, status, audit) is kept.
+ */
+export async function finalizeWithin(deps: DocumentDeps, tx: SqlExecutor, id: string): Promise<CommercialDocument> {
+  const repository = deps.repositoryFor(tx);
+  const document = await requireDocument(repository, id);
+  if (document.status !== "DRAFT") throw documentNotEditable(id, document.status);
+  const version = document.version;
 
-      const customer = document.customerId ? await createCustomerRepository(tx).load(document.customerId) : null;
-      if (!customer) fields.push({ path: "customer", code: "customerRequired" });
-      else if (customer.stateCode === null && version.placeOfSupplyStateCode === null) {
-        fields.push({ path: "customer", code: "customerState" });
-      }
-      if (version.lines.length === 0) fields.push({ path: "lines", code: "noLines" });
-      await assertWithinSource(repository, document, fields);
-      if (fields.length > 0 || !company || !customer) throw new DocumentValidationError(fields);
+  const fields: FieldError[] = [];
+  const company = await createCompanyRepository(tx).loadCurrent();
+  if (!company) fields.push({ path: "issuer", code: "issuerRequired" });
+  else if (company.stateCode === null) fields.push({ path: "issuer", code: "issuerState" });
+  if (company && document.type === "TAX_INVOICE" && company.gstin === null) fields.push({ path: "issuer", code: "issuerGstin" });
 
-      const taxContext = resolveDocumentTaxContext(company.stateCode, version.placeOfSupplyStateCode, customer.stateCode);
-      if (!taxContext) throw new DocumentValidationError([{ path: "placeOfSupply", code: "placeOfSupply" }]);
-      const result = calculateDraft(
-        { lines: version.lines, advances: version.advances, roundingAdjustmentPaise: version.roundingAdjustmentPaise },
-        taxContext,
-      );
+  const customer = document.customerId ? await createCustomerRepository(tx).load(document.customerId) : null;
+  if (!customer) fields.push({ path: "customer", code: "customerRequired" });
+  else if (customer.stateCode === null && version.placeOfSupplyStateCode === null) {
+    fields.push({ path: "customer", code: "customerState" });
+  }
+  if (version.lines.length === 0) fields.push({ path: "lines", code: "noLines" });
+  await assertWithinSource(repository, document, fields);
+  if (fields.length > 0 || !company || !customer) throw new DocumentValidationError(fields);
 
-      const finalizedAt = deps.clock.now();
-      const captured = toIssuerSnapshot(
-        company,
-        finalizedAt,
-        version.issuerAddressKind,
-        document.type,
-        version.showBankDetails,
-        version.termsPresentation,
-      );
-      // QR mode prints the type's terms link, captured now with the exact terms text and its hash.
-      // Without a usable link (or without terms) the document prints the full terms page instead.
-      const hasTerms = Boolean(version.terms?.trim());
-      const link = captured.termsUrl ?? null;
-      const qrLink = captured.termsPresentation === "QR" && hasTerms && link !== null && isTermsUrl(link) ? link : null;
-      const issuer = {
-        ...captured,
-        termsPresentation: captured.termsPresentation === "QR" && qrLink === null ? ("PAGE" as const) : captured.termsPresentation,
-        termsSha256: hasTerms ? termsSha256(version.terms ?? "") : null,
-      };
-      const buyer = toCustomerSnapshot(customer, finalizedAt);
-      const fiscalYear = fiscalYearOf(version.documentDate);
-      const series = await repository.series(document.type);
-      const sequence = await repository.allocateSequence(document.type, fiscalYear);
-      const displayNumber = formatDisplayNumber(series, fiscalYear, sequence);
-
-      const termsQr = qrLink;
-
-      await repository.replaceLines(
-        version.id,
-        storedLines(version.lines, result, (index) => version.lines[index]?.id ?? deps.clock.ulid()),
-      );
-      await repository.sealVersion(version.id, {
-        issuerSnapshot: JSON.stringify(issuer),
-        customerSnapshot: JSON.stringify(buyer),
-        customerName: customer.name,
-        customerGstin: customer.gstin,
-        companyStateCode: taxContext.companyStateCode,
-        placeOfSupplyStateCode: taxContext.customerStateCode,
-        taxType: taxContext.taxType,
-        totals: totalsOf(result),
-        finalizedAt,
-        termsQr,
-      });
-      await repository.markFinalized(id, fiscalYear, sequence, displayNumber);
-
-      await deps.audit(
-        tx,
-        auditRecord(deps, "document.number_allocated", id, "Allocated document number", null, {
-          type: document.type,
-          fiscalYear,
-          sequence,
-          displayNumber,
-        }),
-      );
-      await deps.audit(
-        tx,
-        auditRecord(deps, "document.finalized", id, "Finalized document", { status: "DRAFT" }, {
-          status: "FINALIZED",
-          displayNumber,
-          customerId: customer.id,
-          taxType: taxContext.taxType,
-          taxablePaise: result.taxablePaise,
-          totalTaxPaise: result.totalTaxPaise,
-          grandTotalPaise: result.grandTotalPaise,
-          totalAdvancePaise: result.totalAdvancePaise,
-        }),
-      );
-      return requireDocument(repository, id);
-    },
-    { label: "document.finalize" },
+  const taxContext = resolveDocumentTaxContext(company.stateCode, version.placeOfSupplyStateCode, customer.stateCode);
+  if (!taxContext) throw new DocumentValidationError([{ path: "placeOfSupply", code: "placeOfSupply" }]);
+  const result = calculateDraft(
+    { lines: version.lines, advances: version.advances, roundingAdjustmentPaise: version.roundingAdjustmentPaise },
+    taxContext,
   );
+
+  const finalizedAt = deps.clock.now();
+  const captured = toIssuerSnapshot(
+    company,
+    finalizedAt,
+    version.issuerAddressKind,
+    document.type,
+    version.showBankDetails,
+    version.termsPresentation,
+  );
+  // QR mode prints the type's terms link, captured now with the exact terms text and its hash.
+  // Without a usable link (or without terms) the document prints the full terms page instead.
+  const hasTerms = Boolean(version.terms?.trim());
+  const link = captured.termsUrl ?? null;
+  const qrLink = captured.termsPresentation === "QR" && hasTerms && link !== null && isTermsUrl(link) ? link : null;
+  const issuer = {
+    ...captured,
+    termsPresentation: captured.termsPresentation === "QR" && qrLink === null ? ("PAGE" as const) : captured.termsPresentation,
+    termsSha256: hasTerms ? termsSha256(version.terms ?? "") : null,
+  };
+  const buyer = toCustomerSnapshot(customer, finalizedAt);
+  const fiscalYear = fiscalYearOf(version.documentDate);
+  const series = await repository.series(document.type);
+  const sequence = await repository.allocateSequence(document.type, fiscalYear);
+  const displayNumber = formatDisplayNumber(series, fiscalYear, sequence);
+
+  const termsQr = qrLink;
+
+  await repository.replaceLines(
+    version.id,
+    storedLines(version.lines, result, (index) => version.lines[index]?.id ?? deps.clock.ulid()),
+  );
+  await repository.sealVersion(version.id, {
+    issuerSnapshot: JSON.stringify(issuer),
+    customerSnapshot: JSON.stringify(buyer),
+    customerName: customer.name,
+    customerGstin: customer.gstin,
+    companyStateCode: taxContext.companyStateCode,
+    placeOfSupplyStateCode: taxContext.customerStateCode,
+    taxType: taxContext.taxType,
+    totals: totalsOf(result),
+    finalizedAt,
+    termsQr,
+  });
+  await repository.markFinalized(id, fiscalYear, sequence, displayNumber);
+
+  await deps.audit(
+    tx,
+    auditRecord(deps, "document.number_allocated", id, "Allocated document number", null, {
+      type: document.type,
+      fiscalYear,
+      sequence,
+      displayNumber,
+    }),
+  );
+  await deps.audit(
+    tx,
+    auditRecord(deps, "document.finalized", id, "Finalized document", { status: "DRAFT" }, {
+      status: "FINALIZED",
+      displayNumber,
+      customerId: customer.id,
+      taxType: taxContext.taxType,
+      taxablePaise: result.taxablePaise,
+      totalTaxPaise: result.totalTaxPaise,
+      grandTotalPaise: result.grandTotalPaise,
+      totalAdvancePaise: result.totalAdvancePaise,
+    }),
+  );
+  return requireDocument(repository, id);
 }
 
 export async function cancelDocument(deps: DocumentDeps, id: string, reason: string): Promise<CommercialDocument> {

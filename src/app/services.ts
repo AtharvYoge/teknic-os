@@ -1,5 +1,5 @@
 import type { SqlDatabase } from "@/core/database";
-import type { AppPaths } from "@/core/platform";
+import type { AppPaths, PurgeReport, PurgeRequest } from "@/core/platform";
 import { createCompanyService, type CompanyService } from "@/modules/company";
 import { createCustomerService, type CustomerService } from "@/modules/customers";
 import { createDocumentService, type DocumentService, type PdfRenderer } from "@/modules/documents";
@@ -17,10 +17,24 @@ export interface AppServices {
   products: ProductService;
   documents: DocumentService;
   historical: HistoricalService;
+  /** Permanent Trash deletion and backups in the Rust host. Null outside the desktop app. */
+  trashHost: TrashHost | null;
+}
+
+/** The one host routine for permanent deletion (Owner only, checked in Rust), and a backup before it. */
+export interface TrashHost {
+  purge(request: PurgeRequest): Promise<PurgeReport>;
+  /** Writes a business backup into `destination`; resolves to the backup path. */
+  backupNow(destination: string): Promise<string>;
 }
 
 /** `pdfRenderer` is the Rust host's Typst renderer in the app; tests use a fake or none. */
-export function createServices(db: SqlDatabase, pdfRenderer?: PdfRenderer, access: Access = openAccess()): AppServices {
+export function createServices(
+  db: SqlDatabase,
+  pdfRenderer?: PdfRenderer,
+  access: Access = openAccess(),
+  trashHost: TrashHost | null = null,
+): AppServices {
   return {
     db,
     settings: createSettingsService(db, undefined, access),
@@ -29,6 +43,7 @@ export function createServices(db: SqlDatabase, pdfRenderer?: PdfRenderer, acces
     products: createProductService(db, undefined, undefined, undefined, access),
     documents: createDocumentService(db, { access }, pdfRenderer),
     historical: createHistoricalService(db, access),
+    trashHost,
   };
 }
 

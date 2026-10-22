@@ -3,7 +3,17 @@ import { createSqlDatabase, createTauriDriver, resetDatabaseSession, toDatabaseE
 import { AppError } from "@/core/errors";
 import { logger, setLogSink } from "@/core/logging";
 import { fileLogSink } from "@/core/logging/file-sink";
-import { authSession, authStatus, getAppVersion, getStartupStatus, isTauri, tauriPdfRenderer, type SignedInUser } from "@/core/platform";
+import {
+  authSession,
+  authStatus,
+  createBusinessBackup,
+  getAppVersion,
+  getStartupStatus,
+  isTauri,
+  purgeTrash,
+  tauriPdfRenderer,
+  type SignedInUser,
+} from "@/core/platform";
 import { sessionAccess } from "@/modules/identity/access";
 import { createServices, type AppServices, type RuntimeInfo } from "./services";
 
@@ -48,6 +58,7 @@ export async function bootstrap(i18nInstance: i18n): Promise<BootstrappedApp> {
     createSqlDatabase(createTauriDriver()),
     tauriPdfRenderer,
     sessionAccess(async () => authSession()),
+    { purge: purgeTrash, backupNow: async (destination) => (await createBusinessBackup(destination)).path },
   );
   await i18nInstance.changeLanguage(await services.settings.get("ui.language"));
 

@@ -40,6 +40,10 @@ export interface PdfRenderer {
   /** Writes the PDF under the generated-documents folder and copies it into the customer's folder. */
   render(request: PdfRenderRequest): Promise<RenderedPdf>;
   open(path: string): Promise<void>;
+  /** Renders a watermarked preview into a temp folder and returns one PNG data URL per page. */
+  renderPreview?(request: PdfRenderRequest): Promise<{ path: string; pages: string[] }>;
+  /** Removes every preview file. */
+  clearPreviews?(): Promise<void>;
   /** Creates `Customers/<name> - <id>/` and its document-type folders. Absent outside the desktop app. */
   provisionCustomerFolder?(customerId: string): Promise<string>;
   /** Opens the customer's folder in the file manager. Absent outside the desktop app. */
@@ -69,7 +73,7 @@ async function loadIssued(deps: DocumentDeps, id: string): Promise<CommercialDoc
   return document;
 }
 
-function payloadOf(document: CommercialDocument, language: Language): PdfPayload {
+export function payloadOf(document: CommercialDocument, language: Language): PdfPayload {
   const translation = resources[language].translation;
   return buildPdfPayload(document, language, translation.documents.pdf, translation.products.units, (code) =>
     isGstStateCode(code) ? companyStateName(language, code) : code,

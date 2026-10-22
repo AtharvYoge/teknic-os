@@ -53,6 +53,7 @@ describe("CopilotPage", () => {
   it("previews a quotation and finalizes it only from the confirmation card", async () => {
     const db = createMigratedDatabase();
     const services = {
+      trashHost: null,
       db,
       settings: createSettingsService(db),
       company: createCompanyService(db),

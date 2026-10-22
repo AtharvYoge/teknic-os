@@ -781,6 +781,7 @@ export function createDocumentRepository(db: SqlExecutor): DocumentRepository {
          JOIN document_versions v ON v.id = d.current_version_id
          LEFT JOIN document_trash t ON t.document_id = d.id
          WHERE (t.document_id IS NOT NULL) = ?6
+           AND NOT EXISTS (SELECT 1 FROM trash_purged p WHERE p.entity_type = 'document' AND p.entity_id = d.id)
            AND (?1 IS NULL
                 OR lower(ifnull(d.display_number, '')) LIKE ?1 ESCAPE '~'
                 OR lower(ifnull(v.customer_name, '')) LIKE ?1 ESCAPE '~'
