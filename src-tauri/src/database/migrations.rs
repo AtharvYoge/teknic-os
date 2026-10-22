@@ -52,6 +52,7 @@ pub static MIGRATIONS: &[Migration] = &[
         "trash_releases_number",
         "0016_trash_releases_number.sql"
     ),
+    migration!(17, "logo_layout", "0017_logo_layout.sql"),
 ];
 
 const CREATE_MIGRATIONS_TABLE: &str = "
@@ -888,9 +889,9 @@ mod tests {
 
         assert_eq!(
             migrate(&mut connection, MIGRATIONS).unwrap(),
-            vec![13, 14, 15, 16]
+            vec![13, 14, 15, 16, 17]
         );
-        assert_eq!(schema_version(&connection).unwrap(), 16);
+        assert_eq!(schema_version(&connection).unwrap(), 17);
         let (terms, presentation, qr, total): (String, Option<String>, Option<String>, i64) = connection
             .query_row(
                 "SELECT terms, terms_presentation, terms_qr, grand_total_paise FROM document_versions",
@@ -964,8 +965,8 @@ mod tests {
             "INSERT INTO customers (id, name, name_normalized) VALUES ('01ARZ3NDEKTSV4RRFFQ69G5FE0', 'Sample Customer', 'sample customer');
              INSERT INTO documents (id, document_type, customer_id) VALUES ('01ARZ3NDEKTSV4RRFFQ69G5FE1', 'QUOTATION', '01ARZ3NDEKTSV4RRFFQ69G5FE0');",
         ).unwrap();
-        assert_eq!(migrate(&mut connection, MIGRATIONS).unwrap(), vec![15, 16]);
-        assert_eq!(schema_version(&connection).unwrap(), 16);
+        assert_eq!(migrate(&mut connection, MIGRATIONS).unwrap(), vec![15, 16, 17]);
+        assert_eq!(schema_version(&connection).unwrap(), 17);
         let count: i64 = connection
             .query_row("SELECT count(*) FROM documents", [], |r| r.get(0))
             .unwrap();
@@ -1155,7 +1156,7 @@ mod tests {
                  INSERT INTO document_trash (document_id, trashed_at) VALUES ('01ARZ3NDEKTSV4RRFFQ69G5FE1', '2030-04-02T00:00:00.000Z');",
             )
             .unwrap();
-        assert_eq!(migrate(&mut connection, MIGRATIONS).unwrap(), vec![16]);
+        assert_eq!(migrate(&mut connection, MIGRATIONS).unwrap(), vec![16, 17]);
         let (seq, shown): (i64, String) = connection
             .query_row("SELECT sequence_number, display_number FROM documents WHERE id = '01ARZ3NDEKTSV4RRFFQ69G5FE1'", [], |r| Ok((r.get(0)?, r.get(1)?)))
             .unwrap();

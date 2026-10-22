@@ -710,6 +710,79 @@ mod tests {
         assert!(render(ENGLISH, &[png(WIDE), png(TALL), png(WIDE)]).is_err());
     }
 
+    #[test]
+    fn placed_logos_stay_where_the_owner_put_them_inside_the_logo_area() {
+        let mut value: serde_json::Value = serde_json::from_str(ENGLISH).unwrap();
+        value["layout"] = json!({
+            "fontScale": 1.0,
+            "logoHeightMm": 18,
+            // The second placement asks for more than the area allows and is clamped.
+            "logoPlacements": [{ "xMm": 30, "yMm": 5, "heightMm": 12 }, { "xMm": 69, "yMm": 39, "heightMm": 20 }],
+        });
+        let data = serde_json::to_string(&value).unwrap();
+        let pages = pages_of(&data, &[png(TALL), png(WIDE)]);
+        let mut found = Vec::new();
+        images(&pages[0], Point::zero(), &mut found);
+        assert_eq!(found.len(), 2);
+        let (left, top) = (Abs::mm(13.0), Abs::mm(12.0));
+        let near = |a: Abs, mm: f64| (a.to_mm() - mm).abs() < 0.1;
+        let tall = found.iter().find(|(_, size)| size.x < size.y).unwrap();
+        assert!(near(tall.0.x - left, 30.0), "tall x {:?}", tall.0);
+        assert!(near(tall.0.y - top, 5.0), "tall y {:?}", tall.0);
+        assert!(near(tall.1.y, 12.0));
+        let wide = found.iter().find(|(_, size)| size.x > size.y).unwrap();
+        assert!(near(wide.0.x - left, 0.0), "wide x {:?}", wide.0);
+        assert!(near(wide.1.x, 70.0), "wide width {:?}", wide.1);
+        for (at, size) in &found {
+            assert!(at.x >= left - Abs::mm(0.05) && at.x + size.x <= left + Abs::mm(70.05));
+            assert!(at.y >= top - Abs::mm(0.05) && at.y + size.y <= top + Abs::mm(40.05));
+        }
+        let bottom = found
+            .iter()
+            .map(|(at, size)| at.y + size.y)
+            .fold(Abs::zero(), Abs::max);
+        let mut texts = Vec::new();
+        text_boxes(&pages[0], Point::zero(), &mut texts);
+        for (at, _, _, text) in &texts {
+            if at.y <= bottom {
+                assert!(at.x >= left + Abs::mm(69.9), "{text:?} at {at:?} overlaps the logo area");
+            }
+        }
+        // A missing placement keeps that logo in its stacked spot.
+        value["layout"]["logoPlacements"] = json!([null, { "xMm": 10, "yMm": 25, "heightMm": 10 }]);
+        let pages = pages_of(&serde_json::to_string(&value).unwrap(), &[png(TALL), png(TALL)]);
+        let mut found = Vec::new();
+        images(&pages[0], Point::zero(), &mut found);
+        found.sort_by(|a, b| a.0.y.to_raw().total_cmp(&b.0.y.to_raw()));
+        assert!(near(found[0].0.x - left, 0.0) && near(found[0].0.y - top, 0.0) && near(found[0].1.y, 18.0));
+        assert!(near(found[1].0.x - left, 10.0) && near(found[1].0.y - top, 25.0));
+    }
+
+    #[test]
+    fn the_description_scale_sizes_only_the_item_description() {
+        let sizes = |scale: f64| {
+            let mut value: serde_json::Value = serde_json::from_str(ENGLISH).unwrap();
+            value["layout"] = json!({ "fontScale": 1.0, "logoHeightMm": 18, "descriptionScale": scale });
+            value["lines"][0]["description"] = json!("Zqxv Zqxv");
+            let pages = pages_of(&serde_json::to_string(&value).unwrap(), &[]);
+            let mut texts = Vec::new();
+            text_boxes(&pages[0], Point::zero(), &mut texts);
+            let (described, other): (Vec<_>, Vec<_>) = texts.into_iter().partition(|t| t.3.contains("Zqxv"));
+            let mut other: Vec<f64> = other.iter().map(|t| t.2.to_pt()).collect();
+            other.sort_by(f64::total_cmp);
+            (described.iter().map(|t| t.2.to_pt()).collect::<Vec<_>>(), other)
+        };
+        let (base, base_other) = sizes(1.0);
+        for scale in [0.7, 1.3] {
+            let (described, other) = sizes(scale);
+            assert!(!described.is_empty());
+            for (size, original) in described.iter().zip(&base) {
+                assert!((size - original * scale).abs() < 0.01, "{size} at {scale}");
+            }
+            assert_eq!(other, base_other, "other text changed at {scale}");
+        }
+    }
+
     fn long_document(base: &str, font_scale: f64) -> String {
         let mut value: serde_json::Value =
             serde_json::from_str(&with_layout(base, font_scale, 18)).unwrap();

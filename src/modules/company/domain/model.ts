@@ -43,6 +43,43 @@ export type TermsPresentation = (typeof TERMS_PRESENTATIONS)[number];
 export const LOGO_HEIGHT_MM = { min: 10, default: 18, max: 30 } as const;
 /** Overall document text size, percent of the original 8.5 pt. Limits match the database CHECK. */
 export const FONT_SCALE_PERCENT = { min: 85, default: 100, max: 125 } as const;
+/** Item description text size, percent of the standard size. Limits match the database CHECK. */
+export const DESCRIPTION_SCALE_PERCENT = { min: 70, default: 100, max: 130 } as const;
+/** The header area logos may be placed in (mm). Placements are clamped to it. */
+export const LOGO_AREA_MM = { width: 70, height: 40 } as const;
+
+/** Where a logo sits inside the logo area, in whole millimetres from its top-left corner. */
+export interface LogoPlacement {
+  xMm: number;
+  yMm: number;
+  heightMm: number;
+}
+
+/** Trims applied to the uploaded original, in percent of its width/height (left + right < 100). */
+export interface LogoCrop {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
+
+export const logoPlacementSchema = z.object({
+  xMm: z.int().min(0).max(LOGO_AREA_MM.width),
+  yMm: z.int().min(0).max(LOGO_AREA_MM.height),
+  heightMm: z.int().min(LOGO_HEIGHT_MM.min).max(LOGO_HEIGHT_MM.max),
+});
+
+export const logoCropSchema = z.object({
+  left: z.number().min(0).max(95),
+  top: z.number().min(0).max(95),
+  right: z.number().min(0).max(95),
+  bottom: z.number().min(0).max(95),
+});
+
+/** The standard position of the n-th printed logo: stacked, left-aligned, 3 mm apart. */
+export function defaultLogoPlacement(index: number, heightMm: number): LogoPlacement {
+  return { xMm: 0, yMm: index * (heightMm + 3), heightMm };
+}
 
 /** Company addresses a document can print. Labels come from i18n, never from the template. */
 export const ADDRESS_KINDS = ["REGISTERED", "PLANT"] as const;
@@ -86,6 +123,14 @@ export interface CompanyInput {
   logoDisplay: LogoDisplay;
   logoHeightMm: number;
   fontScalePercent: number;
+  logoPlacementEn: LogoPlacement | null;
+  logoPlacementMr: LogoPlacement | null;
+  descriptionScalePercent: number;
+  /** The uploaded original of the logo, kept for re-cropping. Null: the logo itself is the original. */
+  logoSource: CompanyLogo | null;
+  logoMrSource: CompanyLogo | null;
+  logoCrop: LogoCrop | null;
+  logoMrCrop: LogoCrop | null;
   /** Company default; a draft may choose otherwise. */
   showBankDetails: boolean;
   /** Company default for new documents; a draft may choose otherwise. */
@@ -154,6 +199,14 @@ export interface CompanyProfile {
   logoDisplay: LogoDisplay;
   logoHeightMm: number;
   fontScalePercent: number;
+  logoPlacementEn: LogoPlacement | null;
+  logoPlacementMr: LogoPlacement | null;
+  descriptionScalePercent: number;
+  /** The uploaded original of the logo, kept for re-cropping. Null: the logo itself is the original. */
+  logoSource: CompanyLogo | null;
+  logoMrSource: CompanyLogo | null;
+  logoCrop: LogoCrop | null;
+  logoMrCrop: LogoCrop | null;
   showBankDetails: boolean;
   termsPresentation: TermsPresentation;
   registeredAddress: PostalAddress | null;
@@ -224,6 +277,11 @@ export const issuerSnapshotSchema = z.object({
   logoHeightMm: z.int().min(LOGO_HEIGHT_MM.min).max(LOGO_HEIGHT_MM.max).optional(),
   /** Absent on older snapshots: 100 (the original sizes). */
   fontScalePercent: z.int().min(FONT_SCALE_PERCENT.min).max(FONT_SCALE_PERCENT.max).optional(),
+  /** Absent on older snapshots, or null: the standard stacked position. */
+  logoPlacementEn: logoPlacementSchema.nullable().optional(),
+  logoPlacementMr: logoPlacementSchema.nullable().optional(),
+  /** Absent on older snapshots: 100. */
+  descriptionScalePercent: z.int().min(DESCRIPTION_SCALE_PERCENT.min).max(DESCRIPTION_SCALE_PERCENT.max).optional(),
   /** The resolved choice for this document. Absent on older snapshots: shown when there is an account. */
   showBankDetails: z.boolean().optional(),
   /** The resolved choice for this document. Absent on older snapshots: the terms page. */
@@ -281,6 +339,13 @@ export function emptyCompanyInput(): CompanyInput {
     logoDisplay: "AUTO",
     logoHeightMm: LOGO_HEIGHT_MM.default,
     fontScalePercent: FONT_SCALE_PERCENT.default,
+    logoPlacementEn: null,
+    logoPlacementMr: null,
+    descriptionScalePercent: DESCRIPTION_SCALE_PERCENT.default,
+    logoSource: null,
+    logoMrSource: null,
+    logoCrop: null,
+    logoMrCrop: null,
     showBankDetails: true,
     termsPresentation: "PAGE",
     registeredAddress: { ...EMPTY_ADDRESS },
@@ -329,6 +394,13 @@ export function profileToInput(profile: CompanyProfile): CompanyInput {
     logoDisplay: profile.logoDisplay,
     logoHeightMm: profile.logoHeightMm,
     fontScalePercent: profile.fontScalePercent,
+    logoPlacementEn: profile.logoPlacementEn ? { ...profile.logoPlacementEn } : null,
+    logoPlacementMr: profile.logoPlacementMr ? { ...profile.logoPlacementMr } : null,
+    descriptionScalePercent: profile.descriptionScalePercent,
+    logoSource: profile.logoSource,
+    logoMrSource: profile.logoMrSource,
+    logoCrop: profile.logoCrop ? { ...profile.logoCrop } : null,
+    logoMrCrop: profile.logoMrCrop ? { ...profile.logoMrCrop } : null,
     showBankDetails: profile.showBankDetails,
     termsPresentation: profile.termsPresentation,
     registeredAddress: addressToInput(profile.registeredAddress),
@@ -415,6 +487,9 @@ export function toIssuerSnapshot(
     logoDisplay: profile.logoDisplay,
     logoHeightMm: profile.logoHeightMm,
     fontScalePercent: profile.fontScalePercent,
+    logoPlacementEn: profile.logoPlacementEn ? { ...profile.logoPlacementEn } : null,
+    logoPlacementMr: profile.logoPlacementMr ? { ...profile.logoPlacementMr } : null,
+    descriptionScalePercent: profile.descriptionScalePercent,
     showBankDetails: showBankDetails ?? profile.showBankDetails,
     termsPresentation: termsPresentation ?? profile.termsPresentation,
     phone: profile.phone,
@@ -448,6 +523,9 @@ export interface CompanyAuditValue {
   logoDisplay: LogoDisplay;
   logoHeightMm: number;
   fontScalePercent: number;
+  logoPlacementEn: LogoPlacement | null;
+  logoPlacementMr: LogoPlacement | null;
+  descriptionScalePercent: number;
   showBankDetails: boolean;
   termsPresentation: TermsPresentation;
   registeredAddress: PostalAddress | null;
@@ -484,6 +562,9 @@ export function companyAuditValue(profile: CompanyProfile): CompanyAuditValue {
     logoDisplay: profile.logoDisplay,
     logoHeightMm: profile.logoHeightMm,
     fontScalePercent: profile.fontScalePercent,
+    logoPlacementEn: profile.logoPlacementEn ? { ...profile.logoPlacementEn } : null,
+    logoPlacementMr: profile.logoPlacementMr ? { ...profile.logoPlacementMr } : null,
+    descriptionScalePercent: profile.descriptionScalePercent,
     showBankDetails: profile.showBankDetails,
     termsPresentation: profile.termsPresentation,
     registeredAddress: profile.registeredAddress ? { ...profile.registeredAddress } : null,
@@ -517,6 +598,14 @@ export interface NormalizedCompany {
   logoDisplay: LogoDisplay;
   logoHeightMm: number;
   fontScalePercent: number;
+  logoPlacementEn: LogoPlacement | null;
+  logoPlacementMr: LogoPlacement | null;
+  descriptionScalePercent: number;
+  /** The uploaded original of the logo, kept for re-cropping. Null: the logo itself is the original. */
+  logoSource: CompanyLogo | null;
+  logoMrSource: CompanyLogo | null;
+  logoCrop: LogoCrop | null;
+  logoMrCrop: LogoCrop | null;
   showBankDetails: boolean;
   termsPresentation: TermsPresentation;
   registeredAddress: PostalAddress | null;

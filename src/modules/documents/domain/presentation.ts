@@ -1,4 +1,4 @@
-import { FONT_SCALE_PERCENT, LOGO_HEIGHT_MM, type AddressKind, type IssuerSnapshot } from "@/modules/company";
+import { DESCRIPTION_SCALE_PERCENT, FONT_SCALE_PERCENT, LOGO_HEIGHT_MM, type AddressKind, type IssuerSnapshot, type LogoPlacement } from "@/modules/company";
 import type { DocumentType } from "./model";
 import type { Language } from "@/i18n/languages";
 
@@ -75,10 +75,20 @@ type SnapshotLogo = NonNullable<IssuerSnapshot["logo"]>;
  * (no choice recorded) use `issuerLogo`. A chosen logo that was never uploaded is left out.
  */
 export function issuerLogos(issuer: IssuerSnapshot, language: Language, presentation: DocumentPresentation = DEFAULT_PRESENTATION): SnapshotLogo[] {
+  return issuerLogoSlots(issuer, language, presentation).map((slot) => slot.logo);
+}
+
+/** The printed logos with which one each is (English or Marathi), English first. */
+export function issuerLogoSlots(
+  issuer: IssuerSnapshot,
+  language: Language,
+  presentation: DocumentPresentation = DEFAULT_PRESENTATION,
+): { slot: "en" | "mr"; logo: SnapshotLogo }[] {
   if (presentation.logo === "none") return [];
-  const english = issuer.logo;
-  const marathi = issuer.logoMr ?? null;
-  const present = (logos: (SnapshotLogo | null)[]) => logos.filter((logo): logo is SnapshotLogo => logo !== null);
+  type Slot = { slot: "en" | "mr"; logo: SnapshotLogo };
+  const english: Slot | null = issuer.logo ? { slot: "en", logo: issuer.logo } : null;
+  const marathi: Slot | null = issuer.logoMr ? { slot: "mr", logo: issuer.logoMr } : null;
+  const present = (slots: (Slot | null)[]) => slots.filter((slot): slot is Slot => slot !== null);
   switch (issuer.logoDisplay ?? "AUTO") {
     case "EN":
       return present([english]);
@@ -86,16 +96,30 @@ export function issuerLogos(issuer: IssuerSnapshot, language: Language, presenta
       return present([marathi]);
     case "BOTH":
       return present([english, marathi]);
-    case "AUTO":
-      return present([issuerLogo(issuer, language, presentation)]);
+    case "AUTO": {
+      const chosen = issuerLogo(issuer, language, presentation);
+      if (!chosen) return [];
+      return [chosen === issuer.logoMr && chosen !== issuer.logo ? { slot: "mr", logo: chosen } : { slot: "en", logo: chosen }];
+    }
   }
 }
 
+/**
+ * Where each printed logo goes, in the order of `issuerLogos`. Null for every logo (and for older
+ * snapshots): the standard stacked layout.
+ */
+export function logoPlacements(issuer: IssuerSnapshot, language: Language, presentation: DocumentPresentation = DEFAULT_PRESENTATION): (LogoPlacement | null)[] {
+  return issuerLogoSlots(issuer, language, presentation).map((slot) =>
+    (slot.slot === "en" ? issuer.logoPlacementEn : issuer.logoPlacementMr) ?? null,
+  );
+}
+
 /** Text scale and logo height captured with the document; older snapshots keep the original sizes. */
-export function documentLayout(issuer: IssuerSnapshot): { fontScale: number; logoHeightMm: number } {
+export function documentLayout(issuer: IssuerSnapshot): { fontScale: number; logoHeightMm: number; descriptionScale: number } {
   return {
     fontScale: (issuer.fontScalePercent ?? FONT_SCALE_PERCENT.default) / 100,
     logoHeightMm: issuer.logoHeightMm ?? LOGO_HEIGHT_MM.default,
+    descriptionScale: (issuer.descriptionScalePercent ?? DESCRIPTION_SCALE_PERCENT.default) / 100,
   };
 }
 

@@ -11,6 +11,8 @@
 #let text-scale = layout.at("fontScale", default: 1.0)
 #let fs(size) = size * text-scale * 1pt
 #let logo-height = layout.at("logoHeightMm", default: 18) * 1mm
+// Only the item description text under each item name; names and everything else are unchanged.
+#let description-scale = layout.at("descriptionScale", default: 1.0)
 // No logo is wider than this. The English logo comes first; the Marathi logo sits directly below it.
 #let logo-box-width = 70mm
 #let logo-gap = 3mm
@@ -34,14 +36,39 @@
 #let lines(items) = if items.len() > 0 { items.join(linebreak()) }
 #let label(body) = text(size: fs(7.5), fill: muted, body)
 
-// Each logo keeps its aspect ratio: drawn at the configured height, or narrower when it is wide.
+// Each logo keeps its aspect ratio: drawn at its height, or narrower when it is wide.
+// Without placements the logos stack (English first, Marathi directly below). With a placement
+// (from the company's header layout), each logo goes to its x/y in a fixed logo area, clamped so it
+// never leaves the area; the text column starts to the right of the area, so they never overlap.
 #let logo-paths = d.at("logoPaths", default: ())
-#let logo-cell = if logo-paths.len() > 0 {
-  let each = logo-box-width
-  stack(dir: ttb, spacing: logo-gap, ..logo-paths.map(path => context {
-    let natural = measure(image(path, height: logo-height))
-    if natural.width > each { image(path, width: each) } else { image(path, height: logo-height) }
-  }))
+#let logo-places = layout.at("logoPlacements", default: ())
+#let logo-area-height = 40mm
+#let placed = logo-places.any(p => p != none)
+#let fit(path, height, max-width) = context {
+  let natural = measure(image(path, height: height))
+  if natural.width > max-width { image(path, width: max-width) } else { image(path, height: height) }
+}
+#let logo-cell = if logo-paths.len() == 0 { none } else if not placed {
+  stack(dir: ttb, spacing: logo-gap, ..logo-paths.map(path => fit(path, logo-height, logo-box-width)))
+} else {
+  let spots = logo-paths.enumerate().map(((i, path)) => {
+    let p = logo-places.at(i, default: none)
+    let h = if p == none { logo-height } else { p.heightMm * 1mm }
+    let y = if p == none { i * (logo-height + logo-gap) } else { p.yMm * 1mm }
+    let x = if p == none { 0mm } else { p.xMm * 1mm }
+    (path: path, x: x, y: calc.min(y, logo-area-height - h), h: h)
+  })
+  let bottom = calc.max(..spots.map(s => s.y + s.h))
+  box(width: logo-box-width, height: calc.min(bottom, logo-area-height), {
+    for s in spots {
+      context {
+        let natural = measure(image(s.path, height: s.h))
+        let w = calc.min(natural.width, logo-box-width)
+        let x = calc.max(0mm, calc.min(s.x, logo-box-width - w))
+        place(top + left, dx: x, dy: s.y, if natural.width > logo-box-width { image(s.path, width: w) } else { image(s.path, height: s.h) })
+      }
+    }
+  })
 }
 
 #grid(
@@ -99,7 +126,7 @@
   ..d.lines
     .map(l => (
       l.no,
-      [#text(weight: "bold", l.name)#if l.description != "" [ \ #text(size: fs(7.5), fill: muted, l.description)]],
+      [#text(weight: "bold", l.name)#if l.description != "" [ \ #text(size: fs(7.5 * description-scale), fill: muted, l.description)]],
       l.hsn,
       l.quantity,
       l.unit,

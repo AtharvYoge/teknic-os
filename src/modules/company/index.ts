@@ -8,7 +8,12 @@ export {
   DOCUMENT_TYPES,
   EMPTY_ADDRESS,
   EMPTY_BANK,
+  DESCRIPTION_SCALE_PERCENT,
   FONT_SCALE_PERCENT,
+  LOGO_AREA_MM,
+  defaultLogoPlacement,
+  logoCropSchema,
+  logoPlacementSchema,
   LOGO_DISPLAYS,
   LOGO_HEIGHT_MM,
   TERMS_PRESENTATIONS,
@@ -35,3 +40,4 @@ export type { CompanyValidationCode, FieldError } from "./domain/validation";
 export { MAX_LOGO_BYTES } from "./domain/logo";
 export { TERMS_URL_MAX_LENGTH, isTermsUrl } from "./domain/terms-url";
 export type { CompanyLogo, LogoMediaType } from "./domain/logo";
+export type { LogoCrop, LogoPlacement } from "./domain/model";

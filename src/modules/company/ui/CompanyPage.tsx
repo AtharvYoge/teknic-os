@@ -8,9 +8,13 @@ import { toAppError, type AppError } from "@/core/errors";
 import { GST_STATES, compactGstin, gstStateNameEn, gstinStateCode, inspectGstin, isGstStateCode } from "@/core/india";
 import { logger } from "@/core/logging";
 import { asLanguage, companyStateName } from "@/i18n";
+import { LogoCropDialog } from "./LogoCropDialog";
+import { LogoLayoutEditor, type LayoutLogo } from "./LogoLayoutEditor";
+import { canvasCropper, type LogoCropper } from "./logo-crop";
 import { MAX_LOGO_BYTES, type CompanyLogo, type LogoMediaType } from "../domain/logo";
 import {
   ADDRESS_KINDS,
+  DESCRIPTION_SCALE_PERCENT,
   DOCUMENT_TYPES,
   FONT_SCALE_PERCENT,
   LOGO_DISPLAYS,
@@ -120,7 +124,8 @@ function StateOptions({ language }: { language: ReturnType<typeof asLanguage> })
   );
 }
 
-export function CompanyPage() {
+/** `cropper` is replaceable for tests; the app crops on a canvas. */
+export function CompanyPage({ cropper = canvasCropper }: { cropper?: LogoCropper } = {}) {
   const { t, i18n } = useTranslation();
   const { company } = useServices();
   const language = asLanguage(i18n.resolvedLanguage);
@@ -198,6 +203,35 @@ export function CompanyPage() {
     });
   };
 
+  const [cropping, setCropping] = useState<"logo" | "logoMr" | null>(null);
+  const layoutLogos: LayoutLogo[] = [];
+  if (input.logo) layoutLogos.push({ slot: "en", logo: input.logo, placement: input.logoPlacementEn });
+  if (input.logoMr) layoutLogos.push({ slot: "mr", logo: input.logoMr, placement: input.logoPlacementMr });
+  const cropPanel = (key: "logo" | "logoMr") => {
+    const source = key === "logo" ? (input.logoSource ?? input.logo) : (input.logoMrSource ?? input.logoMr);
+    if (cropping !== key || !source) return null;
+    return (
+      <LogoCropDialog
+        title={t(key === "logo" ? "company.fields.cropTitle" : "company.fields.cropMrTitle")}
+        source={source}
+        initial={key === "logo" ? input.logoCrop : input.logoMrCrop}
+        cropper={cropper}
+        onCancel={() => {
+          setCropping(null);
+        }}
+        onApply={(logo, crop) => {
+          setSaved(false);
+          setInput((current) =>
+            key === "logo"
+              ? { ...current, logo, logoSource: source, logoCrop: crop }
+              : { ...current, logoMr: logo, logoMrSource: source, logoMrCrop: crop },
+          );
+          setCropping(null);
+        }}
+      />
+    );
+  };
+
   const onLogo = (file: File | undefined, key: "logo" | "logoMr" = "logo") => {
     setSaved(false);
     if (!file) return;
@@ -221,7 +255,13 @@ export function CompanyPage() {
       }
       const logo: CompanyLogo = { mediaType, dataBase64: result.slice(marker + "base64,".length) };
       setProblem(null);
-      setInput((current) => ({ ...current, [key]: logo }));
+      // The upload is the original; it prints as is until it is cropped.
+      setInput((current) =>
+        key === "logo"
+          ? { ...current, logo, logoSource: logo, logoCrop: null }
+          : { ...current, logoMr: logo, logoMrSource: logo, logoMrCrop: null },
+      );
+      setCropping(key);
     };
     reader.readAsDataURL(file);
   };
@@ -592,12 +632,18 @@ export function CompanyPage() {
                 />
               </Field>
               {input.logo && (
-                <Button className="mt-2" onClick={() => { patch({ logo: null }); }}>
+                <Button className="mt-2" onClick={() => { patch({ logo: null, logoSource: null, logoCrop: null, logoPlacementEn: null }); }}>
                   {t("company.fields.logoRemove")}
+                </Button>
+              )}
+              {input.logo && (
+                <Button className="mt-2 ml-2" onClick={() => { setCropping("logo"); }}>
+                  {t("company.fields.cropEdit")}
                 </Button>
               )}
             </div>
           </div>
+          {cropPanel("logo")}
         </Panel>
 
         <Panel title={t("company.sections.logoMr")} description={t("company.sections.logoMrHelp")}>
@@ -624,13 +670,34 @@ export function CompanyPage() {
                 />
               </Field>
               {input.logoMr && (
-                <Button className="mt-2" onClick={() => { patch({ logoMr: null }); }}>
+                <Button className="mt-2" onClick={() => { patch({ logoMr: null, logoMrSource: null, logoMrCrop: null, logoPlacementMr: null }); }}>
                   {t("company.fields.logoMrRemove")}
+                </Button>
+              )}
+              {input.logoMr && (
+                <Button className="mt-2 ml-2" onClick={() => { setCropping("logoMr"); }}>
+                  {t("company.fields.cropEdit")}
                 </Button>
               )}
             </div>
           </div>
+          {cropPanel("logoMr")}
         </Panel>
+
+        {layoutLogos.length > 0 && (
+          <Panel title={t("company.sections.logoLayout")} description={t("company.sections.logoLayoutHelp")}>
+            <LogoLayoutEditor
+              logos={layoutLogos}
+              heightMm={input.logoHeightMm}
+              onChange={(slot, placement) => {
+                patch(slot === "en" ? { logoPlacementEn: placement } : { logoPlacementMr: placement });
+              }}
+              onReset={() => {
+                patch({ logoPlacementEn: null, logoPlacementMr: null });
+              }}
+            />
+          </Panel>
+        )}
 
         <Panel title={t("company.sections.appearance")} description={t("company.sections.appearanceHelp")}>
           <div className="grid grid-cols-2 gap-3">
@@ -701,6 +768,30 @@ export function CompanyPage() {
               </div>
               <p id={`${formId}-font-scale-hint`} className="mt-1 text-zinc-500">
                 {t("company.fields.fontScaleHint", { min: FONT_SCALE_PERCENT.min, max: FONT_SCALE_PERCENT.max })}
+              </p>
+            </Field>
+            <Field id={`${formId}-description-scale`} label={t("company.fields.descriptionScale")} error={errorAt("descriptionScalePercent")}>
+              <div className="flex items-center gap-3">
+                <input
+                  id={`${formId}-description-scale`}
+                  type="range"
+                  min={DESCRIPTION_SCALE_PERCENT.min}
+                  max={DESCRIPTION_SCALE_PERCENT.max}
+                  step={5}
+                  value={input.descriptionScalePercent}
+                  onChange={(event) => {
+                    patch({ descriptionScalePercent: Number(event.target.value) });
+                  }}
+                  aria-describedby={`${formId}-description-scale-hint`}
+                  aria-valuetext={t("company.fields.fontScaleValue", { value: input.descriptionScalePercent })}
+                  className="grow"
+                />
+                <span aria-hidden className="w-14 text-right tabular-nums">
+                  {t("company.fields.fontScaleValue", { value: input.descriptionScalePercent })}
+                </span>
+              </div>
+              <p id={`${formId}-description-scale-hint`} className="mt-1 text-zinc-500">
+                {t("company.fields.descriptionScaleHint", { min: DESCRIPTION_SCALE_PERCENT.min, max: DESCRIPTION_SCALE_PERCENT.max })}
               </p>
             </Field>
           </div>

@@ -16,7 +16,7 @@ import {
   type GstStateCode,
 } from "@/core/india";
 import { inspectLogo } from "./logo";
-import { DOCUMENT_TYPES, FONT_SCALE_PERCENT, LOGO_DISPLAYS, LOGO_HEIGHT_MM, TERMS_PRESENTATIONS, type AddressInput, type BankInput, type CompanyInput, type NormalizedCompany, type PostalAddress, type SharedDocumentText, type TermsByType } from "./model";
+import { DESCRIPTION_SCALE_PERCENT, DOCUMENT_TYPES, FONT_SCALE_PERCENT, LOGO_AREA_MM, logoCropSchema, logoPlacementSchema, LOGO_DISPLAYS, LOGO_HEIGHT_MM, TERMS_PRESENTATIONS, type AddressInput, type BankInput, type CompanyInput, type NormalizedCompany, type PostalAddress, type SharedDocumentText, type TermsByType } from "./model";
 
 export const COMPANY_VALIDATION_CODES = [
   "required",
@@ -176,6 +176,32 @@ export function parseCompanyInput(input: CompanyInput): NormalizedCompany {
   };
   const logoHeightMm = whole(input.logoHeightMm, LOGO_HEIGHT_MM, "logoHeightMm");
   const fontScalePercent = whole(input.fontScalePercent, FONT_SCALE_PERCENT, "fontScalePercent");
+  const descriptionScalePercent = whole(input.descriptionScalePercent, DESCRIPTION_SCALE_PERCENT, "descriptionScalePercent");
+  // A placement must keep the whole logo height inside the logo area.
+  const placementOf = (value: NormalizedCompany["logoPlacementEn"] | undefined, path: string): NormalizedCompany["logoPlacementEn"] => {
+    if (!value) return null;
+    const parsed = logoPlacementSchema.safeParse(value);
+    if (!parsed.success || parsed.data.yMm + parsed.data.heightMm > LOGO_AREA_MM.height) {
+      add(path, "range");
+      return null;
+    }
+    return parsed.data;
+  };
+  const logoPlacementEn = placementOf(input.logoPlacementEn, "logoPlacementEn");
+  const logoPlacementMr = placementOf(input.logoPlacementMr, "logoPlacementMr");
+  const cropOf = (value: NormalizedCompany["logoCrop"] | undefined, path: string): NormalizedCompany["logoCrop"] => {
+    if (!value) return null;
+    const parsed = logoCropSchema.safeParse(value);
+    if (!parsed.success || parsed.data.left + parsed.data.right >= 100 || parsed.data.top + parsed.data.bottom >= 100) {
+      add(path, "range");
+      return null;
+    }
+    return parsed.data;
+  };
+  const logoSource = logo ? logoOf(input.logoSource, "logo") : null;
+  const logoMrSource = logoMr ? logoOf(input.logoMrSource, "logoMr") : null;
+  const logoCrop = logoSource ? cropOf(input.logoCrop, "logo") : null;
+  const logoMrCrop = logoMrSource ? cropOf(input.logoMrCrop, "logoMr") : null;
   if (!LOGO_DISPLAYS.includes(input.logoDisplay)) add("logoDisplay", "required");
   if (!TERMS_PRESENTATIONS.includes(input.termsPresentation)) add("termsPresentation", "required");
 
@@ -219,6 +245,13 @@ export function parseCompanyInput(input: CompanyInput): NormalizedCompany {
     logoDisplay: input.logoDisplay,
     logoHeightMm,
     fontScalePercent,
+    logoPlacementEn,
+    logoPlacementMr,
+    descriptionScalePercent,
+    logoSource,
+    logoMrSource,
+    logoCrop,
+    logoMrCrop,
     showBankDetails: input.showBankDetails,
     termsPresentation: input.termsPresentation,
     registeredAddress,

@@ -212,19 +212,34 @@ describe("PDF payload", () => {
   });
 
   it("carries the captured font scale and logo height, and the original sizes for older snapshots", () => {
-    expect(build(document).layout).toEqual({ fontScale: 1, logoHeightMm: LOGO_HEIGHT_MM.default });
+    expect(build(document).layout).toEqual({ fontScale: 1, logoHeightMm: LOGO_HEIGHT_MM.default, descriptionScale: 1, logoPlacements: [] });
     for (const [fontScalePercent, logoHeightMm] of [
       [FONT_SCALE_PERCENT.min, LOGO_HEIGHT_MM.min],
       [FONT_SCALE_PERCENT.default, LOGO_HEIGHT_MM.default],
       [FONT_SCALE_PERCENT.max, LOGO_HEIGHT_MM.max],
     ] as const) {
       const doc = withIssuer({ fontScalePercent, logoHeightMm });
-      expect(documentLayout(issuer({ fontScalePercent, logoHeightMm }))).toEqual({ fontScale: fontScalePercent / 100, logoHeightMm });
+      expect(documentLayout(issuer({ fontScalePercent, logoHeightMm }))).toEqual({ fontScale: fontScalePercent / 100, logoHeightMm, descriptionScale: 1 });
       expect(build(doc, "en").layout).toEqual(build(doc, "mr").layout);
       // The scale changes how text is drawn, never what it says.
       expect(build(doc).totals).toEqual(build(document).totals);
       expect(build(doc).amountInWords).toEqual(build(document).amountInWords);
     }
+  });
+
+  it("carries the captured logo placements in print order and the description scale", () => {
+    const en = { xMm: 30, yMm: 2, heightMm: 12 };
+    const mr = { xMm: 0, yMm: 20, heightMm: 15 };
+    const both = withIssuer({ logo: EN_LOGO, logoMr: MR_LOGO, logoDisplay: "BOTH", logoPlacementEn: en, logoPlacementMr: mr, descriptionScalePercent: 130 });
+    expect(build(both).layout.logoPlacements).toEqual([en, mr]);
+    expect(build(both).layout.descriptionScale).toBe(1.3);
+    // Only the Marathi logo prints: only its placement goes along.
+    const mrOnly = withIssuer({ logo: EN_LOGO, logoMr: MR_LOGO, logoDisplay: "MR", logoPlacementEn: en, logoPlacementMr: mr });
+    expect(build(mrOnly).layout.logoPlacements).toEqual([mr]);
+    // Older snapshots have none: the stacked layout applies.
+    const older = withIssuer({ logo: EN_LOGO, logoMr: MR_LOGO, logoDisplay: "BOTH" });
+    expect(build(older).layout.logoPlacements).toEqual([null, null]);
+    expect(build(both).totals).toEqual(build(document).totals);
   });
 
   it("prints the terms page for snapshots taken before the QR option, and a QR only for the captured link", () => {
