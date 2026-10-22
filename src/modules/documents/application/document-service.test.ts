@@ -467,7 +467,7 @@ describe("document appearance and bank details", () => {
 
   it("captures logos, sizes and the bank choice at finalization and keeps them when the settings change", async () => {
     const s = await setup();
-    await s.services.company.save({ ...appearance, logoDisplay: "BOTH", logoHeightMm: 26, fontScalePercent: 115, showBankDetails: true });
+    await s.services.company.save({ ...appearance, logoDisplay: "BOTH", logoHeightMm: 26, fontScalePercent: 115, showBankDetails: true, logoPlacementEn: { xMm: 30, yMm: 0, heightMm: 12 }, descriptionScalePercent: 120 });
     const rendered: PdfRenderRequest[] = [];
     const renderer: PdfRenderer = {
       render: (request) => {
@@ -481,7 +481,8 @@ describe("document appearance and bank details", () => {
     const finalized = await documents.finalize(draft.id);
     expect(finalized.version.issuerSnapshot).toMatchObject({ logoDisplay: "BOTH", logoHeightMm: 26, fontScalePercent: 115, showBankDetails: true });
     const payload = await documents.pdfPayload(draft.id, "mr");
-    expect(payload.layout).toEqual({ fontScale: 1.15, logoHeightMm: 26 });
+    expect(payload.layout).toMatchObject({ fontScale: 1.15, logoHeightMm: 26, descriptionScale: 1.2 });
+    expect(payload.layout.logoPlacements[0]).toEqual({ xMm: 30, yMm: 0, heightMm: 12 });
     expect(payload.bank).not.toBeNull();
     await documents.generatePdf(draft.id, "mr");
 
@@ -497,7 +498,7 @@ describe("document appearance and bank details", () => {
     // A document finalized after the change uses the new settings.
     const later = await documents.finalize((await documents.createDraft("QUOTATION", await draftFor(s, s.interCustomerId, [await cutterLine(s)]))).id);
     const laterPayload = await documents.pdfPayload(later.id, "en");
-    expect(laterPayload.layout).toEqual({ fontScale: 0.85, logoHeightMm: 10 });
+    expect(laterPayload.layout).toEqual({ fontScale: 0.85, logoHeightMm: 10, descriptionScale: 1, logoPlacements: [null] });
     expect(laterPayload.bank).toBeNull();
     expect(laterPayload.totals).toEqual((await documents.pdfPayload(draft.id, "en")).totals);
   });
