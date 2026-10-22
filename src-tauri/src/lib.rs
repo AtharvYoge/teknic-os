@@ -12,6 +12,7 @@ mod ocr;
 mod pdf;
 mod startup;
 mod time;
+mod trash;
 
 use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
 use tauri_plugin_log::{RotationStrategy, Target, TargetKind, TimezoneStrategy};
@@ -77,6 +78,10 @@ pub fn run() {
         )
         .setup(|app| {
             let (report, database) = startup::start(prepare_storage(app));
+            // Draft previews never outlive a session.
+            if let Err(error) = pdf::preview::clear(&pdf::preview::preview_dir()) {
+                log::warn!("Could not clear old previews: {error}");
+            }
             let ocr_status = ocr::probe();
             log::info!(
                 "OCR subsystem: {} available={}",
@@ -100,6 +105,9 @@ pub fn run() {
             commands::pdf::document_files_remove,
             commands::pdf::customer_files_remove,
             commands::pdf::customer_files_restore,
+            commands::pdf::render_preview_pdf,
+            commands::pdf::preview_clear,
+            commands::pdf::trash_purge,
             commands::files::historical_list_files,
             commands::files::historical_read_file,
             commands::ocr::historical_ocr_status,

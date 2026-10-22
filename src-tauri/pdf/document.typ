@@ -23,6 +23,9 @@
   margin: (x: 13mm, top: 12mm, bottom: 15mm),
   background: if d.cancelled != none {
     place(center + horizon, rotate(-35deg, text(size: 72pt, weight: "bold", fill: rgb(200, 30, 30, 45), d.cancelled)))
+  } else if d.at("watermark", default: none) != none {
+    // Draft preview only: never present on an issued document.
+    place(center + horizon, rotate(-35deg, text(size: 72pt, weight: "bold", fill: rgb(30, 60, 200, 40), d.watermark)))
   },
   footer: context {
     set text(size: fs(7), fill: muted)

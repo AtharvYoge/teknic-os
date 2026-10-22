@@ -180,12 +180,26 @@ pub fn document_files(
     paths: &AppPaths,
     document_id: &str,
 ) -> HostResult<Vec<PathBuf>> {
-    let Some(document) = issued_documents(connection, "d.id = ?1", document_id)?
+    document_files_numbered(connection, paths, document_id, None)
+}
+
+/// `document_files` for a document whose number was released in Trash: its files carry the
+/// number it was issued with (`number`), not the placeholder it holds now.
+pub fn document_files_numbered(
+    connection: &Connection,
+    paths: &AppPaths,
+    document_id: &str,
+    number: Option<&str>,
+) -> HostResult<Vec<PathBuf>> {
+    let Some(mut document) = issued_documents(connection, "d.id = ?1", document_id)?
         .into_iter()
         .next()
     else {
         return Ok(Vec::new());
     };
+    if let Some(number) = number {
+        document.display_number = number.to_owned();
+    }
     let base = pdf_file_base(&document.display_number);
     let others: Vec<IssuedDocument> = issued_documents(connection, "d.id <> ?1", document_id)?
         .into_iter()

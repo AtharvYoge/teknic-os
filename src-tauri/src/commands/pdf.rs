@@ -179,3 +179,35 @@ pub async fn customer_files_restore(
         trash_files::restore_customer_files(connection, &paths, &customer_id)
     })
 }
+
+/// A draft preview, rendered into the temporary preview folder: no number, no status change, no
+/// audit entry, nothing under `generated/` or a customer folder. Any signed-in user.
+#[tauri::command]
+pub async fn render_preview_pdf(
+    database: State<'_, Database>,
+    request: PdfRequest,
+    pixel_per_pt: f32,
+) -> HostResult<pdf::preview::PreviewFiles> {
+    database.read_signed_in(|_| Ok(()))?;
+    pdf::preview::write_preview(&pdf::preview::preview_dir(), &request, pixel_per_pt)
+}
+
+/// Removes every preview file (the viewer closed).
+#[tauri::command]
+pub async fn preview_clear() -> HostResult<usize> {
+    pdf::preview::clear(&pdf::preview::preview_dir())
+}
+
+/// Deletes items in Trash permanently, or counts what would go (`dryRun`). Owner only, checked
+/// here in the host; every Trash purge goes through `trash::purge`.
+#[tauri::command]
+pub async fn trash_purge(
+    startup: State<'_, StartupState>,
+    database: State<'_, Database>,
+    request: crate::trash::PurgeRequest,
+) -> HostResult<crate::trash::PurgeReport> {
+    let paths = storage(&startup)?;
+    database.write_as_owner(|connection, actor| {
+        crate::trash::purge(connection, &paths, actor, &request)
+    })
+}

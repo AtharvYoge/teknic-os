@@ -21,6 +21,7 @@ use typst_pdf::{PdfOptions, Timestamp};
 
 use crate::error::{HostError, HostResult};
 
+pub mod preview;
 pub mod terms_qr;
 
 const TEMPLATE: &str = include_str!("../../pdf/document.typ");
@@ -249,6 +250,44 @@ fn compile(prepared: &Prepared) -> HostResult<PagedDocument> {
     warned.output.map_err(|errors| HostError::InvalidArgument {
         message: format!("the document template failed: {}", diagnostics(&errors)),
     })
+}
+
+/// A draft preview: the PDF and one PNG per page, from a single layout.
+pub struct Preview {
+    pub pdf: Vec<u8>,
+    pub pages: Vec<Vec<u8>>,
+}
+
+/// Lays out a draft preview. Same template and fonts as `render`; the payload carries the
+/// watermark. `pixel_per_pt` sizes the page images (clamped to 0.5..=4).
+pub fn render_preview(data: &str, logos: &[PdfLogo], pixel_per_pt: f32) -> HostResult<Preview> {
+    let prepared = prepare(data, logos)?;
+    let document = compile(&prepared)?;
+    let options = PdfOptions {
+        ident: Smart::Custom(prepared.ident.clone()),
+        creator: Smart::Custom(Some("TEKNIC OS preview".to_owned())),
+        timestamp: Some(Timestamp::new_utc(prepared.timestamp)),
+        ..PdfOptions::default()
+    };
+    let pdf = typst_pdf::pdf(&document, &options).map_err(|errors| HostError::InvalidArgument {
+        message: format!("PDF export failed: {}", diagnostics(&errors)),
+    })?;
+    let render = typst_render::RenderOptions {
+        pixel_per_pt: typst::utils::Scalar::new(f64::from(pixel_per_pt.clamp(0.5, 4.0))),
+        ..Default::default()
+    };
+    let mut pages = Vec::new();
+    for page in document.pages() {
+        let pixmap = typst_render::render(page, &render);
+        pages.push(
+            pixmap
+                .encode_png()
+                .map_err(|error| HostError::InvalidArgument {
+                    message: format!("page image failed: {error}"),
+                })?,
+        );
+    }
+    Ok(Preview { pdf, pages })
 }
 
 /// Lays out and exports one PDF. Same input, same bytes.
@@ -885,6 +924,35 @@ mod tests {
             "text": (1..=60).map(|n| format!("{n}. Synthetic condition {n} applies.")).collect::<Vec<_>>().join("\n"),
         });
         serde_json::to_string(&value).unwrap()
+    }
+
+    #[test]
+    fn a_preview_lays_out_exactly_like_the_issued_document_apart_from_the_watermark() {
+        for base in [ENGLISH, MARATHI] {
+            let mut issued: serde_json::Value = serde_json::from_str(base).unwrap();
+            issued["cancelled"] = serde_json::Value::Null;
+            let mut marked = issued.clone();
+            marked["watermark"] = "DRAFT PREVIEW".into();
+            let marked = marked.to_string();
+            let issued = pages_of(&issued.to_string(), &[]);
+            let preview = pages_of(&marked, &[]);
+            assert_eq!(issued.len(), preview.len());
+            for (issued, preview) in issued.iter().zip(&preview) {
+                let mut plain = Vec::new();
+                text_boxes(issued, Point::zero(), &mut plain);
+                let mut with_mark = Vec::new();
+                text_boxes(preview, Point::zero(), &mut with_mark);
+                let (mark, content): (Vec<_>, Vec<_>) = with_mark
+                    .into_iter()
+                    .partition(|(_, _, size, _)| size.to_pt() >= 72.0);
+                assert_eq!(content.len(), plain.len(), "text runs added or lost");
+                for (a, b) in content.iter().zip(&plain) {
+                    assert_eq!(a, b, "text or position moved");
+                }
+                let mark: String = mark.iter().map(|(_, _, _, text)| text.as_str()).collect();
+                assert_eq!(mark.replace(' ', ""), "DRAFTPREVIEW");
+            }
+        }
     }
 
     #[test]

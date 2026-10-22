@@ -33,6 +33,8 @@ thiserror = "2.0.21"
 typst = "0.15.1"
 typst-layout = "0.15.1"
 typst-pdf = "0.15.1"
+# Draft preview: page images for the in-app viewer (and the QR scan tests).
+typst-render = "0.15.1"
 # Terms & Conditions QR codes: Project Nayuki's reference encoder, no dependencies.
 qrcodegen = "1.8"
 ureq = "2.12"
@@ -56,6 +58,5 @@ windows = { version = "0.62", features = [
 
 [dev-dependencies]
 tempfile = "3.27.0"
-# Scan tests: rasterize the rendered page and decode the printed QR code.
-typst-render = "0.15.1"
+# Scan tests: decode the printed QR code from the rasterized page.
 rqrr = "0.9"

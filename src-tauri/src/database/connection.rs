@@ -125,6 +125,29 @@ impl Database {
         }
     }
 
+    /// Runs a fixed host write (never webview SQL) for the signed-in owner, who is passed on for
+    /// the audit trail. An unrestricted connection (tests) is allowed through with no actor.
+    pub fn write_as_owner<T>(
+        &self,
+        operation: impl FnOnce(&Connection, Option<&SignedInUser>) -> HostResult<T>,
+    ) -> HostResult<T> {
+        self.with_connection_mut(|connection, access| {
+            auth::refresh(connection, access)?;
+            let actor = match &*access {
+                AccessMode::Unrestricted => None,
+                AccessMode::SignedIn(user) if user.role == "OWNER" && user.active => {
+                    Some(user.clone())
+                }
+                _ => {
+                    return Err(HostError::invalid_argument(
+                        "auth.forbidden: owner session required",
+                    ))
+                }
+            };
+            operation(connection, actor.as_ref())
+        })
+    }
+
     /// Runs a fixed host query (never webview SQL) for any signed-in user. Locked: refused.
     pub fn read_signed_in<T>(
         &self,
