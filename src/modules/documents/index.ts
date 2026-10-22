@@ -3,6 +3,7 @@ export type { DocumentService } from "./application/document-service";
 export type { RenumberRequest } from "./application/lifecycle";
 export type { DocumentClock } from "./application/context";
 export type { DraftPreview } from "./application/drafts";
+export type { ChecklistItem, DraftPdfPreview } from "./application/draft-preview";
 export type { NumberingRow, NumberingUpdate } from "./application/numbering";
 export type { CustomerFiles, PdfRenderer, PdfRenderRequest, RenderedPdf } from "./application/pdf";
 export { TrashFilesError } from "./application/trash-files";

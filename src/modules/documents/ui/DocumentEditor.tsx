@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { DraftPreviewViewer } from "./DraftPreview";
 import { Link, useNavigate } from "react-router";
 import { Plus, Trash2 } from "lucide-react";
 import { useServices } from "@/app/app-context";
@@ -52,6 +53,8 @@ export function DocumentEditor({
   const [error, setError] = useState<AppError | null>(null);
   const [busy, setBusy] = useState(false);
   const [confirming, setConfirming] = useState<"finalize" | "delete" | null>(null);
+  /** The saved draft shown in the preview viewer. */
+  const [previewing, setPreviewing] = useState<string | null>(null);
   const [customer, setCustomer] = useState<Customer | null>(null);
   const [customerQuery, setCustomerQuery] = useState("");
   const [customerResults, setCustomerResults] = useState<readonly CustomerListItem[]>([]);
@@ -199,6 +202,12 @@ export function DocumentEditor({
     } finally {
       setBusy(false);
     }
+  };
+
+  // Saves first so the preview shows exactly what is on screen; reopening it after edits shows them.
+  const onPreview = async () => {
+    const saved = await save();
+    if (saved) setPreviewing(saved.id);
   };
 
   const onDelete = async () => {
@@ -794,6 +803,14 @@ export function DocumentEditor({
               <Button type="submit" variant="primary" disabled={busy}>
                 {busy ? t("common.saving") : t("documents.actions.saveDraft")}
               </Button>
+              <Button
+                disabled={busy}
+                onClick={() => {
+                  void onPreview();
+                }}
+              >
+                {t("preview.button")}
+              </Button>
               {documentId && (
                 <Button
                   disabled={busy}
@@ -819,6 +836,18 @@ export function DocumentEditor({
           )}
         </div>
       </div>
+      {previewing && (
+        <DraftPreviewViewer
+          documentId={previewing}
+          onBack={() => {
+            setPreviewing(null);
+          }}
+          onFinalize={() => {
+            setPreviewing(null);
+            setConfirming("finalize");
+          }}
+        />
+      )}
     </form>
   );
 }

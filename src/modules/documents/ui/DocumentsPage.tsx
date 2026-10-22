@@ -1,13 +1,15 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Link } from "react-router";
+import { Link, useNavigate } from "react-router";
 import { FileText, Plus } from "lucide-react";
 import { useServices } from "@/app/app-context";
 import { useFormat } from "@/app/use-format";
+import { Button } from "@/components/ui/Button";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { toAppError, type AppError } from "@/core/errors";
 import { DOCUMENT_TYPES } from "@/modules/company";
 import { DOCUMENT_STATUSES, emptySearch, type DocumentListItem, type DocumentSearch } from "../domain/model";
+import { DraftPreviewViewer } from "./DraftPreview";
 import { StatusBadge } from "./shared";
 
 /** One list for every document type. Deterministic search: number, customer name, customer GSTIN. */
@@ -18,6 +20,8 @@ export function DocumentsPage() {
   const [filters, setFilters] = useState<DocumentSearch>(emptySearch);
   const [rows, setRows] = useState<readonly DocumentListItem[] | null>(null);
   const [error, setError] = useState<AppError | null>(null);
+  const [previewing, setPreviewing] = useState<string | null>(null);
+  const navigate = useNavigate();
   const request = useRef(0);
 
   useEffect(() => {
@@ -191,7 +195,19 @@ export function DocumentsPage() {
                     {item.grandTotalPaise === null ? t("documents.noValue") : format.money(item.grandTotalPaise)}
                   </td>
                   <td className="px-4 py-2">
-                    <StatusBadge status={item.status} />
+                    <span className="flex items-center gap-2">
+                      <StatusBadge status={item.status} />
+                      {item.status === "DRAFT" && (
+                        <Button
+                          variant="ghost"
+                          onClick={() => {
+                            setPreviewing(item.id);
+                          }}
+                        >
+                          {t("preview.button")}
+                        </Button>
+                      )}
+                    </span>
                   </td>
                 </tr>
               ))}
@@ -199,6 +215,19 @@ export function DocumentsPage() {
           </table>
         )}
       </div>
+      {previewing && (
+        <DraftPreviewViewer
+          documentId={previewing}
+          onBack={() => {
+            setPreviewing(null);
+          }}
+          onFinalize={() => {
+            const id = previewing;
+            setPreviewing(null);
+            void navigate(`/documents/${id}`);
+          }}
+        />
+      )}
     </div>
   );
 }

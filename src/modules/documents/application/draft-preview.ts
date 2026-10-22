@@ -1,7 +1,7 @@
 import type { Language } from "@/i18n";
 import { resources } from "@/i18n";
 import type { CommercialDocument } from "../domain/model";
-import { DocumentValidationError, type FieldError } from "../domain/validation";
+import { DocumentValidationError, type DocumentValidationCode, type FieldError } from "../domain/validation";
 import type { PdfPayload } from "../domain/pdf-payload";
 import { issuerLogos } from "../domain/presentation";
 import type { DocumentDeps } from "./context";
@@ -22,7 +22,7 @@ export interface ChecklistItem {
   /** Field path or line number the item points at, when there is one. */
   path: string | null;
   /** For `validation`: the validation code. */
-  detail?: string;
+  detail?: DocumentValidationCode;
 }
 
 export interface DraftPdfPreview {
@@ -59,17 +59,17 @@ function advisories(document: CommercialDocument, sealed: boolean): ChecklistIte
  * consumed or reserved, the status stays DRAFT and no audit row is written.
  */
 export async function sealedPreviewDocument(deps: DocumentDeps, id: string): Promise<CommercialDocument> {
-  let sealed: CommercialDocument | null = null;
+  const held: { sealed: CommercialDocument | null } = { sealed: null };
   try {
     await deps.db.transaction(
       async (tx) => {
-        sealed = await finalizeWithin(deps, tx, id);
+        held.sealed = await finalizeWithin(deps, tx, id);
         throw new PreviewRollback();
       },
       { label: "document.preview" },
     );
   } catch (error) {
-    if (sealed !== null) return sealed;
+    if (held.sealed !== null) return held.sealed;
     throw error;
   }
   throw new Error("unreachable: the preview transaction must roll back");
