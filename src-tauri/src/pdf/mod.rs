@@ -745,16 +745,26 @@ mod tests {
         text_boxes(&pages[0], Point::zero(), &mut texts);
         for (at, _, _, text) in &texts {
             if at.y <= bottom {
-                assert!(at.x >= left + Abs::mm(69.9), "{text:?} at {at:?} overlaps the logo area");
+                assert!(
+                    at.x >= left + Abs::mm(69.9),
+                    "{text:?} at {at:?} overlaps the logo area"
+                );
             }
         }
         // A missing placement keeps that logo in its stacked spot.
         value["layout"]["logoPlacements"] = json!([null, { "xMm": 10, "yMm": 25, "heightMm": 10 }]);
-        let pages = pages_of(&serde_json::to_string(&value).unwrap(), &[png(TALL), png(TALL)]);
+        let pages = pages_of(
+            &serde_json::to_string(&value).unwrap(),
+            &[png(TALL), png(TALL)],
+        );
         let mut found = Vec::new();
         images(&pages[0], Point::zero(), &mut found);
         found.sort_by(|a, b| a.0.y.to_raw().total_cmp(&b.0.y.to_raw()));
-        assert!(near(found[0].0.x - left, 0.0) && near(found[0].0.y - top, 0.0) && near(found[0].1.y, 18.0));
+        assert!(
+            near(found[0].0.x - left, 0.0)
+                && near(found[0].0.y - top, 0.0)
+                && near(found[0].1.y, 18.0)
+        );
         assert!(near(found[1].0.x - left, 10.0) && near(found[1].0.y - top, 25.0));
     }
 
@@ -762,15 +772,20 @@ mod tests {
     fn the_description_scale_sizes_only_the_item_description() {
         let sizes = |scale: f64| {
             let mut value: serde_json::Value = serde_json::from_str(ENGLISH).unwrap();
-            value["layout"] = json!({ "fontScale": 1.0, "logoHeightMm": 18, "descriptionScale": scale });
+            value["layout"] =
+                json!({ "fontScale": 1.0, "logoHeightMm": 18, "descriptionScale": scale });
             value["lines"][0]["description"] = json!("Zqxv Zqxv");
             let pages = pages_of(&serde_json::to_string(&value).unwrap(), &[]);
             let mut texts = Vec::new();
             text_boxes(&pages[0], Point::zero(), &mut texts);
-            let (described, other): (Vec<_>, Vec<_>) = texts.into_iter().partition(|t| t.3.contains("Zqxv"));
+            let (described, other): (Vec<_>, Vec<_>) =
+                texts.into_iter().partition(|t| t.3.contains("Zqxv"));
             let mut other: Vec<f64> = other.iter().map(|t| t.2.to_pt()).collect();
             other.sort_by(f64::total_cmp);
-            (described.iter().map(|t| t.2.to_pt()).collect::<Vec<_>>(), other)
+            (
+                described.iter().map(|t| t.2.to_pt()).collect::<Vec<_>>(),
+                other,
+            )
         };
         let (base, base_other) = sizes(1.0);
         for scale in [0.7, 1.3] {

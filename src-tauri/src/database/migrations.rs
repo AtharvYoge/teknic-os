@@ -965,7 +965,10 @@ mod tests {
             "INSERT INTO customers (id, name, name_normalized) VALUES ('01ARZ3NDEKTSV4RRFFQ69G5FE0', 'Sample Customer', 'sample customer');
              INSERT INTO documents (id, document_type, customer_id) VALUES ('01ARZ3NDEKTSV4RRFFQ69G5FE1', 'QUOTATION', '01ARZ3NDEKTSV4RRFFQ69G5FE0');",
         ).unwrap();
-        assert_eq!(migrate(&mut connection, MIGRATIONS).unwrap(), vec![15, 16, 17]);
+        assert_eq!(
+            migrate(&mut connection, MIGRATIONS).unwrap(),
+            vec![15, 16, 17]
+        );
         assert_eq!(schema_version(&connection).unwrap(), 17);
         let count: i64 = connection
             .query_row("SELECT count(*) FROM documents", [], |r| r.get(0))
