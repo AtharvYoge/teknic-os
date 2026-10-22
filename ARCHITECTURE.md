@@ -543,7 +543,7 @@ Staff), the same as viewing a document.
 The customer screen lists the customer's documents (type, number, date, status) from the database, leaving out
 Trash and keeping cancelled ones. It is a register, not an account ledger.
 
-**Appearance.** The company chooses which logo prints (`AUTO` by language, English, Marathi or both side by side),
+**Appearance.** The company chooses which logo prints (`AUTO` by language, English, Marathi or both, with the Marathi logo directly below the English one),
 the logo height (10–30 mm) and a single text scale (85–125 %); the issuer snapshot captures them at finalization
 (`DATABASE.md` §6.12). The payload carries `layout.fontScale` and `layout.logoHeightMm`; the template multiplies every
 text size by the scale (headings keep their proportions), so larger text wraps and flows onto more pages instead of

@@ -11,7 +11,7 @@ import { requireDocument, type DocumentDeps } from "./context";
 export interface PdfRenderRequest {
   fileName: string;
   data: string;
-  /** Printed side by side, in this order. At most two. */
+  /** Printed one below the other, in this order. At most two. */
   logos: { mediaType: string; dataBase64: string }[];
 }
 

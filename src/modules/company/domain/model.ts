@@ -29,7 +29,7 @@ export function termsForEveryType<T>(value: T): TermsByType<T> {
 
 /**
  * Which logo client documents print. AUTO: the Marathi logo on Marathi documents when there is
- * one, else the main logo. EN / MR: only that logo. BOTH: side by side. A chosen logo that was
+ * one, else the main logo. EN / MR: only that logo. BOTH: Marathi below English. A chosen logo that was
  * never uploaded is simply left out.
  */
 export const LOGO_DISPLAYS = ["AUTO", "EN", "MR", "BOTH"] as const;

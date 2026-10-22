@@ -11,7 +11,7 @@
 #let text-scale = layout.at("fontScale", default: 1.0)
 #let fs(size) = size * text-scale * 1pt
 #let logo-height = layout.at("logoHeightMm", default: 18) * 1mm
-// Logos never take more than this much of the header width, together.
+// No logo is wider than this. The English logo comes first; the Marathi logo sits directly below it.
 #let logo-box-width = 70mm
 #let logo-gap = 3mm
 
@@ -37,8 +37,8 @@
 // Each logo keeps its aspect ratio: drawn at the configured height, or narrower when it is wide.
 #let logo-paths = d.at("logoPaths", default: ())
 #let logo-cell = if logo-paths.len() > 0 {
-  let each = (logo-box-width - logo-gap * (logo-paths.len() - 1)) / logo-paths.len()
-  stack(dir: ltr, spacing: logo-gap, ..logo-paths.map(path => context {
+  let each = logo-box-width
+  stack(dir: ttb, spacing: logo-gap, ..logo-paths.map(path => context {
     let natural = measure(image(path, height: logo-height))
     if natural.width > each { image(path, width: each) } else { image(path, height: logo-height) }
   }))

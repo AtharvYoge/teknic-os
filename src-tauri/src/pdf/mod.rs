@@ -51,7 +51,7 @@ pub struct PdfLogo {
 pub struct PdfRequest {
     pub file_name: String,
     pub data: String,
-    /// Printed side by side in this order. Empty: no logo.
+    /// Printed one below the other in this order (English, then Marathi). Empty: no logo.
     #[serde(default)]
     pub logos: Vec<PdfLogo>,
 }
@@ -646,7 +646,7 @@ mod tests {
                 let mut found = Vec::new();
                 images(&pages[0], Point::zero(), &mut found);
                 assert_eq!(found.len(), logos.len(), "height {height}");
-                found.sort_by(|a, b| a.0.x.to_raw().total_cmp(&b.0.x.to_raw()));
+                found.sort_by(|a, b| a.0.y.to_raw().total_cmp(&b.0.y.to_raw()));
                 for ((_, size), ratio) in found.iter().zip(&ratios) {
                     assert!(
                         close(size.x / size.y, *ratio),
@@ -660,18 +660,25 @@ mod tests {
                 }
                 for pair in found.windows(2) {
                     assert!(
-                        pair[0].0.x + pair[0].1.x <= pair[1].0.x,
+                        pair[0].0.y + pair[0].1.y <= pair[1].0.y,
                         "logos overlap: {pair:?}"
+                    );
+                    // Stacked: the second logo starts at the same left edge as the first.
+                    assert!(
+                        (pair[0].0.x - pair[1].0.x).abs() < Abs::mm(0.01),
+                        "logos not left-aligned: {pair:?}"
                     );
                 }
                 let first = found.first().unwrap();
-                let last = found.last().unwrap();
                 assert!(first.0.x >= Abs::mm(12.9), "logo left of the margin");
+                let right = found
+                    .iter()
+                    .map(|(at, size)| at.x + size.x)
+                    .fold(Abs::zero(), Abs::max);
                 assert!(
-                    (last.0.x + last.1.x - first.0.x).to_mm() <= 70.01,
+                    (right - first.0.x).to_mm() <= 70.01,
                     "logos wider than the box"
                 );
-                let right = last.0.x + last.1.x;
                 let bottom = found
                     .iter()
                     .map(|(at, size)| at.y + size.y)
