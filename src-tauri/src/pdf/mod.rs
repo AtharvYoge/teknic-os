@@ -177,6 +177,14 @@ fn logo_extension(media_type: &str) -> HostResult<&'static str> {
     }
 }
 
+/// Design images may also be SVG (logos stay PNG, JPEG or WebP, as the company profile allows).
+fn asset_extension(media_type: &str) -> HostResult<&'static str> {
+    match media_type {
+        "image/svg+xml" => Ok("svg"),
+        other => logo_extension(other),
+    }
+}
+
 fn diagnostics(errors: &[SourceDiagnostic]) -> String {
     errors
         .iter()
@@ -236,7 +244,7 @@ fn apply_design(
                 "design image does not match its hash",
             ));
         }
-        let path = format!("/asset-{hex}.{}", logo_extension(&asset.media_type)?);
+        let path = format!("/asset-{hex}.{}", asset_extension(&asset.media_type)?);
         files.push((file_id(&path), Bytes::new(bytes)));
         paths.insert(hex, path);
     }

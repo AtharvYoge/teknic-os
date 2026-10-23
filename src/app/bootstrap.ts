@@ -11,6 +11,8 @@ import {
   getStartupStatus,
   isTauri,
   purgeTrash,
+  readDroppedImage,
+  saveDesignOnHost,
   tauriPdfRenderer,
   type SignedInUser,
 } from "@/core/platform";
@@ -59,6 +61,7 @@ export async function bootstrap(i18nInstance: i18n): Promise<BootstrappedApp> {
     tauriPdfRenderer,
     sessionAccess(async () => authSession()),
     { purge: purgeTrash, backupNow: async (destination) => (await createBusinessBackup(destination)).path },
+    { save: saveDesignOnHost, readImage: readDroppedImage },
   );
   await i18nInstance.changeLanguage(await services.settings.get("ui.language"));
 

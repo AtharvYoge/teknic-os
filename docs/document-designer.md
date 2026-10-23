@@ -1,6 +1,6 @@
 # Document Designer
 
-Status: **Phase 0 done** (draft preview, permanent Trash deletion). The later phases (template designer, layout checks) are not started.
+Status: **Phase 2 done** (canvas editor). Phase 0 (draft preview, permanent Trash deletion) and Phase 1 (design model, validation, renderer, finalize snapshot) are done. Phases 3–7 (panels and inspector, rich text, templates, background remover, true PDF preview and parity) are not started.
 
 ## Phase 0 scope
 
@@ -54,6 +54,18 @@ Status: **Phase 0 done** (draft preview, permanent Trash deletion). The later ph
 4. Bottom-anchored elements (signature, typically) form one non-breaking block pushed to the bottom of the last body page.
 5. With `repeatHeader`, the header band is drawn on every page and the top margin of later pages is raised to the header bottom + 2 mm.
 
+## Phase 2 scope: canvas editor
+
+- **Where:** Company settings → **Document Designer** tab (`src/modules/designer/ui/DesignerTab.tsx`, lazy-loaded from `CompanyPage.tsx`). One design per document type and layout; Discard reloads the saved design. Staff see the same canvas read-only: no save, add or delete controls, and every editor command is a no-op (selection still works).
+- **Editor core** (`src/modules/designer/editor/`, no React): `editor.ts` is the command API (select, marquee, move, resize, rotate, nudge, copy/cut/paste/duplicate, delete, add, images, undo/redo) used by the UI and by tests; `geometry.ts`, `snapping.ts`, `transform.ts`, `history.ts`, `images.ts`, `elements.ts`.
+- **Canvas** (`ui/DesignCanvas.tsx`): A4 at true millimetre scale (96 px per inch at 100 %), zoom 25–400 % (toolbar, Ctrl+=/−/0/1, Ctrl+wheel around the pointer), fit to screen, pan (Space-drag or middle button), mm rulers with the selection highlighted, margin guide, 5 mm grid toggle.
+- **Manipulation:** move, eight resize handles, rotation handle on design elements only (15° steps with Shift, otherwise snaps to right angles within 3°), Shift-click and marquee multi-select, group move and group resize. Nudge 1 mm, 10 mm with Shift. Locked elements are never moved, resized, rotated or deleted.
+- **Smart snapping** (6 screen px): page edges and centre, margins, other visible elements' edges and centres, plus equal spacing between neighbours, with magenta guides and gap labels (in mm). Hold Alt to place freely.
+- **History:** 200 steps. A drag, resize or rotate gesture is one step; repeated nudges and other edits with the same key within 1 s coalesce into one step.
+- **Images:** desktop file drops (Tauri `onDragDropEvent` → `design_read_image`), HTML drops, paste and the Image… picker; up to 8 per drop, offset 5 mm each. Drop on a logo slot or image to replace its picture (keeping its box), elsewhere to place a new image as fit / fill / original size. The logos and images tray drags the company logos and uploaded images onto the page with the pointer; dropping a company logo on its own slot goes back to the profile logo. Crop… reuses `LogoCropDialog` / `logo-crop.ts`. Friendly EN/MR errors for wrong type, over 512 KB, unreadable or mislabelled files.
+- **Saving** goes through the Rust command `design_save` (owner only): it parses, validates and clamps with `validate.rs`, checks and hashes every new image, refuses designs that reference missing images, stores the design and its images in one transaction and writes a `designer.design_saved` audit row. The clamped design comes back to the editor.
+- **Bundle:** the lazy `DesignerTab` chunk is 43.8 kB (15.3 kB gzip). A static import would make the initial bundle 299.2 kB gzip; with lazy loading it is 287.3 kB, against 273.5 kB before Phase 2. The 13.8 kB gzip added up front is the EN/MR strings (about 5 kB), the designer service, the image byte checks and the platform bindings, which the main bundle needs for loading and saving.
+
 ## Decision log
 
 1. **The preview is a finalize that is always rolled back.** `finalizeWithin` contains the exact finalize steps, so the preview uses the same snapshots, calculation and next number. The transaction is then rolled back, so no number is consumed or reserved, the status stays `DRAFT` and no audit row is kept. Because of this, financial calculations are not duplicated or changed. Tests check that the sequences, audit count, status and sealed-version count are unchanged, and that a later finalize gets exactly the provisional number.
@@ -71,3 +83,14 @@ Status: **Phase 0 done** (draft preview, permanent Trash deletion). The later ph
 13. **Fonts:** `NotoSans-Italic.ttf` and `NotoSans-BoldItalic.ttf` were added from notofonts.github.io (latin-greek-cyrillic, hinted, © 2022 The Noto Project Authors, OFL, covered by the existing `OFL.txt`). They are a newer build than the bundled Regular/Bold files.
 14. **Continuation pages** use the first-page margins with the repeated header; a separate continuation layout is Phase 3.
 15. **Placeholder values are formatted in TS** from the same payload the PDF prints; the host prints only whitelisted keys and warns on unknown ones.
+16. **A custom DOM pointer layer instead of react-moveable.** The editor already owns the geometry (rotated resize, group resize, snapping, clamping to the page) for tests and Rust parity, so a library would duplicate it and add a dependency. Elements are absolutely positioned DOM nodes in mm × scale; one pointer handler with pointer capture drives every gesture.
+17. **Images and logos keep their aspect ratio by default**; Shift frees it. Other elements resize freely and Shift keeps the aspect.
+18. **Resize snaps only for unrotated elements**; rotated elements resize in their own frame without snapping.
+19. **Phase 2 edits the first page only.** Continuation design is Phase 3, so the canvas leaves `continuation` untouched.
+20. **Tax Invoice delete guard in the editor:** the last element of each required type can't be deleted (the refusal names it). Full Tax Invoice locks, also enforced in Rust, are Phase 3; `validate.rs` already refuses a Tax Invoice design without them.
+21. **`design_save` validates in Rust before storing** (the migration's "Rust validates on every read" still applies on render). Without the desktop host (tests, browser dev) the service runs the TypeScript mirror and the same SQL in one transaction.
+22. **SVG images are allowed** (PNG, JPEG, WebP, SVG, ≤ 512 KB, signature-checked on both sides). SVGs that contain `<script`, `<foreignObject` or `javascript:` are refused. The PDF host now writes design SVG assets with an `.svg` extension so Typst lays them out (new Rust test).
+23. **Desktop drop positions** come from Tauri in physical pixels and are divided by `devicePixelRatio` before hit-testing the page. While Tauri drag-and-drop is enabled the webview gets no HTML5 file drops, so the desktop path is the Tauri event; HTML drops remain for browser dev and tests.
+24. **The host reads dropped files** (`design_read_image`): owner only, absolute path to a regular file, size checked before reading, at most 512 KB + 1 byte read; the webview never gets file-system access.
+25. **Canvas text is an approximation.** It uses the webview's fonts and shows placeholders as chips with sample data. Typst is the line-break authority, and 1 mm parity with bundled fonts is Phase 7.
+26. **Copies get new ids and a shared new group id, and lose `locked`.** Paste offsets grow 5 mm per paste and are clamped to the page.

@@ -242,3 +242,38 @@ fn a_design_image_must_match_its_hash() {
     let prepared = prepare(&data, &[], &[]).unwrap();
     assert!(prepared.warnings.iter().any(|w| w.code == "asset_missing"));
 }
+
+#[test]
+fn an_svg_design_image_is_laid_out() {
+    let svg = br##"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><rect width="40" height="20" fill="#C00000"/></svg>"##;
+    let sha = crate::design::assets::sha256_hex(svg);
+    let mut design: Value = serde_json::from_str(FREE).unwrap();
+    design["firstPage"]["elements"].as_array_mut().unwrap().push(json!({
+        "id": "svg", "type": "image", "name": "Image", "xMm": 20, "yMm": 230, "wMm": 40, "hMm": 20,
+        "anchor": "top", "props": { "asset": sha }
+    }));
+    let data = with_design(ENGLISH, &design, "QUOTATION");
+    let asset = PdfAsset {
+        sha256: sha,
+        media_type: "image/svg+xml".into(),
+        data_base64: base64::engine::general_purpose::STANDARD.encode(svg),
+    };
+    let prepared = prepare(&data, &[], &[asset]).unwrap();
+    assert!(!prepared.warnings.iter().any(|w| w.code == "asset_missing"));
+    let document = compile(&prepared).unwrap();
+    let mut found = Vec::new();
+    for page in document.pages() {
+        collect_images(&page.frame, &mut found);
+    }
+    assert!(!found.is_empty(), "the SVG is drawn");
+}
+
+fn collect_images(frame: &Frame, out: &mut Vec<()>) {
+    for (_, item) in frame.items() {
+        match item {
+            FrameItem::Image(..) => out.push(()),
+            FrameItem::Group(group) => collect_images(&group.frame, out),
+            _ => {}
+        }
+    }
+}

@@ -12,6 +12,7 @@ export interface Actor {
 
 export type Permission =
   | "company.write"
+  | "design.write"
   | "customer.write"
   | "product.write"
   | "document.draft"

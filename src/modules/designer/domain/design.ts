@@ -166,7 +166,8 @@ export interface DesignIssue {
 
 export type DesignCheck = { ok: true; design: Design; warnings: DesignIssue[] } | { ok: false; errors: DesignIssue[] };
 
-const TAX_INVOICE_REQUIRED: readonly ElementType[] = ["companyInfo", "docMeta", "billTo", "itemsTable", "hsnSummary"];
+/** Elements a Tax Invoice must print (Rust `TAX_INVOICE_REQUIRED`): movable, never removable. */
+export const TAX_INVOICE_REQUIRED: readonly ElementType[] = ["companyInfo", "docMeta", "billTo", "itemsTable", "hsnSummary"];
 
 export function resolveColour(value: string, brand: Brand | undefined): string | null {
   if (HEX.test(value)) return value.toUpperCase();

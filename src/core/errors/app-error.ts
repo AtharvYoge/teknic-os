@@ -46,6 +46,7 @@ export type ErrorCode =
   | "PDF_FAILED"
   | "FOLDER_FAILED"
   | "TRASH_FILES_FAILED"
+  | "DESIGN_REFUSED"
   | "NOT_AUTHORIZED";
 
 export type ErrorMessageKey = `errors.${keyof typeof en.errors}`;

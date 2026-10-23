@@ -25,6 +25,8 @@ export { recognizeHistoricalFile } from "./ocr";
 export type { HistoricalOcrPage } from "./ocr";
 export type { ListedHistoricalFile } from "./files";
 export { purgeTrash, tauriPdfRenderer } from "./pdf";
+export { hostMessage, onFileDrag, readDroppedImage, saveDesignOnHost } from "./design";
+export type { DesignSaveReport, DesignSaveRequest, DroppedImage, FileDragEvent } from "./design";
 export type { PdfRenderRequest, PurgeReport, PurgeRequest } from "./pdf";
 export { aiCredentialClear, aiCredentialConfigured, aiCredentialSet, aiCredentialStatus, aiFailureOf, completeAi } from "./ai";
 export type { AiCompletionRequest, AiCredentialStatus, AiFailure } from "./ai";

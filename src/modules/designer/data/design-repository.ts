@@ -63,3 +63,46 @@ export async function loadDesignAssets(db: SqlExecutor, hashes: readonly string[
   );
   return rows.map((row) => ({ sha256: row.sha256, mediaType: row.media_type, dataBase64: hexToBase64(row.bytes_hex) }));
 }
+
+/** Uploaded originals, newest first, for the logos and assets tray (at most 200). */
+export async function listOriginalAssets(db: SqlExecutor): Promise<(DesignAsset & { name: string | null })[]> {
+  const rows = await selectRows(
+    db,
+    z.object({ sha256: column.text(), media_type: column.text(), bytes_hex: column.text(), name: column.text().nullable() }),
+    "SELECT sha256, media_type, hex(bytes) AS bytes_hex, name FROM design_assets WHERE kind = 'original' ORDER BY created_at DESC, sha256 LIMIT 200",
+  );
+  return rows.map((row) => ({ sha256: row.sha256, mediaType: row.media_type, dataBase64: hexToBase64(row.bytes_hex), name: row.name }));
+}
+
+/** Stores an image once by its hash. The caller has checked the bytes and the hash. */
+export async function storeAssetSql(
+  db: SqlExecutor,
+  asset: { sha256: string; mediaType: string; name: string | null },
+  bytesHex: string,
+  now: string,
+): Promise<void> {
+  await db.execute(
+    `INSERT INTO design_assets (sha256, media_type, bytes, kind, name, created_at)
+     VALUES (?, ?, unhex(?), 'original', ?, ?)
+     ON CONFLICT (sha256) DO NOTHING`,
+    [asset.sha256, asset.mediaType, bytesHex, asset.name, now],
+  );
+}
+
+/** Writes the working design of one type and layout. The caller has validated it. */
+export async function storeDesignSql(
+  db: SqlExecutor,
+  type: DesignDocumentType,
+  layout: DesignLayout,
+  json: string,
+  now: string,
+  userId: string | null,
+): Promise<void> {
+  await db.execute(
+    `INSERT INTO document_designs (document_type, layout, design_json, updated_at, updated_by)
+     VALUES (?, ?, ?, ?, ?)
+     ON CONFLICT (document_type, layout) DO UPDATE SET
+       design_json = excluded.design_json, updated_at = excluded.updated_at, updated_by = excluded.updated_by`,
+    [type, layout, json, now, userId],
+  );
+}

@@ -1,4 +1,5 @@
 export { captureDesignSnapshot } from "./application/snapshot";
+export { createDesignerService, type DesignerHost, type DesignerService, type LoadedDesign } from "./application/designer-service";
 export { loadBrandColours, loadDesignAssets, loadDesignJson, type DesignAsset } from "./data/design-repository";
 export {
   CLASSIC_DESIGN,

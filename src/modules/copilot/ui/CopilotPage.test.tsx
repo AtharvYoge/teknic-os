@@ -11,6 +11,7 @@ import { createUlid } from "@/core/ids";
 import { createI18n } from "@/i18n";
 import { createCompanyService, emptyCompanyInput } from "@/modules/company";
 import { createCustomerService, emptyCustomerInput } from "@/modules/customers";
+import { createDesignerService } from "@/modules/designer";
 import { createDocumentService } from "@/modules/documents";
 import { createHistoricalService } from "@/modules/historical/services/historical-service";
 import { createProductService, emptyProductInput } from "@/modules/products";
@@ -61,6 +62,7 @@ describe("CopilotPage", () => {
       products: createProductService(db),
       documents: createDocumentService(db, { clock: { ulid: createUlid, now: () => "2030-06-15T04:30:00.000Z" } }),
       historical: createHistoricalService(db),
+      designer: createDesignerService(db),
     };
     await services.company.save({
       ...emptyCompanyInput(),

@@ -2,6 +2,7 @@ import type { SqlDatabase } from "@/core/database";
 import type { AppPaths, PurgeReport, PurgeRequest } from "@/core/platform";
 import { createCompanyService, type CompanyService } from "@/modules/company";
 import { createCustomerService, type CustomerService } from "@/modules/customers";
+import { createDesignerService, type DesignerHost, type DesignerService } from "@/modules/designer";
 import { createDocumentService, type DocumentService, type PdfRenderer } from "@/modules/documents";
 import { createHistoricalService, type HistoricalService } from "@/modules/historical/services/historical-service";
 import { createProductService, type ProductService } from "@/modules/products";
@@ -17,6 +18,8 @@ export interface AppServices {
   products: ProductService;
   documents: DocumentService;
   historical: HistoricalService;
+  /** Document Designer: designs, their images and the brand kit. */
+  designer: DesignerService;
   /** Permanent Trash deletion and backups in the Rust host. Null outside the desktop app. */
   trashHost: TrashHost | null;
 }
@@ -34,6 +37,7 @@ export function createServices(
   pdfRenderer?: PdfRenderer,
   access: Access = openAccess(),
   trashHost: TrashHost | null = null,
+  designerHost: DesignerHost | null = null,
 ): AppServices {
   return {
     db,
@@ -43,6 +47,7 @@ export function createServices(
     products: createProductService(db, undefined, undefined, undefined, access),
     documents: createDocumentService(db, { access }, pdfRenderer),
     historical: createHistoricalService(db, access),
+    designer: createDesignerService(db, access, designerHost),
     trashHost,
   };
 }

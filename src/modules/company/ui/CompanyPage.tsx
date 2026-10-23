@@ -1,4 +1,4 @@
-import { useEffect, useId, useState, type ReactNode } from "react";
+import { Suspense, lazy, useEffect, useId, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { useServices } from "@/app/app-context";
 import { Button } from "@/components/ui/Button";
@@ -126,7 +126,51 @@ function StateOptions({ language }: { language: ReturnType<typeof asLanguage> })
 }
 
 /** `cropper` is replaceable for tests; the app crops on a canvas. */
+const DesignerTab = lazy(() => import("@/modules/designer/ui/DesignerTab"));
+
+type CompanyTab = "profile" | "designer";
+const COMPANY_TABS: readonly CompanyTab[] = ["profile", "designer"];
+
 export function CompanyPage({ cropper = canvasCropper }: { cropper?: LogoCropper } = {}) {
+  const { t } = useTranslation();
+  const tabsId = useId();
+  const [tab, setTab] = useState<CompanyTab>("profile");
+  return (
+    <div>
+      <div role="tablist" aria-label={t("company.tabs.label")} className="mx-auto mb-4 flex max-w-4xl gap-1 border-b border-zinc-200">
+        {COMPANY_TABS.map((value) => (
+          <button
+            key={value}
+            type="button"
+            role="tab"
+            id={`${tabsId}-tab-${value}`}
+            aria-selected={tab === value}
+            aria-controls={`${tabsId}-panel`}
+            onClick={() => {
+              setTab(value);
+            }}
+            className={`-mb-px rounded-t border px-3 py-1.5 ${
+              tab === value ? "border-zinc-200 border-b-white bg-white font-medium text-zinc-900" : "border-transparent text-zinc-600"
+            }`}
+          >
+            {t(`company.tabs.${value}`)}
+          </button>
+        ))}
+      </div>
+      <div role="tabpanel" id={`${tabsId}-panel`} aria-labelledby={`${tabsId}-tab-${tab}`}>
+        {tab === "profile" ? (
+          <CompanyProfileForm cropper={cropper} />
+        ) : (
+          <Suspense fallback={<p className="text-zinc-500">{t("designer.loading")}</p>}>
+            <DesignerTab />
+          </Suspense>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function CompanyProfileForm({ cropper }: { cropper: LogoCropper }) {
   const { t, i18n } = useTranslation();
   const { company } = useServices();
   const language = asLanguage(i18n.resolvedLanguage);

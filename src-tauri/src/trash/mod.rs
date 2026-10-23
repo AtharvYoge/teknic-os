@@ -96,7 +96,7 @@ pub struct PurgeReport {
 const CROCKFORD: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 
 /// A ULID: 48-bit milliseconds and 80 random bits, 26 characters.
-fn ulid() -> String {
+pub(crate) fn ulid() -> String {
     let millis = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis())

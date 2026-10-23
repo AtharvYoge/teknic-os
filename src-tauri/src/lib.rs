@@ -109,6 +109,8 @@ pub fn run() {
             commands::pdf::render_preview_pdf,
             commands::pdf::preview_clear,
             commands::pdf::trash_purge,
+            commands::design::design_read_image,
+            commands::design::design_save,
             commands::files::historical_list_files,
             commands::files::historical_read_file,
             commands::ocr::historical_ocr_status,

@@ -1,9 +1,11 @@
 //! Document Designer: the design schema, its validation, and the plan the PDF template lays out.
 //! See docs/document-designer.md.
 
+pub mod assets;
 pub mod model;
 pub mod plan;
 pub mod richtext;
+pub mod store;
 pub mod validate;
 
 #[cfg(test)]
