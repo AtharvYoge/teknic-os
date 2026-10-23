@@ -89,11 +89,11 @@ describe("Trash page: restore needs a number", () => {
     await user.click(within(dialog).getByRole("button", { name: "Restore with this number" }));
     expect(await within(dialog).findByText("Enter a number of 1 or more.")).toBeInTheDocument();
 
-    // A live document's number is refused and nothing changes.
+    // A live document's number is allowed (schema 24), with a warning that names that document.
     await user.clear(input);
     await user.type(input, String(second.sequenceNumber));
-    await user.click(within(dialog).getByRole("button", { name: "Restore with this number" }));
-    expect(await within(dialog).findByText(/already has this number/)).toBeInTheDocument();
+    expect(await within(dialog).findByText(/is already used/)).toBeInTheDocument();
+    expect(within(dialog).getByRole("link", { name: "Open" })).toHaveAttribute("href", expect.stringContaining(`/documents/${second.id}`));
     expect((await services.documents.get(first.id)).trashedAt).not.toBeNull();
 
     // The number the document used to hold is free again (it was released).
@@ -104,14 +104,13 @@ describe("Trash page: restore needs a number", () => {
     expect((await services.documents.get(first.id)).displayNumber).toBe(first.displayNumber);
   });
 
-  it("asks in Marathi and explains a number that a live document holds", async () => {
+  it("asks in Marathi and warns about a number that a live document has", async () => {
     const { second } = await renderTrash("mr");
     const user = userEvent.setup();
     await user.click(await screen.findByRole("button", { name: "परत आणा" }));
     const dialog = await screen.findByRole("alertdialog");
     expect(within(dialog).getByText("परत आणल्यावर या दस्तऐवजाला कोणता क्रमांक असेल ते लिहा.")).toBeInTheDocument();
     await user.type(within(dialog).getByRole("textbox"), String(second.sequenceNumber));
-    await user.click(within(dialog).getByRole("button", { name: "या क्रमांकासह परत आणा" }));
-    expect(await within(dialog).findByText(/चालू दस्तऐवजाकडे/)).toBeInTheDocument();
+    expect(await within(dialog).findByText(/आधीच वापरला आहे/)).toBeInTheDocument();
   });
 });

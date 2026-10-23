@@ -66,7 +66,7 @@ describe("local authorization", () => {
 
     const numbering = await staffServices.documents.numbering();
     await expect(
-      staffServices.documents.updateNumbering({ documentType: "QUOTATION", prefix: "XX", sequenceDigits: 3, nextSequence: 9 }),
+      staffServices.documents.updateNumbering({ documentType: "QUOTATION", prefix: "XX", sequenceDigits: 3 }),
     ).rejects.toMatchObject({ code: "NOT_AUTHORIZED" });
     expect(await open.documents.numbering()).toEqual(numbering);
 

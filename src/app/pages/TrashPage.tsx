@@ -15,6 +15,7 @@ import { asLanguage } from "@/i18n";
 import type { PurgeReport, PurgeRequest } from "@/core/platform";
 import type { TrashedCustomer } from "@/modules/customers";
 import { DocumentValidationError, emptySearch, type DocumentListItem } from "@/modules/documents";
+import { NumberCheckNotice } from "@/modules/documents/ui/NumberCheckNotice";
 import { StatusBadge, controlClass, validationMessage } from "@/modules/documents/ui/shared";
 import { daysLeftInTrash } from "../trash-retention";
 
@@ -423,6 +424,18 @@ export function TrashPage() {
                                     {renumbering.error}
                                   </p>
                                 )}
+                                <NumberCheckNotice
+                                  request={
+                                    /^\d+$/.test(renumbering.value.trim()) && Number(renumbering.value.trim()) >= 1
+                                      ? {
+                                          type: item.type,
+                                          documentId: item.id,
+                                          documentDate: item.documentDate,
+                                          number: renumbering.value.trim(),
+                                        }
+                                      : null
+                                  }
+                                />
                                 <p className="text-amber-900">{t("trash.renumberWarning")}</p>
                                 <div className="flex gap-2">
                                   <Button

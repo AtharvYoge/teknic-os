@@ -13,7 +13,7 @@ import {
   documentNotTrashable,
 } from "../domain/errors";
 import type { CommercialDocument } from "../domain/model";
-import { MAX_SEQUENCE, formatDisplayNumber } from "../domain/numbering";
+import { MAX_SEQUENCE, formatDisplayNumber, formatNumberWithPart, sequenceOfPart } from "../domain/numbering";
 import { isTermsUrl, termsSha256 } from "../domain/terms-qr";
 import { versionToInput } from "../domain/text";
 import { DocumentValidationError, parseDraftInput, type FieldError } from "../domain/validation";
@@ -74,7 +74,9 @@ export async function finalizeWithin(deps: DocumentDeps, tx: SqlExecutor, id: st
   else if (company.stateCode === null) fields.push({ path: "issuer", code: "issuerState" });
   if (company && document.type === "TAX_INVOICE" && company.gstin === null) fields.push({ path: "issuer", code: "issuerGstin" });
 
-  const customer = document.customerId ? await createCustomerRepository(tx).load(document.customerId) : null;
+  // A revision may name another customer; the document row takes it in the same write as the version.
+  const customerId = pending ? (document.revisionCustomerId ?? document.customerId) : document.customerId;
+  const customer = customerId ? await createCustomerRepository(tx).load(customerId) : null;
   if (!customer) fields.push({ path: "customer", code: "customerRequired" });
   else if (customer.stateCode === null && version.placeOfSupplyStateCode === null) {
     fields.push({ path: "customer", code: "customerState" });
@@ -118,8 +120,15 @@ export async function finalizeWithin(deps: DocumentDeps, tx: SqlExecutor, id: st
   let displayNumber = document.displayNumber ?? "";
   if (!pending) {
     const series = await repository.series(document.type);
-    sequence = await repository.allocateSequence(document.type, fiscalYear);
-    displayNumber = formatDisplayNumber(series, fiscalYear, sequence);
+    const requested = document.requestedNumber ?? null;
+    if (requested === null) {
+      sequence = await repository.allocateSequence(document.type, fiscalYear);
+      displayNumber = formatDisplayNumber(series, fiscalYear, sequence);
+    } else {
+      // A chosen number is used as saved, even when another document has it (the editor warned).
+      sequence = sequenceOfPart(requested);
+      displayNumber = formatNumberWithPart(series, fiscalYear, requested);
+    }
   }
 
   const termsQr = qrLink;
@@ -145,13 +154,22 @@ export async function finalizeWithin(deps: DocumentDeps, tx: SqlExecutor, id: st
     // The audit row comes first: the database allows the version switch only when it exists.
     await deps.audit(
       tx,
-      auditRecord(deps, "document.revised", id, "Revised finalized document", { versionId: document.version.id }, {
-        versionId: version.id,
-        displayNumber,
-        grandTotalPaise: result.grandTotalPaise,
-      }),
+      auditRecord(
+        deps,
+        "document.revised",
+        id,
+        "Revised finalized document",
+        { versionId: document.version.id, customerId: document.customerId, spiral: document.version.spiral !== null },
+        {
+          versionId: version.id,
+          customerId: customer.id,
+          spiral: version.spiral !== null,
+          displayNumber,
+          grandTotalPaise: result.grandTotalPaise,
+        },
+      ),
     );
-    await repository.setCurrentVersion(id, version.id);
+    await repository.reviseTo(id, version.id, customer.id);
     return requireDocument(repository, id);
   }
   await repository.markFinalized(id, fiscalYear, sequence, displayNumber);
@@ -305,9 +323,8 @@ export interface RenumberRequest {
 export const MAX_RENUMBER = MAX_SEQUENCE;
 
 /**
- * The checks for the number chosen on restore, with nothing written: a whole number of 1 or more that no
- * other document of this type and fiscal year holds. Documents in Trash hold no number, so only live
- * documents (and a document whose number was never released) can hold it.
+ * The checks for the number chosen on restore, with nothing written: a whole number of 1 or more. A number
+ * another document already has is allowed (the screen names that document first).
  */
 async function checkNumber(
   repository: DocumentRepository,
@@ -323,8 +340,7 @@ async function checkNumber(
   }
   const series = await repository.series(document.type);
   const displayNumber = formatDisplayNumber(series, document.fiscalYear, request.sequence);
-  const holder = await repository.numberHolder(document.type, document.fiscalYear, request.sequence, displayNumber, document.id);
-  if (holder) throw new DocumentValidationError([{ path: "newSequence", code: "renumberTaken" }]);
+  // Another document may already have this number (schema 24): Trash warns, it does not refuse.
   return { sequence: request.sequence, displayNumber, fiscalYear: document.fiscalYear };
 }
 

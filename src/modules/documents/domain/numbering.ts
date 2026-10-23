@@ -41,6 +41,40 @@ export function shownNumber(displayNumber: string | null): string | null {
 
 export const PREFIX_PATTERN = /^[A-Z0-9-]{1,16}$/;
 
+/** The chosen last part of a number: 1 to 8 uppercase letters or digits (schema 24). */
+export const NUMBER_PART_PATTERN = /^[0-9A-Z]{1,8}$/;
+
+/**
+ * The number part as stored: trimmed and upper-cased; digits only are padded to the series width
+ * ("12" → "012"), a part with letters is kept as typed ("12a" → "12A"). Null when it is not valid.
+ */
+export function normalizeNumberPart(text: string, sequenceDigits: number): string | null {
+  const part = text.trim().toUpperCase();
+  if (!NUMBER_PART_PATTERN.test(part)) return null;
+  if (/^[0-9]+$/.test(part)) {
+    const value = Number(part);
+    if (value < 1 || value > MAX_SEQUENCE) return null;
+    return String(value).padStart(sequenceDigits, "0");
+  }
+  return part;
+}
+
+/** True when the part has letters: such a number is never used to find the next free number. */
+export function isAlphanumericPart(part: string): boolean {
+  return /[A-Z]/.test(part);
+}
+
+/** The sequence stored for a part: its value, or for "012A" its leading digits (at least 1). */
+export function sequenceOfPart(part: string): number {
+  const digits = /^[0-9]*/.exec(part)?.[0] ?? "";
+  return Math.max(1, Math.min(MAX_SEQUENCE, digits === "" ? 1 : Number(digits)));
+}
+
+/** PREFIX/FY/PART, the same shape as an automatic number. */
+export function formatNumberWithPart(series: NumberSeries, fiscalYear: string, part: string): string {
+  return `${series.prefix}/${fiscalYear}/${part}`;
+}
+
 export function formatDisplayNumber(series: NumberSeries, fiscalYear: string, sequence: number): string {
   if (!Number.isSafeInteger(sequence) || sequence < 1) throw new RangeError(`Invalid sequence ${String(sequence)}`);
   return `${series.prefix}/${fiscalYear}/${String(sequence).padStart(series.sequenceDigits, "0")}`;

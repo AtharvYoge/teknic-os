@@ -46,6 +46,36 @@ pub fn pdf_file_base(display_number: &str) -> String {
     base
 }
 
+/// The file name base of one document's PDFs. Numbers may repeat (schema 24), so while another
+/// document of its type has the same number (same text, any case) it gets `_<last 6 of its id>`
+/// appended, and two documents never write the same file. Matches the webview's `fileSuffix`.
+pub fn document_file_base(
+    connection: &Connection,
+    document_id: &str,
+    document_type: &str,
+    display_number: &str,
+) -> HostResult<String> {
+    let base = pdf_file_base(display_number);
+    let shared: bool = connection.query_row(
+        "SELECT EXISTS (SELECT 1 FROM documents d WHERE d.document_type = ?1
+           AND upper(d.display_number) = upper(?2) AND d.id <> ?3)",
+        [document_type, display_number, document_id],
+        |row| row.get(0),
+    )?;
+    if !shared {
+        return Ok(base);
+    }
+    let tail: String = document_id
+        .chars()
+        .rev()
+        .take(6)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .collect();
+    Ok(format!("{base}_{tail}"))
+}
+
 /// English, Marathi, and their cancelled variants.
 fn stems(base: &str) -> [String; 4] {
     [
@@ -149,13 +179,53 @@ fn issued_documents(
     Ok(rows.collect::<Result<_, _>>()?)
 }
 
-/// Files in `dir` named for `display_number` and holding that document's PDF.
-fn matching_files(dir: &Path, display_number: &str) -> HostResult<Vec<PathBuf>> {
+/// After a revision that changed the customer or the standard/spiral layout (schema 25): removes
+/// this document's copies from the type folder it was in before, read from the latest
+/// `document.revised` audit row. Only TEKNIC OS PDFs of this number under this document's own
+/// file names are removed; the new copy is written by the caller. Returns what was removed.
+pub fn remove_moved_copies(
+    connection: &Connection,
+    customers_root: &Path,
+    current: (&str, &str, &str),
+    customer_id: &str,
+    spiral: bool,
+) -> HostResult<Vec<PathBuf>> {
+    let (document_id, document_type, display_number) = current;
+    let before: Option<(Option<String>, Option<bool>)> = connection
+        .query_row(
+            "SELECT json_extract(old_value, '$.customerId'), json_extract(old_value, '$.spiral')
+             FROM audit_logs WHERE action = 'document.revised' AND entity_type = 'document'
+               AND entity_id = ?1 ORDER BY rowid DESC LIMIT 1",
+            [document_id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?;
+    let Some((Some(old_customer), old_spiral)) = before else {
+        return Ok(Vec::new());
+    };
+    let old_spiral = old_spiral.unwrap_or(spiral);
+    if old_customer == customer_id && old_spiral == spiral {
+        return Ok(Vec::new());
+    }
+    let Some(folder) = find_customer_folder(customers_root, &old_customer)? else {
+        return Ok(Vec::new());
+    };
+    let dir = document_dir(&folder, document_type, old_spiral)?;
+    let base = document_file_base(connection, document_id, document_type, display_number)?;
+    let files = matching_files(&dir, &base, display_number)?;
+    for file in &files {
+        fs::remove_file(file)?;
+    }
+    Ok(files)
+}
+
+/// Files in `dir` named with `base` and holding the PDF of `display_number`.
+fn matching_files(dir: &Path, base: &str, display_number: &str) -> HostResult<Vec<PathBuf>> {
     let mut found = Vec::new();
     if !is_real_dir(dir) {
         return Ok(found);
     }
-    let stems = stems(&pdf_file_base(display_number));
+    let stems = stems(base);
     for entry in fs::read_dir(dir)? {
         let path = entry?.path();
         let name = path
@@ -200,15 +270,32 @@ pub fn document_files_numbered(
     if let Some(number) = number {
         document.display_number = number.to_owned();
     }
-    let base = pdf_file_base(&document.display_number);
-    let others: Vec<IssuedDocument> = issued_documents(connection, "d.id <> ?1", document_id)?
-        .into_iter()
-        .filter(|other| !other.trashed && pdf_file_base(&other.display_number) == base)
-        .collect();
+    let base = document_file_base(
+        connection,
+        &document.id,
+        &document.document_type,
+        &document.display_number,
+    )?;
+    let mut others: Vec<IssuedDocument> = Vec::new();
+    for other in issued_documents(connection, "d.id <> ?1", document_id)? {
+        let other_base = document_file_base(
+            connection,
+            &other.id,
+            &other.document_type,
+            &other.display_number,
+        )?;
+        if !other.trashed && other_base == base {
+            others.push(other);
+        }
+    }
 
     let mut files = Vec::new();
     if others.is_empty() {
-        files.extend(matching_files(&paths.generated, &document.display_number)?);
+        files.extend(matching_files(
+            &paths.generated,
+            &base,
+            &document.display_number,
+        )?);
     }
     let shares_folder = others.iter().any(|other| {
         other.document_type == document.document_type
@@ -218,7 +305,7 @@ pub fn document_files_numbered(
     if let (Some(customer_id), false) = (&document.customer_id, shares_folder) {
         if let Some(folder) = find_customer_folder(&paths.customers, customer_id)? {
             let dir = document_dir(&folder, &document.document_type, document.spiral)?;
-            files.extend(matching_files(&dir, &document.display_number)?);
+            files.extend(matching_files(&dir, &base, &document.display_number)?);
         }
     }
     Ok(files)
@@ -315,7 +402,13 @@ pub fn remove_customer_files(
     let mut owned = Vec::new();
     for document in &documents {
         let dir = document_dir(&folder, &document.document_type, document.spiral)?;
-        owned.extend(matching_files(&dir, &document.display_number)?);
+        let base = document_file_base(
+            connection,
+            &document.id,
+            &document.document_type,
+            &document.display_number,
+        )?;
+        owned.extend(matching_files(&dir, &base, &document.display_number)?);
     }
     result.removed = remove_all(paths, &owned)?;
 
@@ -379,10 +472,22 @@ pub fn restore_customer_files(
             continue;
         }
         // The generated file is only this document's when no other active document shares the name.
-        let base = pdf_file_base(&document.display_number);
-        let shared = issued_documents(connection, "d.id <> ?1", &document.id)?
-            .iter()
-            .any(|other| !other.trashed && pdf_file_base(&other.display_number) == base);
+        let base = document_file_base(
+            connection,
+            &document.id,
+            &document.document_type,
+            &document.display_number,
+        )?;
+        let mut shared = false;
+        for other in issued_documents(connection, "d.id <> ?1", &document.id)? {
+            let other_base = document_file_base(
+                connection,
+                &other.id,
+                &other.document_type,
+                &other.display_number,
+            )?;
+            shared |= !other.trashed && other_base == base;
+        }
         if shared {
             continue;
         }

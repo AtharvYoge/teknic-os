@@ -176,7 +176,7 @@ describe("document deletion and Trash", () => {
     expect(rows[0]?.old_value).not.toContain("NC Cutter");
   });
 
-  it("never deletes a finalized or cancelled document, but can hide and restore it without reusing its number", async () => {
+  it("never deletes a finalized or cancelled document, but can hide it and restore it under a number", async () => {
     const { db, services, customer, draftFor } = await seed();
     const first = await services.documents.finalize((await services.documents.createDraft("QUOTATION", await draftFor(customer.id))).id);
     const draft = await services.documents.createDraft("QUOTATION", await draftFor(customer.id));
@@ -196,7 +196,8 @@ describe("document deletion and Trash", () => {
     expect((await services.documents.search({ ...emptySearch(), trashed: true })).map((row) => row.id)).toEqual([first.id]);
 
     const second = await services.documents.finalize(draft.id);
-    expect(second.sequenceNumber).toBe((first.sequenceNumber ?? 0) + 1);
+    // The trashed document holds no number, so the next free number is its old one again (schema 24).
+    expect(second.sequenceNumber).toBe(first.sequenceNumber);
 
     const cancelled = await services.documents.cancel(second.id, "Entered by mistake");
     expect((await services.documents.moveToTrash(cancelled.id)).trashedAt).not.toBeNull();

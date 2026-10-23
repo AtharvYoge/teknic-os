@@ -12,10 +12,12 @@ import { controlClass, errorsByPath, validationMessage } from "./shared";
 interface Draft {
   prefix: string;
   sequenceDigits: string;
-  nextSequence: string;
 }
 
-/** Typed numbering per document type for the current fiscal year. Numbers are allocated only at finalization. */
+/**
+ * Prefix and width per document type, with the next free number for the current fiscal year. The next
+ * number is not set here: it follows the highest plain number in use, and a draft may choose its own.
+ */
 export function NumberingPanel() {
   const { t } = useTranslation();
   const { documents } = useServices();
@@ -45,7 +47,6 @@ export function NumberingPanel() {
     drafts[row.series.documentType] ?? {
       prefix: row.series.prefix,
       sequenceDigits: String(row.series.sequenceDigits),
-      nextSequence: String(row.nextSequence),
     };
 
   const save = async (row: NumberingRow) => {
@@ -58,7 +59,6 @@ export function NumberingPanel() {
         documentType: type,
         prefix: draft.prefix,
         sequenceDigits: /^\d+$/.test(draft.sequenceDigits) ? Number(draft.sequenceDigits) : Number.NaN,
-        nextSequence: /^\d+$/.test(draft.nextSequence) ? Number(draft.nextSequence) : Number.NaN,
       });
       setRows((current) => current?.map((item) => (item.series.documentType === type ? updated : item)) ?? null);
       setDrafts((current) => ({ ...current, [type]: undefined }));
@@ -93,7 +93,7 @@ export function NumberingPanel() {
               setDrafts((current) => ({ ...current, [type]: { ...draft, ...partial } }));
             };
             return (
-              <div key={type} className="grid items-end gap-3 sm:grid-cols-[12rem_8rem_6rem_10rem_1fr_auto]">
+              <div key={type} className="grid items-end gap-3 sm:grid-cols-[12rem_8rem_6rem_1fr_auto]">
                 <span className="pb-1.5 font-medium text-zinc-900">{t(`documents.types.${type}`)}</span>
                 <label className="text-zinc-600" htmlFor={`${formId}-${type}-prefix`}>
                   {t("settings.numberingPrefix")}
@@ -118,21 +118,8 @@ export function NumberingPanel() {
                     className={controlClass(message("sequenceDigits") !== null)}
                   />
                 </label>
-                <label className="text-zinc-600" htmlFor={`${formId}-${type}-next`}>
-                  {t("settings.numberingNext", { year: row.fiscalYear })}
-                  <input
-                    id={`${formId}-${type}-next`}
-                    value={draft.nextSequence}
-                    inputMode="numeric"
-                    onChange={(event) => {
-                      setDraft({ nextSequence: event.target.value });
-                    }}
-                    className={controlClass(message("nextSequence") !== null)}
-                  />
-                </label>
                 <span className="pb-1.5 text-zinc-600">
                   {t("settings.numberingPreview")}: <span className="font-mono text-zinc-900">{row.nextDisplayNumber}</span>
-                  <span className="ml-2 text-zinc-500">{t("settings.numberingLowest", { number: row.lowestAllowed })}</span>
                   {saved === type && <span className="ml-2 text-brand-700">{t("common.saved")}</span>}
                 </span>
                 <Button
@@ -142,10 +129,10 @@ export function NumberingPanel() {
                 >
                   {t("settings.numberingSave")}
                 </Button>
-                {[message("prefix"), message("sequenceDigits"), message("nextSequence")]
+                {[message("prefix"), message("sequenceDigits")]
                   .filter((text): text is string => text !== null)
                   .map((text) => (
-                    <p key={text} className="text-red-700 sm:col-span-6">
+                    <p key={text} className="text-red-700 sm:col-span-5">
                       {text}
                     </p>
                   ))}

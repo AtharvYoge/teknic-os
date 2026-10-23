@@ -137,7 +137,8 @@ describe("document schema", () => {
         "UPDATE documents SET status = 'FINALIZED', fiscal_year = ?, sequence_number = ?, display_number = 'QTN/other' WHERE id = ?",
         [finalized.fiscalYear, finalized.sequenceNumber, other.id],
       ),
-    ).rejects.toMatchObject({ code: "DB_UNIQUE_VIOLATION" });
+    // Schema 24 (user-approved): a repeated number is allowed; the editor warns instead.
+    ).resolves.toMatchObject({ changes: 1 });
   });
 });
 
@@ -326,23 +327,90 @@ describe("numbering", () => {
     expect((await s.documents.finalize((await make("QUOTATION", "2031-03-31")).id)).displayNumber).toBe("QTN/2030-31/006");
     expect((await s.documents.finalize((await make("QUOTATION", "2031-04-01")).id)).displayNumber).toBe("QTN/2031-32/001");
 
-    await s.documents.updateNumbering({ documentType: "QUOTATION", prefix: "tq", sequenceDigits: 4, nextSequence: 45 });
-    expect((await s.documents.finalize((await make("QUOTATION")).id)).displayNumber).toBe("TQ/2030-31/0045");
-    await expect(
-      s.documents.updateNumbering({ documentType: "QUOTATION", prefix: "TQ", sequenceDigits: 4, nextSequence: 10 }),
-    ).rejects.toSatisfy((error) => error instanceof DocumentValidationError && error.fields[0]?.code === "sequenceInUse");
+    // Prefix and width are set in Settings; the next number is never set by hand.
+    await s.documents.updateNumbering({ documentType: "QUOTATION", prefix: "tq", sequenceDigits: 4 });
+    expect((await s.documents.finalize((await make("QUOTATION")).id)).displayNumber).toBe("TQ/2030-31/0007");
     const rows = await s.documents.numbering();
-    expect(rows.find((row) => row.series.documentType === "QUOTATION")?.nextDisplayNumber).toBe("TQ/2030-31/0046");
+    expect(rows.find((row) => row.series.documentType === "QUOTATION")?.nextDisplayNumber).toBe("TQ/2030-31/0008");
   });
 
-  it("allocates a gap-free sequence from the repository in one transaction", async () => {
+  it("takes the next free number from the documents, raising the stored counter only to follow", async () => {
     const db = createMigratedDatabase();
-    const numbers = await Promise.all(
-      Array.from({ length: 20 }, () =>
-        db.transaction((tx) => createDocumentRepository(tx).allocateSequence("TAX_INVOICE", "2030-31"), { label: "test.allocate" }),
-      ),
-    );
-    expect([...numbers].sort((a, b) => a - b)).toEqual(Array.from({ length: 20 }, (_, index) => index + 1));
+    const next = () => db.transaction((tx) => createDocumentRepository(tx).allocateSequence("TAX_INVOICE", "2030-31"), { label: "test.allocate" });
+    expect(await next()).toBe(1);
+    // Nothing finalized yet: still 1. The counter row never decreases.
+    expect(await next()).toBe(1);
+  });
+});
+
+describe("manual document numbers (schema 24)", () => {
+  async function chosen(s: Setup, number: string, options: { type?: "QUOTATION" | "TAX_INVOICE"; date?: string } = {}) {
+    const input = await draftFor(s, s.interCustomerId, [await cutterLine(s)], { documentDate: options.date ?? "2030-04-01" });
+    return s.documents.createDraft(options.type ?? "QUOTATION", { ...input, number });
+  }
+
+  it("uses a chosen number, pads digits, keeps letters, and fills blanks with the next free plain number", async () => {
+    const s = await setup();
+    expect((await s.documents.finalize((await chosen(s, "12")).id)).displayNumber).toBe("QTN/2030-31/012");
+    expect((await s.documents.finalize((await chosen(s, "012a")).id)).displayNumber).toBe("QTN/2030-31/012A");
+    expect((await s.documents.finalize((await chosen(s, "4500")).id)).displayNumber).toBe("QTN/2030-31/4500");
+    // Blank: the highest plain number plus 1; 012A does not count and the gap 1 to 11 stays.
+    expect((await s.documents.finalize((await chosen(s, "")).id)).displayNumber).toBe("QTN/2030-31/4501");
+    expect((await s.documents.finalize((await chosen(s, "AB")).id)).displayNumber).toBe("QTN/2030-31/AB");
+    expect((await s.documents.finalize((await chosen(s, "")).id)).displayNumber).toBe("QTN/2030-31/4502");
+  });
+
+  it("refuses a part that is not 1 to 8 letters or digits", async () => {
+    const s = await setup();
+    for (const bad of ["0", "000", "12/3", "ABCDEFGHI", "1 2", "१२"]) {
+      await expect(chosen(s, bad)).rejects.toMatchObject({ fields: [{ path: "number", code: "number" }] });
+    }
+  });
+
+  it("allows a repeated number, names the other document, and compares without case", async () => {
+    const s = await setup();
+    const first = await s.documents.finalize((await chosen(s, "12a")).id);
+    const draft = await chosen(s, "012A");
+    const check = await s.documents.checkNumber({ type: "QUOTATION", documentId: draft.id, documentDate: "2030-04-01", number: "012A" });
+    expect(check).toMatchObject({ displayNumber: "QTN/2030-31/012A", alphanumeric: true, provisional: false });
+    expect(check.duplicates).toEqual([]);
+    const same = await s.documents.checkNumber({ type: "QUOTATION", documentId: draft.id, documentDate: "2030-04-01", number: "12a" });
+    expect(same.duplicates).toEqual([
+      expect.objectContaining({ id: first.id, type: "QUOTATION", status: "FINALIZED", displayNumber: "QTN/2030-31/12A", customerName: "Sample Customer", documentDate: "2030-04-01", trashed: false }),
+    ]);
+    const blank = await s.documents.checkNumber({ type: "QUOTATION", documentId: null, documentDate: "2030-04-01", number: "" });
+    expect(blank).toMatchObject({ displayNumber: "QTN/2030-31/001", provisional: true, duplicates: [] });
+    const twice = await s.documents.finalize((await chosen(s, "12a")).id);
+    expect(twice.displayNumber).toBe(first.displayNumber);
+    // The later one is a new, independent document, not a revision of the first.
+    expect(twice.id).not.toBe(first.id);
+    expect((await s.documents.get(first.id)).version).toEqual(first.version);
+    expect(twice.fileSuffix).toBe(`_${twice.id.slice(-6)}`);
+  });
+
+  it("puts the fiscal year of the document date in the number, across the 31 March boundary", async () => {
+    const s = await setup();
+    expect((await s.documents.finalize((await chosen(s, "7", { date: "2031-03-31" })).id)).displayNumber).toBe("QTN/2030-31/007");
+    expect((await s.documents.finalize((await chosen(s, "7", { date: "2031-04-01" })).id)).displayNumber).toBe("QTN/2031-32/007");
+    const check = await s.documents.checkNumber({ type: "QUOTATION", documentId: null, documentDate: "2031-04-01", number: "" });
+    expect(check.displayNumber).toBe("QTN/2031-32/008");
+  });
+
+  it("finalizes concurrent drafts, chosen and blank, without losing or repeating an automatic number", async () => {
+    const s = await setup();
+    const drafts = await Promise.all([chosen(s, "50"), chosen(s, ""), chosen(s, ""), chosen(s, "50"), chosen(s, "")]);
+    const numbers = (await Promise.all(drafts.map((draft) => s.documents.finalize(draft.id)))).map((d) => d.displayNumber ?? "");
+    const automatic = numbers.filter((_, index) => [1, 2, 4].includes(index));
+    expect(new Set(automatic).size).toBe(3);
+    expect(numbers.filter((number) => number === "QTN/2030-31/050")).toHaveLength(2);
+  });
+
+  it("keeps a document's number through a revision", async () => {
+    const s = await setup();
+    const issued = await s.documents.finalize((await chosen(s, "9B")).id);
+    await s.documents.startRevision(issued.id);
+    const revised = await s.documents.finalize(issued.id);
+    expect(revised.displayNumber).toBe("QTN/2030-31/9B");
   });
 });
 

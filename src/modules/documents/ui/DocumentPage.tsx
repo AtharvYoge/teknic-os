@@ -83,7 +83,8 @@ function ExistingDocument({ id, notice }: { id: string; notice: DocumentNotice }
       <DocumentEditor
         type={document.type}
         documentId={document.id}
-        initial={versionToInput(document.customerId, document.revision)}
+        initial={versionToInput(document.revisionCustomerId ?? document.customerId, document.revision)}
+        issuedCustomerId={document.customerId}
         notice={notice}
         revisionOf={document.displayNumber ?? ""}
       />
@@ -94,7 +95,7 @@ function ExistingDocument({ id, notice }: { id: string; notice: DocumentNotice }
       <DocumentEditor
         type={document.type}
         documentId={document.id}
-        initial={versionToInput(document.customerId, document.version)}
+        initial={{ ...versionToInput(document.customerId, document.version), number: document.requestedNumber ?? "" }}
         notice={notice}
       />
     );

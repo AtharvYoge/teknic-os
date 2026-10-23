@@ -331,6 +331,41 @@ describe("Document screens", () => {
     for (const node of screen.getAllByText("₹10,03,000.00")) expect(node.textContent).not.toMatch(/[०-९]/);
   });
 
+  it("lets a draft choose its number and warns, without refusing, when another document has it", async () => {
+    const { services, customer, product } = await renderDocuments("#/documents/new/TAX_INVOICE");
+    const issued = await services.documents.finalize(
+      (
+        await services.documents.createDraft("TAX_INVOICE", {
+          ...(await services.documents.newDraft("TAX_INVOICE")),
+          customerId: customer.id,
+          number: "12A",
+          lines: [await services.documents.lineFromProduct(product.id)],
+        })
+      ).id,
+    );
+    const number = await screen.findByLabelText("Document number");
+    expect(await screen.findByText(/^Provisional number: INV\/\d{4}-\d{2}\/001\./)).toBeInTheDocument();
+    fireEvent.change(number, { target: { value: "12a" } });
+    expect(await screen.findByText(/12A is a new, independent document\. It is not a revision/)).toBeInTheDocument();
+    const alert = await screen.findByText(/^Warning: .*12A is already used by another tax invoice/);
+    const box = alert.closest("[role='alert']");
+    if (!(box instanceof HTMLElement)) throw new Error("warning missing");
+    expect(box).toHaveTextContent(`Tax Invoice ${issued.displayNumber ?? ""} · Sample Customer`);
+    expect(box).toHaveTextContent("Folder: Sample Customer / Tax Invoices");
+    expect(within(box).getByRole("link", { name: "Open" })).toHaveAttribute("href", expect.stringContaining(`/documents/${issued.id}`));
+    fireEvent.change(number, { target: { value: "99" } });
+    expect(await screen.findByText(/^This document will be INV\/\d{4}-\d{2}\/099\./)).toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.queryByText(/already used/)).toBeNull();
+    });
+  });
+
+  it("has no next-number control in settings: the next number follows the documents", async () => {
+    await renderDocuments("#/settings");
+    await screen.findByLabelText("Prefix", { selector: "input[id$='QUOTATION-prefix']" });
+    expect(screen.queryByLabelText(/Next number/)).toBeNull();
+  });
+
   it("keeps numbering configurable in settings", async () => {
     await renderDocuments("#/settings");
     const user = userEvent.setup();

@@ -28,7 +28,15 @@ import {
   startRevision,
   type RenumberRequest,
 } from "./lifecycle";
-import { numbering, updateNumbering, type NumberingRow, type NumberingUpdate } from "./numbering";
+import {
+  checkDocumentNumber,
+  numbering,
+  updateNumbering,
+  type NumberCheck,
+  type NumberCheckRequest,
+  type NumberingRow,
+  type NumberingUpdate,
+} from "./numbering";
 import { AppError } from "@/core/errors";
 import { previewDraftPdf, type DraftPdfPreview } from "./draft-preview";
 import { generatePdf, pdfPayload, unavailableRenderer, type CustomerFiles, type PdfRenderer, type RenderedPdf } from "./pdf";
@@ -86,6 +94,8 @@ export interface DocumentService {
   convertibleLines(id: string): Promise<ConvertibleLine[]>;
   convert(sourceId: string, selections: readonly ConversionSelection[]): Promise<CommercialDocument>;
   numbering(): Promise<NumberingRow[]>;
+  /** The number a draft would get and the other documents that already have it (allowed, with a warning). */
+  checkNumber(request: NumberCheckRequest): Promise<NumberCheck>;
   updateNumbering(update: NumberingUpdate): Promise<NumberingRow>;
   pdfPayload(id: string, language: Language): Promise<PdfPayload>;
   /** Renders the PDF and copies it into the linked customer's folder for its document type. */
@@ -178,6 +188,7 @@ export function createDocumentService(
     convertibleLines: (id) => convertibleLines(deps, id),
     convert: async (sourceId, selections) => convertDocument(await authorize(deps, "document.draft"), sourceId, selections),
     numbering: () => numbering(deps),
+    checkNumber: (request) => checkDocumentNumber(deps, request),
     updateNumbering: async (update) => updateNumbering(await authorize(deps, "document.numbering"), update),
     pdfPayload: (id, language) => pdfPayload(deps, id, language),
     generatePdf: (id, language) => generatePdf(deps, renderer, id, language),

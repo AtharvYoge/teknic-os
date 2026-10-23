@@ -18,6 +18,7 @@ import {
   type NormalizedDraft,
   type NormalizedLine,
 } from "../domain/model";
+import { normalizeNumberPart } from "../domain/numbering";
 import { paiseToInput } from "../domain/text";
 import { DocumentValidationError, parseDraftInput, type FieldError } from "../domain/validation";
 import { auditRecord, requireDocument, type DocumentDeps } from "./context";
@@ -155,13 +156,12 @@ export async function writeDraft(
 ): Promise<CommercialDocument> {
   const repository = deps.repositoryFor(tx);
   const existing = documentId ? await requireDocument(repository, documentId) : null;
-  // A finalized document is edited only through its pending revision, for the same customer.
+  // A finalized document is edited only through its pending revision; it may name another customer.
   const revision = existing?.status === "FINALIZED" && existing.trashedAt === null ? (existing.revision ?? null) : null;
   if (existing && existing.status !== "DRAFT" && !revision) throw documentNotEditable(existing.id, existing.status);
   const documentType = existing?.type ?? type;
 
   const fields: FieldError[] = [];
-  if (revision && draft.customerId !== existing?.customerId) fields.push({ path: "customer", code: "revisionCustomer" });
   const context = await draftContext(tx, draft, fields);
   if (context.customer && !context.customer.isActive && context.customer.id !== existing?.customerId) {
     fields.push({ path: "customer", code: "customerInactive" });
@@ -175,6 +175,8 @@ export async function writeDraft(
   if (revision) {
     versionId = revision.id;
     await repository.updateDraftVersion(versionId, write);
+    // The document row changes customer only when the revision is finalized.
+    await repository.setRevisionCustomer(versionId, draft.customerId === existing?.customerId ? null : draft.customerId);
   } else if (existing) {
     versionId = existing.version.id;
     await repository.updateDraftDocument(id, draft.customerId);
@@ -184,6 +186,12 @@ export async function writeDraft(
     await repository.insertDocument(id, documentType, draft.customerId);
     await repository.insertVersion(versionId, id, 1, write);
     await repository.setCurrentVersion(id, versionId);
+  }
+  if (!revision) {
+    // A revision keeps its number. A draft remembers the chosen part, padded like an automatic number.
+    const series = await repository.series(documentType);
+    const requested = draft.requestedNumber ?? null;
+    await repository.setRequestedNumber(id, requested === null ? null : normalizeNumberPart(requested, series.sequenceDigits));
   }
   await repository.replaceLines(versionId, storedLines(draft.lines, result, () => deps.clock.ulid()));
   const advances: StoredAdvance[] = draft.advances.map((advance, index) => ({

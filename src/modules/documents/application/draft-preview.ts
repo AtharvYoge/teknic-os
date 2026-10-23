@@ -115,7 +115,7 @@ export async function previewDraftPdf(deps: DocumentDeps, renderer: PdfRenderer,
   const payload = previewPayload(document, language);
   const assets = await deps.db.transaction((tx) => designAssetsFor(tx, document), { label: "document.preview_assets" });
   const rendered = await renderer.renderPreview({
-    fileName: `preview-${fileNameFor(payload.number, language)}`,
+    fileName: `preview-${fileNameFor(payload.number, language, false, document.fileSuffix ?? "")}`,
     data: JSON.stringify(payload),
     logos: document.version.issuerSnapshot ? issuerLogos(document.version.issuerSnapshot, language) : [],
     ...(assets.length ? { assets } : {}),

@@ -237,13 +237,11 @@ export const en = {
     databaseStatus: "Database status",
     databaseHealthy: "Healthy",
     numberingTitle: "Document numbering",
-    numberingDescription: "Numbers are given when a document is finalized. The fiscal year runs from 1 April to 31 March. The next number can be set to any value that no existing document of that type already uses or passes. A document moved to Trash gives its number back.",
+    numberingDescription: "Numbers are given when a document is finalized. The fiscal year runs from 1 April to 31 March. Leave the number blank on a draft to get the next free number (the highest plain number in use plus 1; gaps are not filled), or type your own. Repeated numbers are allowed with a warning.",
     numberingType: "Document",
     numberingPrefix: "Prefix",
     numberingDigits: "Digits",
-    numberingNext: "Next number (FY {{year}})",
     numberingPreview: "Next document",
-    numberingLowest: "Lowest allowed: {{number}}",
     numberingSave: "Save numbering",
   },
 
@@ -754,6 +752,21 @@ export const en = {
       amountInWords: "In words",
       notCalculated: "Totals appear when the customer, the company state and at least one item are set.",
     },
+    number: {
+      label: "Document number",
+      help: "Leave blank for the next free number, or type 1 to 8 letters or digits. Digits are padded (12 becomes 012); letters are kept as typed.",
+      provisional: "Provisional number: {{number}}. It is fixed when you finalize.",
+      chosen: "This document will be {{number}}.",
+      alphanumeric:
+        "{{number}} is a new, independent document. It is not a revision of any other document. To change an issued document, open it and use Revise.",
+      duplicate: "{{number}} is already used. You can still use it; the PDF file gets a different name.",
+      duplicateTaxInvoice:
+        "Warning: {{number}} is already used by another tax invoice. GST expects every tax invoice number to be unique in a financial year, and a repeated number can be rejected in GSTR-1. Use it only if you are sure.",
+      existing: "{{type}} {{number}} · {{customer}} · {{date}} · {{status}}",
+      inTrash: "In Trash",
+      folder: "Folder: {{folder}}",
+      open: "Open",
+    },
     revision: {
       revise: "Revise",
       reviseHelp: "Edit this document in place. It keeps its number; finalizing replaces its PDF.",
@@ -761,6 +774,7 @@ export const en = {
       discard: "Discard revision",
       finalize: "Finalize revision",
       convertedWarning: "Documents were already converted from this one. They are not changed by the revision.",
+      customerChanged: "The customer changed. Finalizing moves the PDF from the old customer's folder to the new one.",
       taxInvoiceWarning:
         "This tax invoice is revised in place under the same number. Do this only before it is reported in GSTR-1. After filing, cancel it and issue a new invoice (or a credit or debit note) instead.",
       markFiled: "Mark as filed in GSTR-1",
@@ -833,8 +847,8 @@ export const en = {
       renumberTaken: "A live document of this type already has this number in this financial year. Choose a different number.",
       numberRequired: "Enter the number this document should have.",
       termsTooLongForQr: "These terms are too long for a QR code. Shorten them or set Terms on this document to Full page; nothing is cut off.",
-      revisionCustomer: "A revision keeps the document's customer. To bill another customer, cancel this document and create a new one.",
       revisionFiscalYear: "A revision must stay in the document's fiscal year.",
+      number: "Use 1 to 8 capital letters or digits (for example 12 or 012A), not only zeros.",
     },
     spiral: {
       title: "Document layout",

@@ -9,7 +9,9 @@
 //! The customer id (the database ULID) is the folder's identity; the name is only a label, taken
 //! when the folder is first created. A renamed customer keeps its folder, so earlier PDFs stay
 //! together. The canonical PDF stays under `generated/`; this is an organised copy, and the
-//! database stays the record. Nothing here deletes, renames or overwrites an existing file.
+//! database stays the record. Nothing here deletes, renames or overwrites an existing file, except
+//! for a revised document: its new PDF replaces its own copy, and when the revision changed the
+//! customer or the layout, its copy in the old folder is removed (`remove_moved_copies`).
 //! Every path is built here from database values: the webview never names a folder.
 
 use std::fs;
@@ -19,6 +21,7 @@ use std::path::{Path, PathBuf};
 use rusqlite::{Connection, OptionalExtension};
 
 use crate::error::{HostError, HostResult};
+use crate::filesystem::trash_files::remove_moved_copies;
 
 pub const CUSTOMERS_FOLDER: &str = "Customers";
 /// Holds the type folders of documents in the Spiral Machinery layout.
@@ -259,6 +262,9 @@ pub fn export_document(
     let folder = customer_folder(customers_root, &customer_id, &customer_name)?;
     let dir = document_dir(&folder, &document_type, spiral)?;
     if revised == Some(true) && status == "FINALIZED" {
+        // A revision may have moved the document to another customer or layout: its old copy goes.
+        let current = (document_id, document_type.as_str(), number);
+        remove_moved_copies(connection, customers_root, current, &customer_id, spiral)?;
         replace_copy(generated_pdf, &dir, file_name)
     } else {
         export_copy(generated_pdf, &dir, file_name)

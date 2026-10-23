@@ -63,6 +63,12 @@ pub static MIGRATIONS: &[Migration] = &[
         "0022_customer_address_optional.sql"
     ),
     migration!(23, "document_revisions", "0023_document_revisions.sql"),
+    migration!(
+        24,
+        "manual_document_numbers",
+        "0024_manual_document_numbers.sql"
+    ),
+    migration!(25, "revision_customer", "0025_revision_customer.sql"),
 ];
 
 const CREATE_MIGRATIONS_TABLE: &str = "
@@ -389,7 +395,8 @@ mod tests {
                (id, action, entity_type, entity_id, old_value, new_value, summary)
              VALUES ('01ARZ3NDEKTSV4RRFFQ69G5FE4', 'document.revised', 'document',
                      '01ARZ3NDEKTSV4RRFFQ69G5FE1', '{\"versionId\":\"01ARZ3NDEKTSV4RRFFQ69G5FE2\"}',
-                     '{\"versionId\":\"01ARZ3NDEKTSV4RRFFQ69G5FE3\"}', 'Revised')")
+                     '{\"versionId\":\"01ARZ3NDEKTSV4RRFFQ69G5FE3\",
+                       \"customerId\":\"01ARZ3NDEKTSV4RRFFQ69G5FE0\"}', 'Revised')")
         .unwrap();
         // The number cannot change alongside it.
         assert!(run(&format!("{next}, display_number = 'INV/2030-31/009'")).is_err());
@@ -995,9 +1002,9 @@ mod tests {
 
         assert_eq!(
             migrate(&mut connection, MIGRATIONS).unwrap(),
-            vec![13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]
+            vec![13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25]
         );
-        assert_eq!(schema_version(&connection).unwrap(), 23);
+        assert_eq!(schema_version(&connection).unwrap(), 25);
         let (terms, presentation, qr, total): (String, Option<String>, Option<String>, i64) = connection
             .query_row(
                 "SELECT terms, terms_presentation, terms_qr, grand_total_paise FROM document_versions",
@@ -1073,9 +1080,9 @@ mod tests {
         ).unwrap();
         assert_eq!(
             migrate(&mut connection, MIGRATIONS).unwrap(),
-            vec![15, 16, 17, 18, 19, 20, 21, 22, 23]
+            vec![15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25]
         );
-        assert_eq!(schema_version(&connection).unwrap(), 23);
+        assert_eq!(schema_version(&connection).unwrap(), 25);
         let count: i64 = connection
             .query_row("SELECT count(*) FROM documents", [], |r| r.get(0))
             .unwrap();
@@ -1267,7 +1274,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             migrate(&mut connection, MIGRATIONS).unwrap(),
-            vec![16, 17, 18, 19, 20, 21, 22, 23]
+            vec![16, 17, 18, 19, 20, 21, 22, 23, 24, 25]
         );
         let (seq, shown): (i64, String) = connection
             .query_row("SELECT sequence_number, display_number FROM documents WHERE id = '01ARZ3NDEKTSV4RRFFQ69G5FE1'", [], |r| Ok((r.get(0)?, r.get(1)?)))
@@ -1298,5 +1305,85 @@ mod tests {
             .unwrap();
         assert_eq!(audits, 1);
         assert!(migrate(&mut connection, MIGRATIONS).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_revision_to_another_customer_moves_its_customer_folder_copy() {
+        use crate::filesystem::customers::{customer_folder, export_document};
+        use std::fs;
+        let (dir, mut connection) = connection();
+        migrate(&mut connection, MIGRATIONS).unwrap();
+        let (a, b) = ("01ARZ3NDEKTSV4RRFFQ69G5FE0", "01ARZ3NDEKTSV4RRFFQ69G5FE5");
+        let run = |sql: &str| connection.execute_batch(sql);
+        run(&format!(
+            "INSERT INTO customers (id, name, name_normalized)
+             VALUES ('{a}', 'Sample Customer', 'sample customer'),
+                    ('{b}', 'Other Mills', 'other mills');
+             INSERT INTO documents (id, document_type, customer_id)
+             VALUES ('01ARZ3NDEKTSV4RRFFQ69G5FE1', 'TAX_INVOICE', '{a}');
+             INSERT INTO document_versions (id, document_id, version_no, document_date)
+             VALUES ('01ARZ3NDEKTSV4RRFFQ69G5FE2', '01ARZ3NDEKTSV4RRFFQ69G5FE1', 1, '2030-04-01');
+             UPDATE documents SET current_version_id = '01ARZ3NDEKTSV4RRFFQ69G5FE2';
+             UPDATE document_versions SET {REVISION_SEAL};
+             UPDATE documents SET status = 'FINALIZED', fiscal_year = '2030-31',
+               sequence_number = 1, display_number = 'INV/2030-31/001';
+             INSERT INTO document_versions
+               (id, document_id, version_no, document_date, revision_customer_id)
+             VALUES ('01ARZ3NDEKTSV4RRFFQ69G5FE3', '01ARZ3NDEKTSV4RRFFQ69G5FE1', 2,
+                     '2030-04-02', '{b}');
+             UPDATE document_versions SET {REVISION_SEAL}
+             WHERE id = '01ARZ3NDEKTSV4RRFFQ69G5FE3';"
+        ))
+        .unwrap();
+        let root = dir.path().join("Customers");
+        let name = "INV_2030-31_001.pdf";
+        let pdf = |text: &str| {
+            format!(
+                "%PDF-1.7 <xmp:CreatorTool>TEKNIC OS</xmp:CreatorTool> \
+                 <rdf:li xml:lang=\"x-default\">TAX INVOICE INV/2030-31/001</rdf:li> {text}"
+            )
+        };
+        let old_dir = customer_folder(&root, a, "Sample Customer")
+            .unwrap()
+            .join("Tax Invoices");
+        fs::write(old_dir.join(name), pdf("first")).unwrap();
+        fs::write(old_dir.join("notes.pdf"), b"not ours").unwrap();
+        run(&format!(
+            "INSERT INTO audit_logs
+               (id, action, entity_type, entity_id, old_value, new_value, summary)
+             VALUES ('01ARZ3NDEKTSV4RRFFQ69G5FE4', 'document.revised', 'document',
+               '01ARZ3NDEKTSV4RRFFQ69G5FE1',
+               '{{\"versionId\":\"01ARZ3NDEKTSV4RRFFQ69G5FE2\",\"customerId\":\"{a}\",
+                 \"spiral\":false}}',
+               '{{\"versionId\":\"01ARZ3NDEKTSV4RRFFQ69G5FE3\",\"customerId\":\"{b}\",
+                 \"spiral\":false}}', 'Revised');
+             UPDATE documents SET current_version_id = '01ARZ3NDEKTSV4RRFFQ69G5FE3',
+               customer_id = '{b}' WHERE id = '01ARZ3NDEKTSV4RRFFQ69G5FE1';"
+        ))
+        .unwrap();
+        let source = dir.path().join(name);
+        fs::write(&source, pdf("revised")).unwrap();
+        let written = export_document(
+            &connection,
+            &root,
+            "01ARZ3NDEKTSV4RRFFQ69G5FE1",
+            "INV/2030-31/001",
+            &source,
+            name,
+        )
+        .unwrap();
+        assert_eq!(
+            written,
+            root.join(format!("Other Mills - {b}/Tax Invoices/{name}"))
+        );
+        assert_eq!(fs::read(&written).unwrap(), fs::read(&source).unwrap());
+        assert!(
+            !old_dir.join(name).exists(),
+            "the old customer's copy is removed"
+        );
+        assert!(
+            old_dir.join("notes.pdf").exists(),
+            "other files are left alone"
+        );
     }
 }

@@ -20,6 +20,7 @@ import {
   type NormalizedDraft,
   type NormalizedLine,
 } from "./model";
+import { NUMBER_PART_PATTERN } from "./numbering";
 
 export const DOCUMENT_VALIDATION_CODES = [
   "required",
@@ -50,8 +51,8 @@ export const DOCUMENT_VALIDATION_CODES = [
   "numberRequired",
   "renumberTaken",
   "termsTooLongForQr",
-  "revisionCustomer",
   "revisionFiscalYear",
+  "number",
 ] as const;
 
 export type DocumentValidationCode = (typeof DOCUMENT_VALIDATION_CODES)[number];
@@ -231,8 +232,13 @@ export function parseDraftInput(input: DocumentDraftInput): NormalizedDraft {
     if (fields.length === before && amountPaise !== null) advances.push({ receivedOn, amountPaise, reference });
   });
 
+  const numberText = (input.number ?? "").trim().toUpperCase();
+  if (numberText !== "" && (!NUMBER_PART_PATTERN.test(numberText) || /^0+$/.test(numberText))) {
+    fields.push({ path: "number", code: "number" });
+  }
   const normalized: NormalizedDraft = {
     customerId: input.customerId,
+    requestedNumber: numberText === "" ? null : numberText,
     documentDate,
     validUntil: optionalDate(input.validUntil, "validUntil", fields),
     dueDate: optionalDate(input.dueDate, "dueDate", fields),

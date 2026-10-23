@@ -65,9 +65,13 @@ export const unavailableRenderer: PdfRenderer = {
   open: () => Promise.resolve(),
 };
 
-/** `QTN_2030-31_001.pdf`, `-mr` for Marathi, `-cancelled` once cancelled (the PDF then carries the stamp). */
-export function fileNameFor(displayNumber: string, language: Language, cancelled = false): string {
-  const base = displayNumber.replace(/[^A-Za-z0-9-]+/g, "_");
+/**
+ * `QTN_2030-31_001.pdf`, `-mr` for Marathi, `-cancelled` once cancelled (the PDF then carries the stamp).
+ * `suffix` is the document's `fileSuffix` (`_<last 6 of its id>` while another document has the same
+ * number), so `QTN_2026-27_012A_9ZK3QX.pdf` never takes the place of the other document's file.
+ */
+export function fileNameFor(displayNumber: string, language: Language, cancelled = false, suffix = ""): string {
+  const base = `${displayNumber.replace(/[^A-Za-z0-9-]+/g, "_")}${suffix}`;
   return `${base}${language === "en" ? "" : `-${language}`}${cancelled ? "-cancelled" : ""}.pdf`;
 }
 
@@ -129,7 +133,7 @@ export async function generatePdf(deps: DocumentDeps, renderer: PdfRenderer, id:
   const payload = payloadOf(document, language);
   const assets = await deps.db.transaction((tx) => designAssetsFor(tx, document), { label: "document.pdf_assets" });
   return renderer.render({
-    fileName: fileNameFor(payload.number, language, document.status === "CANCELLED"),
+    fileName: fileNameFor(payload.number, language, document.status === "CANCELLED", document.fileSuffix ?? ""),
     data: JSON.stringify(payload),
     logos: document.version.issuerSnapshot ? issuerLogos(document.version.issuerSnapshot, language) : [],
     ...(assets.length ? { assets } : {}),

@@ -91,6 +91,8 @@ export interface DraftAdvanceInput {
 
 export interface DocumentDraftInput {
   customerId: string | null;
+  /** The chosen last part of the number ("12", "012A"); blank or absent: the next free number. */
+  number?: string;
   documentDate: string;
   validUntil: string;
   dueDate: string;
@@ -140,6 +142,8 @@ export interface NormalizedAdvance {
 
 export interface NormalizedDraft {
   customerId: string | null;
+  /** Upper-cased, 1 to 8 letters or digits; null: the next free number. Padded when saved. */
+  requestedNumber?: string | null;
   documentDate: string;
   validUntil: string | null;
   dueDate: string | null;
@@ -282,6 +286,28 @@ export interface CommercialDocument {
   revision?: DocumentVersion | null;
   /** When a tax invoice was marked as filed in a GST return. A filed invoice cannot be revised. */
   gstFiledAt?: string | null;
+  /** A draft's chosen number part ("012", "012A"); null: the next free number at finalize. */
+  requestedNumber?: string | null;
+  /** The customer a pending revision will carry; null: the document's current customer. */
+  revisionCustomerId?: string | null;
+  /**
+   * Added to the PDF file name when another document of the same type has the same number ("_" and
+   * the last six characters of the id), so two documents never share a file. Empty otherwise.
+   */
+  fileSuffix?: string;
+}
+
+/** Another document that already has a number (compared without case). */
+export interface DuplicateNumber {
+  id: string;
+  type: DocumentType;
+  status: DocumentStatus;
+  displayNumber: string | null;
+  documentDate: string;
+  customerId: string | null;
+  customerName: string | null;
+  trashed: boolean;
+  spiral: boolean;
 }
 
 export interface DocumentListItem {

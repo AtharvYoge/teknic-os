@@ -19,6 +19,7 @@ import type { DraftPreview } from "../application/drafts";
 import { DISCOUNT_KINDS, type DiscountKind, type DocumentDraftInput, type DocumentType, type DraftLineInput } from "../domain/model";
 import { DocumentValidationError, type FieldError } from "../domain/validation";
 import type { DocumentNotice } from "./DocumentPage";
+import { NumberCheckNotice } from "./NumberCheckNotice";
 import { SpiralPanel } from "./SpiralPanel";
 import { Field, TotalsTable, controlClass, errorsByPath, linkButtonClass, textareaClass, unitText, validationMessage } from "./shared";
 
@@ -34,6 +35,7 @@ export function DocumentEditor({
   initial,
   notice,
   revisionOf = null,
+  issuedCustomerId = null,
 }: {
   type: DocumentType;
   documentId: string | null;
@@ -41,6 +43,8 @@ export function DocumentEditor({
   notice: DocumentNotice;
   /** Set while editing the pending revision of this finalized document (its number). */
   revisionOf?: string | null;
+  /** While revising: the customer the issued document has, to say when the revision moves it. */
+  issuedCustomerId?: string | null;
 }) {
   const { t, i18n } = useTranslation();
   const format = useFormat();
@@ -282,6 +286,11 @@ export function DocumentEditor({
         )}
 
         <Panel title={t("documents.sections.customer")}>
+          {revisionOf !== null && issuedCustomerId !== null && input.customerId !== null && input.customerId !== issuedCustomerId && (
+            <p role="status" className="mb-2 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-amber-950">
+              {t("documents.revision.customerChanged")}
+            </p>
+          )}
           {selectedCustomer ? (
             <div className="flex items-start justify-between gap-4">
               <div>
@@ -341,6 +350,30 @@ export function DocumentEditor({
         </Panel>
 
         <Panel title={t("documents.sections.details")}>
+          {revisionOf === null && (
+            <div className="mb-3 flex flex-col gap-1">
+              <Field id={`${formId}-number`} label={t("documents.number.label")} error={errorAt("number")}>
+                <input
+                  id={`${formId}-number`}
+                  value={input.number ?? ""}
+                  maxLength={8}
+                  autoCapitalize="characters"
+                  aria-describedby={`${formId}-number-help`}
+                  onChange={(event) => {
+                    patch({ number: event.target.value.toUpperCase() });
+                  }}
+                  className={`${controlClass(Boolean(errorAt("number")))} max-w-[12rem] font-mono`}
+                />
+              </Field>
+              <p id={`${formId}-number-help`} className="text-zinc-500">
+                {t("documents.number.help")}
+              </p>
+              <NumberCheckNotice
+                describe
+                request={{ type, documentId, documentDate: input.documentDate, number: input.number ?? "" }}
+              />
+            </div>
+          )}
           <div className="grid gap-3 sm:grid-cols-3">
             <Field id={`${formId}-date`} label={t("documents.fields.documentDate")} error={errorAt("documentDate")}>
               <input

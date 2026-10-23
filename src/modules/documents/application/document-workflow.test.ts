@@ -651,15 +651,28 @@ describe("complete document workflow", () => {
       expect(opened.version.id).toBe(issued.version.id);
       expect((await office.documents.startRevision(issued.id)).revision?.id).toBe(opened.revision?.id);
       const revisionInput = asDraft({ ...opened, version: opened.revision ?? opened.version });
-      await expect(office.documents.updateDraft(issued.id, { ...revisionInput, customerId: other.id })).rejects.toBeInstanceOf(
-        DocumentValidationError,
-      );
-      await office.documents.updateDraft(issued.id, {
+      // A revision may name another customer. The document keeps the old one until it is finalized.
+      const pending = await office.documents.updateDraft(issued.id, {
         ...revisionInput,
+        customerId: other.id,
         lines: revisionInput.lines.map((item) => ({ ...item, quantity: "2" })),
       });
+      expect(pending.customerId).toBe(customer.id);
+      expect(pending.revisionCustomerId).toBe(other.id);
+      expect((await office.documents.get(issued.id)).version.customerSnapshot?.name).toBe("Sample Paper Industries");
       const revised = await office.documents.finalize(issued.id);
       expect(revised.id).toBe(issued.id);
+      expect(revised.customerId).toBe(other.id);
+      expect(revised.version.customerSnapshot?.name).toBe("Other Sample Mills");
+      expect(revised.version.customerName).toBe("Other Sample Mills");
+      const revisedAudit = await selectRows(
+        office.db,
+        z.object({ old_value: column.text(), new_value: column.text() }),
+        "SELECT old_value, new_value FROM audit_logs WHERE action = 'document.revised' AND entity_id = ?",
+        [issued.id],
+      );
+      expect(JSON.parse(revisedAudit[0]?.old_value ?? "{}")).toMatchObject({ customerId: customer.id, spiral: false });
+      expect(JSON.parse(revisedAudit[0]?.new_value ?? "{}")).toMatchObject({ customerId: other.id, spiral: false });
       expect(revised.displayNumber).toBe("INV/2030-31/001");
       expect(revised.version.versionNo).toBe(2);
       expect(revised.version.lines[0]?.quantityMilli).toBe(2000);

@@ -19,8 +19,10 @@ import {
   type NormalizedLine,
   type RelatedDocument,
   type SpiralDetails,
+  type DuplicateNumber,
 } from "../domain/model";
 import {
+  MAX_SEQUENCE,
   RESERVED_SEQUENCE_START,
   isPlaceholderDisplay,
   placeholderDisplay,
@@ -42,6 +44,7 @@ const documentRow = z.object({
   current_version_id: column.text().nullable(),
   cancelled_at: column.timestamp().nullable(),
   cancellation_reason: column.text().nullable(),
+  requested_number: column.text().nullable(),
   trashed_at: column.text().nullable(),
   created_at: column.timestamp(),
   updated_at: column.timestamp(),
@@ -131,7 +134,19 @@ const advanceRow = z.object({
   reference: column.text().nullable(),
 });
 
-const idRow = z.object({ id: z.string() });
+const pendingRow = z.object({ id: z.string(), revision_customer_id: z.string().nullable() });
+const flagRow = z.object({ flag: column.integer() });
+const duplicateRow = z.object({
+  id: column.text(),
+  document_type: z.enum(DOCUMENT_TYPES),
+  status: z.enum(DOCUMENT_STATUSES),
+  display_number: column.text().nullable(),
+  document_date: column.text(),
+  customer_id: column.text().nullable(),
+  customer_name: column.text().nullable(),
+  trashed: column.integer(),
+  spiral: column.integer(),
+});
 const filedRow = z.object({ filed_at: z.string() });
 
 const relatedRow = z.object({
@@ -171,8 +186,6 @@ const convertedRow = z.object({
   converted_milli: column.milli().nonnegative(),
 });
 
-const nextRow = z.object({ next_sequence: column.integer().min(1) });
-const holderRow = z.object({ id: column.text(), display_number: column.text().nullable() });
 const highestRow = z.object({ highest: column.integer() });
 
 export interface StoredLine {
@@ -241,6 +254,17 @@ export interface DocumentRepository {
   /** Records that a finalized tax invoice was filed in a GST return (append-only). */
   markGstFiled(documentId: string, filedAt: string, userId: string | null): Promise<void>;
   updateDraftDocument(documentId: string, customerId: string | null): Promise<void>;
+  /** A draft's chosen number part, or null for the next free number. Drafts only. */
+  setRequestedNumber(documentId: string, part: string | null): Promise<void>;
+  /** The customer a pending (unsealed) revision will carry. */
+  setRevisionCustomer(versionId: string, customerId: string | null): Promise<void>;
+  /**
+   * Moves a finalized document to its sealed revision and the revision's customer in one write; the
+   * trigger allows it only with the matching `document.revised` audit row already written.
+   */
+  reviseTo(documentId: string, versionId: string, customerId: string): Promise<void>;
+  /** Every other document whose printed number equals this one, compared without case. */
+  duplicates(displayNumber: string, exceptDocumentId: string | null): Promise<DuplicateNumber[]>;
   updateDraftVersion(versionId: string, write: DraftVersionWrite): Promise<void>;
   replaceLines(versionId: string, lines: readonly StoredLine[]): Promise<void>;
   replaceAdvances(versionId: string, advances: readonly StoredAdvance[]): Promise<void>;
@@ -257,24 +281,16 @@ export interface DocumentRepository {
   updateSeries(series: NumberSeries): Promise<void>;
   sequences(fiscalYear: string): Promise<SequenceStatus[]>;
   setNextSequence(type: DocumentType, fiscalYear: string, next: number): Promise<void>;
-  /** Returns the next sequence and advances the counter. Call only inside the finalize transaction. */
+  /**
+   * The next free number: the highest digits-only number in use for this type and fiscal year, plus 1
+   * (gaps are never filled, placeholders and numbers with letters are ignored). The stored counter is
+   * only raised to follow, never consulted, so a manual number never blocks it. Finalize only.
+   */
   allocateSequence(type: DocumentType, fiscalYear: string): Promise<number>;
   search(filters: DocumentSearch): Promise<DocumentListItem[]>;
   trash(documentId: string, at: string, userId: string | null): Promise<void>;
   restore(documentId: string): Promise<void>;
-  /**
-   * Another document of the same type and fiscal year that already holds this sequence number or this
-   * printed number. Documents in Trash hold placeholders, never real numbers, so only a document whose
-   * number was not yet released (its files could not be removed) can show up here besides live ones.
-   */
-  numberHolder(
-    type: DocumentType,
-    fiscalYear: string,
-    sequence: number,
-    displayNumber: string,
-    exceptDocumentId: string,
-  ): Promise<{ id: string; displayNumber: string | null } | null>;
-  /** The highest real number (below the reserved range) used by any document of this type and fiscal year; 0 when none. */
+  /** The highest digits-only real number (below the reserved range) of this type and fiscal year; 0 when none. */
   highestNumber(type: DocumentType, fiscalYear: string): Promise<number>;
   /**
    * Gives a document in Trash its placeholder in place of its number. The database trigger allows this only
@@ -501,13 +517,25 @@ export function createDocumentRepository(db: SqlExecutor): DocumentRepository {
     };
   };
 
+  async function highestOf(type: DocumentType, fiscalYear: string): Promise<number> {
+    const row = await selectOptional(
+      db,
+      highestRow,
+      `SELECT COALESCE(MAX(sequence_number), 0) AS highest FROM documents
+       WHERE document_type = ? AND fiscal_year = ? AND sequence_number < ?
+         AND replace(display_number, rtrim(display_number, replace(display_number, '/', '')), '') NOT GLOB '*[^0-9]*'`,
+      [type, fiscalYear, RESERVED_SEQUENCE_START],
+    );
+    return row?.highest ?? 0;
+  }
+
   return {
     async load(id) {
       const row = await selectOptional(
         db,
         documentRow,
         `SELECT id, document_type, status, customer_id, fiscal_year, sequence_number, display_number, current_version_id,
-                cancelled_at, cancellation_reason,
+                cancelled_at, cancellation_reason, requested_number,
                 (SELECT trashed_at FROM document_trash t WHERE t.document_id = documents.id) AS trashed_at,
                 created_at, updated_at
          FROM documents WHERE id = ?`,
@@ -518,14 +546,21 @@ export function createDocumentRepository(db: SqlExecutor): DocumentRepository {
       const version = await loadVersion(row.current_version_id);
       const pending = await selectOptional(
         db,
-        idRow,
-        `SELECT n.id FROM document_versions n
+        pendingRow,
+        `SELECT n.id, n.revision_customer_id FROM document_versions n
          WHERE n.document_id = ? AND n.is_final = 0
            AND n.version_no > (SELECT o.version_no FROM document_versions o WHERE o.id = ?)
          ORDER BY n.version_no DESC LIMIT 1`,
         [id, row.current_version_id],
       );
       const revision = pending ? await loadVersion(pending.id) : null;
+      const shared = await selectOptional(
+        db,
+        flagRow,
+        `SELECT EXISTS (SELECT 1 FROM documents e WHERE e.document_type = ?1 AND e.id <> ?2
+                          AND upper(e.display_number) = upper(?3)) AS flag`,
+        [row.document_type, id, row.display_number],
+      );
       const filed = await selectOptional(
         db,
         filedRow,
@@ -564,6 +599,9 @@ export function createDocumentRepository(db: SqlExecutor): DocumentRepository {
         targets: targets.map(relatedOf),
         revision,
         gstFiledAt: filed?.filed_at ?? null,
+        requestedNumber: row.requested_number,
+        revisionCustomerId: pending?.revision_customer_id ?? null,
+        fileSuffix: shared?.flag === 1 ? `_${id.slice(-6)}` : "",
       };
     },
 
@@ -601,6 +639,29 @@ export function createDocumentRepository(db: SqlExecutor): DocumentRepository {
         filedAt,
         userId,
       ]);
+    },
+
+    async setRequestedNumber(documentId, part) {
+      await db.execute(
+        `UPDATE documents SET requested_number = ?, updated_at = ${NOW}
+         WHERE id = ? AND status = 'DRAFT' AND requested_number IS NOT ?`,
+        [part, documentId, part],
+      );
+    },
+
+    async setRevisionCustomer(versionId, customerId) {
+      await db.execute(`UPDATE document_versions SET revision_customer_id = ?, updated_at = ${NOW} WHERE id = ? AND is_final = 0`, [
+        customerId,
+        versionId,
+      ]);
+    },
+
+    async reviseTo(documentId, versionId, customerId) {
+      const result = await db.execute(
+        `UPDATE documents SET current_version_id = ?, customer_id = ?, updated_at = ${NOW} WHERE id = ? AND status = 'FINALIZED'`,
+        [versionId, customerId, documentId],
+      );
+      if (result.changes !== 1) throw badRow(`documents ${documentId} could not be revised.`);
     },
 
     async updateDraftDocument(documentId, customerId) {
@@ -798,25 +859,15 @@ export function createDocumentRepository(db: SqlExecutor): DocumentRepository {
     },
 
     async allocateSequence(type, fiscalYear) {
+      const next = (await highestOf(type, fiscalYear)) + 1;
+      if (next > MAX_SEQUENCE) throw badRow(`documents ${type} ${fiscalYear} has no number left.`);
       await db.execute(
-        `INSERT INTO document_sequences (document_type, fiscal_year, next_sequence) VALUES (?, ?, 1)
-         ON CONFLICT (document_type, fiscal_year) DO NOTHING`,
-        [type, fiscalYear],
+        `INSERT INTO document_sequences (document_type, fiscal_year, next_sequence) VALUES (?1, ?2, ?3)
+         ON CONFLICT (document_type, fiscal_year)
+         DO UPDATE SET next_sequence = max(next_sequence, ?3), updated_at = ${NOW}`,
+        [type, fiscalYear, next + 1],
       );
-      const row = await selectOptional(
-        db,
-        nextRow,
-        "SELECT next_sequence FROM document_sequences WHERE document_type = ? AND fiscal_year = ?",
-        [type, fiscalYear],
-      );
-      if (!row) throw badRow(`document_sequences ${type} ${fiscalYear} is missing.`);
-      const result = await db.execute(
-        `UPDATE document_sequences SET next_sequence = next_sequence + 1, updated_at = ${NOW}
-         WHERE document_type = ? AND fiscal_year = ? AND next_sequence = ?`,
-        [type, fiscalYear, row.next_sequence],
-      );
-      if (result.changes !== 1) throw badRow(`document_sequences ${type} ${fiscalYear} changed during allocation.`);
-      return row.next_sequence;
+      return next;
     },
 
     async search(filters) {
@@ -879,29 +930,34 @@ export function createDocumentRepository(db: SqlExecutor): DocumentRepository {
       await db.execute("DELETE FROM document_trash WHERE document_id = ?", [documentId]);
     },
 
-    async numberHolder(type, fiscalYear, sequence, displayNumber, exceptDocumentId) {
-      const row = await selectOptional(
+    async duplicates(displayNumber, exceptDocumentId) {
+      const rows = await selectRows(
         db,
-        holderRow,
-        `SELECT d.id, d.display_number FROM documents d
-         WHERE d.document_type = ?1 AND d.id <> ?4
-           AND ((d.fiscal_year = ?2 AND d.sequence_number = ?3) OR d.display_number = ?5)
-         ORDER BY d.id LIMIT 1`,
-        [type, fiscalYear, sequence, exceptDocumentId, displayNumber],
+        duplicateRow,
+        `SELECT d.id, d.document_type, d.status, d.display_number, v.document_date, d.customer_id, v.customer_name,
+                EXISTS (SELECT 1 FROM document_trash t WHERE t.document_id = d.id) AS trashed,
+                v.spiral IS NOT NULL AS spiral
+         FROM documents d JOIN document_versions v ON v.id = d.current_version_id
+         WHERE d.display_number IS NOT NULL AND upper(d.display_number) = upper(?1) AND (?2 IS NULL OR d.id <> ?2)
+         ORDER BY d.id`,
+        [displayNumber, exceptDocumentId],
       );
-      return row ? { id: row.id, displayNumber: row.display_number } : null;
+      return rows.map(
+        (row): DuplicateNumber => ({
+          id: row.id,
+          type: row.document_type,
+          status: row.status,
+          displayNumber: row.display_number,
+          documentDate: row.document_date,
+          customerId: row.customer_id,
+          customerName: row.customer_name,
+          trashed: row.trashed === 1,
+          spiral: row.spiral === 1,
+        }),
+      );
     },
 
-    async highestNumber(type, fiscalYear) {
-      const row = await selectOptional(
-        db,
-        highestRow,
-        `SELECT COALESCE(MAX(sequence_number), 0) AS highest FROM documents
-         WHERE document_type = ? AND fiscal_year = ? AND sequence_number < ?`,
-        [type, fiscalYear, RESERVED_SEQUENCE_START],
-      );
-      return row?.highest ?? 0;
-    },
+    highestNumber: highestOf,
 
     async releaseNumber(documentId) {
       const result = await db.execute(
