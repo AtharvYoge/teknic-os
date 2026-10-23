@@ -1459,7 +1459,7 @@ export const en = {
     sample: {
       company: "Sample Company Pvt. Ltd.",
       address: "Plot 0, Sample Industrial Area, Sample City 000 000",
-      gstin: "GSTIN 27AAAAA0000A1Z5",
+      gstin: "GSTIN SYN-GSTIN-0000",
       customer: "Sample Customer Pvt. Ltd.",
       customerAddress: "Sample Road, Sample Town",
       docNumber: "No. SAMPLE/0001",
@@ -1470,7 +1470,7 @@ export const en = {
       gst: "GST",
       grandTotal: "Grand total",
       words: "Rupees One Lakh Only (sample)",
-      bank: "Sample Bank · A/c 000000000000 · IFSC SMPL0000000",
+      bank: "Sample Bank · A/c 000000000000 · IFSC SYN-IFSC-0000",
       notes: "Sample note text.",
       terms: "Terms and conditions",
       signatory: "Authorised signatory",

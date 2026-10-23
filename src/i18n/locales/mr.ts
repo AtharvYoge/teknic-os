@@ -1457,7 +1457,7 @@ export const mr: TranslationResources = {
     sample: {
       company: "नमुना कंपनी प्रा. लि.",
       address: "प्लॉट 0, नमुना औद्योगिक क्षेत्र, नमुना शहर 000 000",
-      gstin: "GSTIN 27AAAAA0000A1Z5",
+      gstin: "GSTIN SYN-GSTIN-0000",
       customer: "नमुना ग्राहक प्रा. लि.",
       customerAddress: "नमुना रस्ता, नमुना गाव",
       docNumber: "क्र. SAMPLE/0001",
@@ -1468,7 +1468,7 @@ export const mr: TranslationResources = {
       gst: "GST",
       grandTotal: "एकूण रक्कम",
       words: "रुपये एक लाख फक्त (नमुना)",
-      bank: "नमुना बँक · खाते 000000000000 · IFSC SMPL0000000",
+      bank: "नमुना बँक · खाते 000000000000 · IFSC SYN-IFSC-0000",
       notes: "नमुना टीप.",
       terms: "अटी आणि शर्ती",
       signatory: "अधिकृत स्वाक्षरीकर्ता",
