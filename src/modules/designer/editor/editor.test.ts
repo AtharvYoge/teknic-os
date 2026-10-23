@@ -229,3 +229,70 @@ describe("image drops", () => {
     expect(el(id)?.props).toMatchObject({ fit: "original" });
   });
 });
+
+describe("panels, grouping and the continuation page", () => {
+  it("groups so selecting one selects the group, then aligns and distributes", () => {
+    const { editor, el } = setup();
+    editor.select(["bill-to", "ship-to"]);
+    editor.group();
+    expect(el("bill-to")?.groupId).toBe(el("ship-to")?.groupId);
+    editor.select(["notes"]);
+    editor.select(["bill-to"]);
+    expect(editor.getState().selection).toEqual(expect.arrayContaining(["bill-to", "ship-to"]));
+    editor.align("left");
+    expect(el("bill-to")?.xMm).toBe(el("ship-to")?.xMm);
+    editor.select(["bill-to", "ship-to", "notes"]);
+    editor.distribute("y");
+    expect(checkDesign(JSON.stringify(editor.getState().design), "QUOTATION").ok).toBe(true);
+    editor.ungroup();
+    expect(el("bill-to")?.groupId).toBeUndefined();
+  });
+
+  it("brings an element to the front and refuses hiding or deleting the last Tax Invoice requirement", () => {
+    const { editor } = setup();
+    editor.select(["notes"]);
+    editor.reorder("front");
+    const ids = editor.getState().design.firstPage.elements.map((e) => e.id);
+    expect(ids[ids.length - 1]).toBe("notes");
+
+    const tax = setup("TAX_INVOICE");
+    expect(tax.editor.setHidden("company").refused).toEqual([{ id: "company", reason: "required" }]);
+    expect(tax.el("company")?.hidden).toBeUndefined();
+    tax.editor.select(["company"]);
+    expect(tax.editor.deleteSelection().refused).toEqual([{ id: "company", reason: "required" }]);
+    tax.editor.setLocked("notes", true);
+    expect(tax.editor.setHidden("notes").refused).toEqual([{ id: "notes", reason: "locked" }]);
+    tax.editor.setLocked("notes", false);
+    expect(tax.editor.setHidden("notes").refused).toEqual([]);
+    expect(tax.el("notes")?.hidden).toBe(true);
+  });
+
+  it("edits the continuation page without touching the first page", () => {
+    const { editor } = setup();
+    const first = editor.getState().design.firstPage.elements.length;
+    editor.setSurface("continuation");
+    expect(editor.getState().surface).toBe("continuation");
+    const id = editor.add("text", { x: 40, y: 40 }, "Continued", "More");
+    expect(editor.getState().design.firstPage.elements).toHaveLength(first);
+    expect(editor.getState().design.continuation.elements.map((e) => e.id)).toEqual([id]);
+    editor.setRepeatHeader(true);
+    expect(editor.getState().design.continuation.repeatHeader).toBe(true);
+    editor.undo();
+    expect(editor.getState().design.continuation.repeatHeader).toBe(false);
+  });
+
+  it("applies a header layout and shrink-to-fit on a text element", () => {
+    const { editor, el } = setup();
+    editor.applyHeader("logosSides");
+    expect(el("logo-en")?.xMm).toBe(13);
+    expect(el("logo-mr")?.xMm).toBe(155);
+    expect(el("company")?.xMm).toBe(60);
+    expect(editor.getState().design.firstPage.elements.some((e) => e.type === "headerBand")).toBe(true);
+    editor.applyHeader("classic");
+    expect(el("company")?.xMm).toBe(86);
+    const id = editor.add("text", { x: 100, y: 200 }, "Text", "Hello");
+    editor.setTextFit(id, { mode: "shrink", minSize: 6, maxLines: 2 });
+    expect(el(id)?.props).toMatchObject({ fit: { mode: "shrink", minSize: 6, maxLines: 2 } });
+    expect(checkDesign(JSON.stringify(editor.getState().design), "QUOTATION").ok).toBe(true);
+  });
+});

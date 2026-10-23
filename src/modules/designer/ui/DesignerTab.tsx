@@ -14,6 +14,7 @@ import { createEditor, type Editor, type Refusal } from "../editor/editor";
 import type { Point } from "../editor/geometry";
 import { assetOf, dataUrl, dropTargetAt, imageFitOf, isImageLike, isLogoSlot, problemOfHostMessage, type ImageMode } from "../editor/images";
 import { DesignCanvas, nextZoom, type CanvasHandle } from "./DesignCanvas";
+import { InspectorColumn, LibraryColumn } from "./DesignerPanels";
 import type { CanvasCompany } from "./ElementView";
 import { assetFromBase64, assetFromFile, type ImageResult } from "./image-input";
 import { useEditorState } from "./use-editor";
@@ -520,7 +521,9 @@ function DesignerWorkspace({
       )}
 
       <div className="flex gap-3" style={{ height: "max(520px, calc(100vh - 300px))" }}>
-        <aside aria-label={t("designer.tray.title")} className="flex w-52 shrink-0 flex-col gap-2 overflow-y-auto rounded border border-zinc-200 bg-white p-2">
+        <aside aria-label={t("designer.panels.library")} className="flex w-56 shrink-0 flex-col gap-3 overflow-y-auto rounded border border-zinc-200 bg-white p-2">
+          <LibraryColumn editor={editor} state={state} readOnly={readOnly} />
+        <aside aria-label={t("designer.tray.title")} className="flex flex-col gap-2">
           <h3 className="font-semibold text-zinc-900">{t("designer.tray.title")}</h3>
           {!readOnly && <p className="text-xs text-zinc-500">{t("designer.tray.hint")}</p>}
           {tray.length === 0 && <p className="text-xs text-zinc-500">{t("designer.tray.empty")}</p>}
@@ -541,6 +544,7 @@ function DesignerWorkspace({
             ))}
           </ul>
         </aside>
+        </aside>
         <div className="min-w-0 flex-1">
           <DesignCanvas
             ref={canvas}
@@ -556,6 +560,9 @@ function DesignerWorkspace({
             onRefused={reportRefused}
           />
         </div>
+        <aside aria-label={t("designer.panels.inspector")} className="w-56 shrink-0 overflow-y-auto rounded border border-zinc-200 bg-white p-2">
+          <InspectorColumn editor={editor} state={state} readOnly={readOnly} onRefused={reportRefused} />
+        </aside>
       </div>
       <p className="text-xs text-zinc-500">{t("designer.canvas.shortcuts")}</p>
       {ghost && <img src={ghost.url} alt="" aria-hidden className="pointer-events-none fixed z-50 max-h-16 max-w-24 opacity-70" style={{ left: ghost.x + 8, top: ghost.y + 8 }} />}

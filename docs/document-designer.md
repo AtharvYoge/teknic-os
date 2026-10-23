@@ -1,6 +1,6 @@
 # Document Designer
 
-Status: **Phase 2 done** (canvas editor). Phase 0 (draft preview, permanent Trash deletion) and Phase 1 (design model, validation, renderer, finalize snapshot) are done. Phases 3–7 (panels and inspector, rich text, templates, background remover, true PDF preview and parity) are not started.
+Status: **Phase 3 done** (panels, inspector, continuation page, header layouts). Phases 0–2 are done. Phases 4–7 (rich text, templates, background remover, true PDF preview and parity) are not started.
 
 ## Phase 0 scope
 
@@ -66,6 +66,16 @@ Status: **Phase 2 done** (canvas editor). Phase 0 (draft preview, permanent Tras
 - **Saving** goes through the Rust command `design_save` (owner only): it parses, validates and clamps with `validate.rs`, checks and hashes every new image, refuses designs that reference missing images, stores the design and its images in one transaction and writes a `designer.design_saved` audit row. The clamped design comes back to the editor.
 - **Bundle:** the lazy `DesignerTab` chunk is 43.8 kB (15.3 kB gzip). A static import would make the initial bundle 299.2 kB gzip; with lazy loading it is 287.3 kB, against 273.5 kB before Phase 2. The 13.8 kB gzip added up front is the EN/MR strings (about 5 kB), the designer service, the image byte checks and the platform bindings, which the main bundle needs for loading and saving.
 
+## Phase 3 scope: panels, inspector, continuation, header layouts
+
+- **Page:** the canvas edits the first page or the continuation list (`editor.setSurface`). Repeat header is a checkbox. Adding, selecting, nudging and images follow the page on screen.
+- **Left panel:** element library (data blocks copied from Classic, plus a header band), layers (click to select; hidden names are struck through), and the logos tray.
+- **Right panel:** name, position in mm, lock, hide/show, items-table columns (HSN/SAC and GST stay on for a Tax Invoice), group, ungroup, align, distribute, front and back.
+- **Selecting one member of a group selects the whole group.** Shift-toggle still hits a single element.
+- **Tax Invoice:** the last visible element of a required type cannot be hidden or deleted. Rust `required_hidden` refuses a hidden required element on save; a quotation may hide it.
+- **Header layouts:** Classic, logo left, centred, logos both sides, stacked, compact. One click moves the two logos and the company information and sizes a header band over them. Undoable. Text elements can shrink to fit (min 6 pt, 4 lines); Typst already applies that fit.
+- **Header guides** are the existing snap lines (logo edges and centres, equal gaps). There is no separate company-info gap slider in the designer. The company profile gap still belongs to the Classic template.
+
 ## Decision log
 
 1. **The preview is a finalize that is always rolled back.** `finalizeWithin` contains the exact finalize steps, so the preview uses the same snapshots, calculation and next number. The transaction is then rolled back, so no number is consumed or reserved, the status stays `DRAFT` and no audit row is kept. Because of this, financial calculations are not duplicated or changed. Tests check that the sequences, audit count, status and sealed-version count are unchanged, and that a later finalize gets exactly the provisional number.
@@ -94,3 +104,5 @@ Status: **Phase 2 done** (canvas editor). Phase 0 (draft preview, permanent Tras
 24. **The host reads dropped files** (`design_read_image`): owner only, absolute path to a regular file, size checked before reading, at most 512 KB + 1 byte read; the webview never gets file-system access.
 25. **Canvas text is an approximation.** It uses the webview's fonts and shows placeholders as chips with sample data. Typst is the line-break authority, and 1 mm parity with bundled fonts is Phase 7.
 26. **Copies get new ids and a shared new group id, and lose `locked`.** Paste offsets grow 5 mm per paste and are clamped to the page.
+27. **Header alignment reuses element snapping.** A separate gap slider would duplicate the snap lines (logo edges, centres, equal gaps). The company-profile gap is unchanged and only affects the Classic template.
+28. **Shrink-to-fit is stored on text elements** (`props.fit`) and rendered by Typst. The inspector sets min 6 pt and 4 lines. The canvas still approximates the wrap until the Phase 7 parity pass.

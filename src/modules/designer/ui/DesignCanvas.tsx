@@ -102,6 +102,8 @@ export function DesignCanvas({
   const [view, setView] = useState({ originX: PAD, originY: PAD, width: 800, height: 600 });
   const scale = zoom * PX_PER_MM;
   const design = state.design;
+  const elements = state.surface === "continuation" ? design.continuation.elements : design.firstPage.elements;
+  const pageDesign = { ...design, firstPage: { elements } };
   const readOnly = state.readOnly;
 
   const pageAtClient = useCallback(
@@ -204,7 +206,7 @@ export function DesignCanvas({
   }, [keepAnchor, pageAtClient, syncView, zoom]);
 
   const selectedIds = new Set(state.selection);
-  const selected = design.firstPage.elements.filter((e) => selectedIds.has(e.id));
+  const selected = elements.filter((e) => selectedIds.has(e.id));
   const movable = selected.filter((e) => !e.locked);
   const threshold = SNAP_PX / scale;
 
@@ -228,7 +230,7 @@ export function DesignCanvas({
     if (!readOnly && handle && movable.length > 0) {
       const single = movable.length === 1 && selected.length === 1 ? (movable[0] ?? null) : null;
       const box = single ? rectOf(single) : (union(movable.map(rectOf)) ?? rectOf(movable[0] as DesignElement));
-      gesture.current = { kind: "resize", key, handle, rects: rectsOf(movable), box, single, ctx: snapContext(design, new Set(movable.map((e) => e.id))) };
+      gesture.current = { kind: "resize", key, handle, rects: rectsOf(movable), box, single, ctx: snapContext(pageDesign, new Set(movable.map((e) => e.id))) };
     } else if (!readOnly && target?.hasAttribute("data-rotate") && movable.length === 1 && movable[0]) {
       gesture.current = { kind: "rotate", key, id: movable[0].id, box: rectOf(movable[0]) };
     } else if (target?.hasAttribute("data-element-id")) {
@@ -240,10 +242,11 @@ export function DesignCanvas({
       if (!selectedIds.has(id)) editor.select([id]);
       const now = editor.getState();
       const ids = new Set(now.selection);
-      const moving = now.design.firstPage.elements.filter((e) => ids.has(e.id) && !e.locked);
+      const live = now.surface === "continuation" ? now.design.continuation.elements : now.design.firstPage.elements;
+      const moving = live.filter((e) => ids.has(e.id) && !e.locked);
       if (readOnly || moving.length === 0) return;
       const box = union(moving.map(elementBounds)) ?? rectOf(moving[0] as DesignElement);
-      gesture.current = { kind: "move", key, from: p, rects: rectsOf(moving), box, ctx: snapContext(now.design, ids) };
+      gesture.current = { kind: "move", key, from: p, rects: rectsOf(moving), box, ctx: snapContext({ ...now.design, firstPage: { elements: live } }, ids) };
     } else {
       if (!event.shiftKey) editor.clearSelection();
       gesture.current = { kind: "marquee", from: p, to: p, additive: event.shiftKey };
@@ -445,7 +448,7 @@ export function DesignCanvas({
               className="pointer-events-none absolute border border-dashed border-fuchsia-300"
               style={{ left: margins.left * scale, top: margins.top * scale, width: (PAGE_WIDTH_MM - margins.left - margins.right) * scale, height: (PAGE_HEIGHT_MM - margins.top - margins.bottom) * scale }}
             />
-            {design.firstPage.elements.map((e) =>
+            {elements.map((e) =>
               e.hidden ? null : <ElementView key={e.id} element={e} scale={scale} brand={design.brand} company={company} assetUrl={assetUrl} dropTarget={e.id === hintId} />,
             )}
             <div aria-hidden className="pointer-events-none absolute inset-0">

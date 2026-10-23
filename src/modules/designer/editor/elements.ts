@@ -1,6 +1,6 @@
 import { createUlid } from "@/core/ids";
-import type { DesignElement } from "../domain/design";
-import { clampToPage, type Point } from "./geometry";
+import { CLASSIC_DESIGN, type DesignElement, type ElementType } from "../domain/design";
+import { clampToPage, round, type Point } from "./geometry";
 
 /** Design elements the canvas can add directly. Data blocks come from the library (Phase 3). */
 export const ADDABLE = ["text", "rectangle", "line"] as const;
@@ -30,4 +30,18 @@ export function createElement(type: Addable, at: Point, name: string, text = "")
     case "line":
       return { ...base, props: { stroke: { widthPt: 0.8, color: "#000000", style: "solid" } } };
   }
+}
+
+/** A data block (or header band) centred on `at`, copied from the Classic design when it has one. */
+export function createBlock(type: ElementType, at: Point, name: string): DesignElement {
+  const sample = CLASSIC_DESIGN.firstPage.elements.find((e) => e.type === type);
+  const source: DesignElement = sample
+    ? structuredClone(sample)
+    : { id: "new", type, name, xMm: 13, yMm: 12, wMm: type === "headerBand" ? 184 : 60, hMm: type === "headerBand" ? 40 : 16, anchor: "top", props: type === "headerBand" ? { autoHeight: true } : {} };
+  const r = clampToPage({ x: at.x - source.wMm / 2, y: at.y - source.hMm / 2, w: source.wMm, h: source.hMm }, isThin(source));
+  const copy: DesignElement = { ...source, id: newId(type), name, xMm: round(r.x), yMm: round(r.y), wMm: round(r.w), hMm: round(r.h) };
+  delete copy.locked;
+  delete copy.hidden;
+  delete copy.groupId;
+  return copy;
 }

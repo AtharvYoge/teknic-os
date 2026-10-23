@@ -299,6 +299,21 @@ fn low_contrast_outside_a_tax_invoice_is_allowed_with_a_warning() {
 }
 
 #[test]
+fn a_hidden_required_element_is_refused_on_a_tax_invoice_only() {
+    let mut design = free();
+    let company = design
+        .first_page
+        .elements
+        .iter_mut()
+        .find(|e| e.kind == ElementType::CompanyInfo)
+        .unwrap();
+    company.hidden = true;
+    let refused = validate::validate(design.clone(), DocType::TaxInvoice).unwrap_err();
+    assert!(refused.iter().any(|w| w.code == "required_hidden"));
+    assert!(validate::validate(design, DocType::Quotation).is_ok());
+}
+
+#[test]
 fn the_placeholder_list_is_shared_and_sane() {
     let list = validate::placeholders();
     assert!(list.contains(&"customer.name".to_owned()));

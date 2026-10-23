@@ -1,5 +1,6 @@
-import { TAX_INVOICE_REQUIRED, isDesignType, type Design, type DesignDocumentType, type DesignElement } from "../domain/design";
-import { createElement, isThin, newId, type Addable } from "./elements";
+import { TAX_INVOICE_REQUIRED, isDesignType, type Design, type DesignDocumentType, type DesignElement, type ElementType } from "../domain/design";
+import { alignBoxes, applyHeaderLayout, distributeBoxes, restack, type AlignEdge, type DistributeAxis, type HeaderLayout, type StackOrder } from "./arrange";
+import { createBlock, createElement, isThin, newId, type Addable } from "./elements";
 import { clampDelta, clampToPage, elementBounds, intersects, normaliseAngle, rectOf, round, type Point, type Rect } from "./geometry";
 import { commit, createHistory, redo, replacePresent, undo, type History } from "./history";
 import { assetOf, dropTargetAt, isImageLike, isLogoSlot, placementFor, type DropTarget, type EditorAsset, type ImageMode } from "./images";
@@ -23,7 +24,11 @@ export interface EditorState extends EditorSnapshot {
   /** Changed since it was loaded or saved. */
   dirty: boolean;
   readOnly: boolean;
+  /** Which page list the canvas and commands edit. */
+  surface: Surface;
 }
+
+export type Surface = "first" | "continuation";
 
 export type SelectMode = "replace" | "add" | "toggle";
 
@@ -69,6 +74,23 @@ export interface Editor {
   setAsset(id: string, sha256: string | null): void;
   setImageFit(id: string, fit: ImageMode): void;
 
+  setSurface(surface: Surface): void;
+  setRepeatHeader(on: boolean): void;
+  /** Puts the selection in one group. Two or more elements. */
+  group(): void;
+  ungroup(): void;
+  align(edge: AlignEdge): void;
+  distribute(axis: DistributeAxis): void;
+  reorder(order: StackOrder): void;
+  /** Lock never blocks unlocking. Hiding a Tax Invoice's last required element is refused. */
+  setLocked(id: string, locked: boolean): void;
+  setHidden(id: string): { refused: { id: string; reason: Refusal }[] };
+  addBlock(type: ElementType, at: Point, name: string): string;
+  /** Rearranges the logos and company information. Always edits the first page. */
+  applyHeader(layout: HeaderLayout): void;
+  /** Shrink-to-fit or off. The canvas and the PDF use the same step size. */
+  setTextFit(id: string, fit: { mode: "none" } | { mode: "shrink"; minSize: number; maxLines: number }): void;
+
   undo(): void;
   redo(): void;
 }
@@ -93,13 +115,20 @@ function withRect(e: DesignElement, r: Rect): DesignElement {
   return { ...e, xMm: c.x, yMm: c.y, wMm: c.w, hMm: c.h };
 }
 
-function mapElements(design: Design, fn: (e: DesignElement) => DesignElement): Design {
-  const before = design.firstPage.elements;
-  const elements = before.map(fn);
-  return elements.some((e, i) => e !== before[i]) ? { ...design, base: "free", firstPage: { elements } } : design;
+export function pageElements(design: Design, surface: Surface): DesignElement[] {
+  return surface === "first" ? design.firstPage.elements : design.continuation.elements;
 }
 
-const withElements = (design: Design, elements: DesignElement[]): Design => ({ ...design, base: "free", firstPage: { elements } });
+function writePage(design: Design, surface: Surface, elements: DesignElement[]): Design {
+  if (surface === "first") return { ...design, base: "free", firstPage: { elements } };
+  return { ...design, base: "free", continuation: { ...design.continuation, elements } };
+}
+
+function mapElements(design: Design, surface: Surface, fn: (e: DesignElement) => DesignElement): Design {
+  const before = pageElements(design, surface);
+  const elements = before.map(fn);
+  return elements.some((e, i) => e !== before[i]) ? writePage(design, surface, elements) : design;
+}
 
 const propsObject = (e: DesignElement): Record<string, unknown> =>
   e.props && typeof e.props === "object" && !Array.isArray(e.props) ? { ...(e.props as Record<string, unknown>) } : {};
@@ -109,6 +138,7 @@ export function createEditor(initial: Design, options: EditorOptions): Editor {
   let history: History<EditorSnapshot> = createHistory({ design: initial, selection: [] });
   let saved: Design = initial;
   let documentType = options.documentType;
+  let surface: Surface = "first";
   const readOnly = options.readOnly ?? false;
   let assets: Record<string, EditorAsset> = Object.fromEntries((options.assets ?? []).map((a) => [a.sha256, a]));
   let clipboard: DesignElement[] = [];
@@ -125,6 +155,7 @@ export function createEditor(initial: Design, options: EditorOptions): Editor {
       canRedo: history.future.length > 0,
       dirty: history.present.design !== saved,
       readOnly,
+      surface,
     };
   }
   function emit() {
@@ -133,9 +164,16 @@ export function createEditor(initial: Design, options: EditorOptions): Editor {
   }
   const present = () => history.present;
   const movable = (e: DesignElement) => !e.locked;
+  const page = () => pageElements(present().design, surface);
+  const every = (design: Design) => [...design.firstPage.elements, ...design.continuation.elements];
   const selected = () => {
     const ids = new Set(present().selection);
-    return present().design.firstPage.elements.filter((e) => ids.has(e.id));
+    return page().filter((e) => ids.has(e.id));
+  };
+  const withGroup = (ids: readonly string[]) => {
+    const groups = new Set(page().flatMap((e) => (ids.includes(e.id) && e.groupId ? [e.groupId] : [])));
+    if (groups.size === 0) return [...ids];
+    return page().filter((e) => ids.includes(e.id) || (e.groupId !== undefined && groups.has(e.groupId))).map((e) => e.id);
   };
 
   function change(design: Design, selection: readonly string[] = present().selection, key?: string) {
@@ -145,7 +183,7 @@ export function createEditor(initial: Design, options: EditorOptions): Editor {
     emit();
   }
   function setSelection(selection: readonly string[]) {
-    const known = new Set(present().design.firstPage.elements.map((e) => e.id));
+    const known = new Set(page().map((e) => e.id));
     const next = [...new Set(selection)].filter((id) => known.has(id));
     const same = next.length === present().selection.length && next.every((id, i) => present().selection[i] === id);
     if (same) return;
@@ -155,7 +193,8 @@ export function createEditor(initial: Design, options: EditorOptions): Editor {
   const refusalOf = (e: DesignElement): Refusal | null => {
     if (e.locked) return "locked";
     if (documentType === "TAX_INVOICE" && TAX_INVOICE_REQUIRED.includes(e.type)) {
-      const others = present().design.firstPage.elements.filter((o) => o.type === e.type && o.id !== e.id && !selected().includes(o));
+      const gone = new Set(selected().map((o) => o.id));
+      const others = every(present().design).filter((o) => o.type === e.type && !gone.has(o.id) && !o.hidden);
       if (others.length === 0) return "required";
     }
     return null;
@@ -179,7 +218,7 @@ export function createEditor(initial: Design, options: EditorOptions): Editor {
       return copy;
     });
     const design = present().design;
-    change(withElements(design, [...design.firstPage.elements, ...copies]), copies.map((e) => e.id));
+    change(writePage(design, surface, [...pageElements(design, surface), ...copies]), copies.map((e) => e.id));
     return copies.map((e) => e.id);
   }
 
@@ -194,7 +233,7 @@ export function createEditor(initial: Design, options: EditorOptions): Editor {
     if (removing.size > 0) {
       const design = present().design;
       change(
-        withElements(design, design.firstPage.elements.filter((e) => !removing.has(e.id))),
+        writePage(design, surface, pageElements(design, surface).filter((e) => !removing.has(e.id))),
         refused.map((r) => r.id),
       );
     }
@@ -227,8 +266,8 @@ export function createEditor(initial: Design, options: EditorOptions): Editor {
 
     select(ids, mode = "replace") {
       const current = present().selection;
-      if (mode === "replace") setSelection(ids);
-      else if (mode === "add") setSelection([...current, ...ids]);
+      if (mode === "replace") setSelection(withGroup(ids));
+      else if (mode === "add") setSelection(withGroup([...current, ...ids]));
       else {
         const toggled = new Set(current);
         for (const id of ids) {
@@ -239,21 +278,21 @@ export function createEditor(initial: Design, options: EditorOptions): Editor {
       }
     },
     selectAll() {
-      setSelection(present().design.firstPage.elements.filter((e) => !e.hidden).map((e) => e.id));
+      setSelection(page().filter((e) => !e.hidden).map((e) => e.id));
     },
     clearSelection() {
       setSelection([]);
     },
     selectIn(rect, additive) {
-      const inside = present()
-        .design.firstPage.elements.filter((e) => !e.hidden && intersects(elementBounds(e), rect))
+      const inside = page()
+        .filter((e) => !e.hidden && intersects(elementBounds(e), rect))
         .map((e) => e.id);
       setSelection(additive ? [...present().selection, ...inside] : inside);
     },
 
     setRects(rects, key) {
       change(
-        mapElements(present().design, (e) => {
+        mapElements(present().design, surface, (e) => {
           const r = rects[e.id];
           return r && movable(e) ? withRect(e, r) : e;
         }),
@@ -266,17 +305,17 @@ export function createEditor(initial: Design, options: EditorOptions): Editor {
       if (moving.length === 0) return;
       const d = clampDelta(moving.map(rectOf), dx, dy);
       const ids = new Set(moving.map((e) => e.id));
-      change(mapElements(present().design, (e) => (ids.has(e.id) ? withRect(e, { ...rectOf(e), x: e.xMm + d.x, y: e.yMm + d.y }) : e)), undefined, key);
+      change(mapElements(present().design, surface, (e) => (ids.has(e.id) ? withRect(e, { ...rectOf(e), x: e.xMm + d.x, y: e.yMm + d.y }) : e)), undefined, key);
     },
     nudge(dx, dy) {
       editor.moveSelection(dx, dy, "nudge");
     },
     rotate(id, degrees, key) {
       const deg = round(normaliseAngle(degrees));
-      change(mapElements(present().design, (e) => (e.id === id && movable(e) && isDesignType(e.type) && (e.rotationDeg ?? 0) !== deg ? { ...e, rotationDeg: deg } : e)), undefined, key);
+      change(mapElements(present().design, surface, (e) => (e.id === id && movable(e) && isDesignType(e.type) && (e.rotationDeg ?? 0) !== deg ? { ...e, rotationDeg: deg } : e)), undefined, key);
     },
     update(id, patch, key) {
-      change(mapElements(present().design, (e) => (e.id === id ? { ...e, ...patch } : e)), undefined, key);
+      change(mapElements(present().design, surface, (e) => (e.id === id ? { ...e, ...patch } : e)), undefined, key);
     },
     deleteSelection: removeSelection,
 
@@ -302,7 +341,7 @@ export function createEditor(initial: Design, options: EditorOptions): Editor {
       if (readOnly) return "";
       const element = createElement(type, at, name, text);
       const design = present().design;
-      change(withElements(design, [...design.firstPage.elements, element]), [element.id]);
+      change(writePage(design, surface, [...pageElements(design, surface), element]), [element.id]);
       return element.id;
     },
     addAsset(asset) {
@@ -311,7 +350,7 @@ export function createEditor(initial: Design, options: EditorOptions): Editor {
       emit();
     },
     dropImage(sha256, at, mode, name) {
-      const target = dropTargetAt(present().design, at);
+      const target = dropTargetAt({ ...present().design, firstPage: { elements: page() } }, at);
       if (readOnly) return { target, id: "" };
       if (target.kind !== "page") {
         editor.setAsset(target.id, sha256);
@@ -334,12 +373,12 @@ export function createEditor(initial: Design, options: EditorOptions): Editor {
         props: { asset: sha256, fit: mode },
       };
       const design = present().design;
-      change(withElements(design, [...design.firstPage.elements, element]), [element.id]);
+      change(writePage(design, surface, [...pageElements(design, surface), element]), [element.id]);
       return { target, id: element.id };
     },
     setAsset(id, sha256) {
       change(
-        mapElements(present().design, (e) => {
+        mapElements(present().design, surface, (e) => {
           if (e.id !== id || !isImageLike(e) || assetOf(e) === sha256) return e;
           const props = propsObject(e);
           if (sha256 === null) {
@@ -351,7 +390,94 @@ export function createEditor(initial: Design, options: EditorOptions): Editor {
       );
     },
     setImageFit(id, fit) {
-      change(mapElements(present().design, (e) => (e.id === id && e.type === "image" ? { ...e, props: { ...propsObject(e), fit } } : e)));
+      change(mapElements(present().design, surface, (e) => (e.id === id && e.type === "image" ? { ...e, props: { ...propsObject(e), fit } } : e)));
+    },
+
+    setSurface(next) {
+      if (next === surface) return;
+      surface = next;
+      history = replacePresent(history, { ...present(), selection: [] });
+      emit();
+    },
+    setRepeatHeader(on) {
+      const design = present().design;
+      if (design.continuation.repeatHeader === on) return;
+      change({ ...design, base: "free", continuation: { ...design.continuation, repeatHeader: on } });
+    },
+    group() {
+      const members = selected().filter(movable);
+      if (members.length < 2) return;
+      const id = newId("group");
+      const ids = new Set(members.map((e) => e.id));
+      change(mapElements(present().design, surface, (e) => (ids.has(e.id) ? { ...e, groupId: id } : e)));
+    },
+    ungroup() {
+      const ids = new Set(selected().map((e) => e.id));
+      change(mapElements(present().design, surface, (e) => (ids.has(e.id) && e.groupId ? { ...e, groupId: undefined } : e)));
+    },
+    align(edge) {
+      const members = selected().filter(movable);
+      if (members.length < 2) return;
+      const moved = alignBoxes(members.map(rectOf), edge);
+      const byId = new Map(members.map((e, i) => [e.id, moved[i]]));
+      change(mapElements(present().design, surface, (e) => {
+        const r = byId.get(e.id);
+        return r ? withRect(e, r) : e;
+      }));
+    },
+    distribute(axis) {
+      const members = selected().filter(movable);
+      if (members.length < 3) return;
+      const moved = distributeBoxes(members.map(rectOf), axis);
+      const byId = new Map(members.map((e, i) => [e.id, moved[i]]));
+      change(mapElements(present().design, surface, (e) => {
+        const r = byId.get(e.id);
+        return r ? withRect(e, r) : e;
+      }));
+    },
+    reorder(order) {
+      const ids = new Set(selected().filter(movable).map((e) => e.id));
+      if (ids.size === 0) return;
+      const design = present().design;
+      const next = restack(pageElements(design, surface), ids, order);
+      if (next.every((e, i) => e === pageElements(design, surface)[i])) return;
+      change(writePage(design, surface, next));
+    },
+    setLocked(id, locked) {
+      change(mapElements(present().design, surface, (e) => (e.id === id && Boolean(e.locked) !== locked ? { ...e, locked: locked || undefined } : e)));
+    },
+    setHidden(id) {
+      const e = page().find((item) => item.id === id);
+      if (!e || e.hidden) return { refused: [] };
+      if (e.locked) return { refused: [{ id, reason: "locked" }] };
+      if (documentType === "TAX_INVOICE" && TAX_INVOICE_REQUIRED.includes(e.type)) {
+        const others = every(present().design).filter((o) => o.type === e.type && o.id !== e.id && !o.hidden);
+        if (others.length === 0) return { refused: [{ id, reason: "required" }] };
+      }
+      change(mapElements(present().design, surface, (item) => (item.id === id ? { ...item, hidden: true } : item)), present().selection.filter((sel) => sel !== id));
+      return { refused: [] };
+    },
+    addBlock(type, at, name) {
+      if (readOnly) return "";
+      const element = createBlock(type, at, name);
+      const design = present().design;
+      change(writePage(design, surface, [...pageElements(design, surface), element]), [element.id]);
+      return element.id;
+    },
+    applyHeader(layout) {
+      const design = applyHeaderLayout(present().design, layout);
+      if (design === present().design) return;
+      surface = "first";
+      change(design, []);
+    },
+    setTextFit(id, fit) {
+      change(mapElements(present().design, surface, (e) => {
+        if (e.id !== id || e.type !== "text") return e;
+        const props = propsObject(e);
+        if (fit.mode === "none") delete props["fit"];
+        else props["fit"] = fit;
+        return { ...e, props };
+      }));
     },
 
     undo() {
