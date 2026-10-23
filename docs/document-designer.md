@@ -34,6 +34,26 @@ Status: **Phase 0 done** (draft preview, permanent Trash deletion). The later ph
 - **Empty trash on an empty Trash** is a no-op: no host call and no audit row.
 - Outside the desktop app (no host) the page says permanent deletion is unavailable.
 
+## Phase 1 scope: design model, validation, renderer and finalize snapshot
+
+- **Migration 0021** (`0021_document_designer.sql`): `document_designs` (one design per document type and layout, `STANDARD` / `SPIRAL`), `design_templates`, `design_assets` (images stored once by SHA-256, immutable, `original` or `processed` with its source), `brand_kit` (single row) and `document_versions.design_snapshot`. All four tables are owner-only business tables in `auth/policy.rs`.
+- **Design JSON v1** (`src-tauri/src/design/model.rs`, mirrored in `src/modules/designer/domain/design.ts`): page setup, first-page and continuation elements, brand colours. Element types cover every data block (logos, company, meta, bill/ship to, items, spiral spec, totals, words, HSN summary, bank, notes, terms QR, signature) and design elements (text, image, line, rectangle, divider, header band). Unknown fields are refused on both sides.
+- **Rich text is structured JSON**, never HTML: paragraphs (align, line height, spacing, indent, bullet/numbered lists with levels) of runs (text xor whitelisted placeholder) with marks (bold, italic, underline, strike, super/subscript, colour, highlight, font family, size, letter spacing). Rust normalises runs (merges identical neighbours, drops empty runs).
+- **Validation** (`validate.rs`): caps (200 elements per page list, 200 paragraphs, 200 runs, 10,000 characters, 1 MB); colours `#RRGGBB` or `brand.*`; images by SHA-256 only. Out-of-range numbers are clamped with a warning. Structural problems reject the whole design, and the document prints **Classic** with a `design_refused` warning first.
+- **Tax Invoice guard**: company info, document meta, bill to, items table and HSN summary must be present and visible (not hidden, opacity > 0), text ≥ 6 pt and contrast ≥ 3:1; the items table must keep the HSN and GST columns. Other documents only get `low_contrast` warnings.
+- **Shared fixtures** (`src-tauri/design/fixtures/valid|invalid`, `ti-*` = Tax Invoice only) and the placeholder whitelist (`src-tauri/design/placeholders.json`) are run by both the Rust tests and the vitest mirror, so the editor and the host agree on what is refused.
+- **Renderer**: `pdf/designed.typ` lays out a free design; `pdf/document.typ` is untouched and still prints documents without a design and any Classic-base design.
+- **Finalize** writes `design_snapshot` in the same UPDATE that seals the version: the design in force for the type and layout, the brand kit merged in (the design's own colours win), every brand token replaced by its colour. Later edits to the design or kit never change an issued document; snapshots reference immutable hashed assets. No design saved → `NULL` → today's template.
+- **PDF and draft preview** send `design`, `documentType`, `placeholders` (formatted values for the whitelisted keys only) and `assets` (bytes of the referenced hashes; the host re-hashes each). The preview shows an EN/MR banner when the design was adjusted or replaced by Classic.
+
+### Flow rule
+
+1. Elements inside the header zone are placed absolutely.
+2. Other top-anchored elements are grouped into bands of vertically overlapping elements. Content taller than its reserved box grows its band and pushes everything below down.
+3. The first table-like element in a band (items, spiral spec, HSN summary, notes) may break across pages; the band is padded to its reserved height.
+4. Bottom-anchored elements (signature, typically) form one non-breaking block pushed to the bottom of the last body page.
+5. With `repeatHeader`, the header band is drawn on every page and the top margin of later pages is raised to the header bottom + 2 mm.
+
 ## Decision log
 
 1. **The preview is a finalize that is always rolled back.** `finalizeWithin` contains the exact finalize steps, so the preview uses the same snapshots, calculation and next number. The transaction is then rolled back, so no number is consumed or reserved, the status stays `DRAFT` and no audit row is kept. Because of this, financial calculations are not duplicated or changed. Tests check that the sequences, audit count, status and sealed-version count are unchanged, and that a later finalize gets exactly the provisional number.
@@ -44,3 +64,10 @@ Status: **Phase 0 done** (draft preview, permanent Trash deletion). The later ph
 6. **The 30-day auto retention stays in TypeScript** (`src/app/trash-retention.ts`). It shares the file rules with the purge but not `purge()` itself. Merging the two is left for a later phase.
 7. **Overflow and placeholder checks are stubbed** in Phase 0 and shown as "not checked yet".
 8. **Installer impact of `typst-render`:** measured on macOS arm64 as a release build of `bcb8ab0` against Phase 0. The binary grows from 39,793,648 to 40,703,680 bytes (+909 KB, +2.3 %). With gzip -9 it grows from 17,524,032 to 17,958,392 bytes (+434 KB). That number covers all Phase 0 host code, but it is mostly `typst-render` and `tiny-skia`. The `.dmg` / `.msi` bundles were not built.
+9. **A Classic-base design renders with today's template**, so it is byte-identical to the current PDF (Rust test for EN/MR × three types). The editor switches the base to `free` on the first edit.
+10. **Rust is the authority; TS is a mirror.** The TS check only classifies accept/refuse so the editor can warn early; clamping and normalisation happen in Rust on every render.
+11. **Line height 1 = 0.65 em leading.** Opacity is applied as colour alpha; images get no opacity yet.
+12. **Italic is dropped on Devanagari** segments (Noto Sans Devanagari has no italic); runs carry a font list so mixed text picks the right face.
+13. **Fonts:** `NotoSans-Italic.ttf` and `NotoSans-BoldItalic.ttf` were added from notofonts.github.io (latin-greek-cyrillic, hinted, © 2022 The Noto Project Authors, OFL, covered by the existing `OFL.txt`). They are a newer build than the bundled Regular/Bold files.
+14. **Continuation pages** use the first-page margins with the repeated header; a separate continuation layout is Phase 3.
+15. **Placeholder values are formatted in TS** from the same payload the PDF prints; the host prints only whitelisted keys and warns on unknown ones.

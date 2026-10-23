@@ -42,6 +42,10 @@ const BUSINESS_TABLES: &[&str] = &[
     "customer_trash",
     "document_trash",
     "trash_purged",
+    "document_designs",
+    "design_templates",
+    "design_assets",
+    "brand_kit",
 ];
 
 const OWNER_ONLY_TABLES: &[&str] = &[
@@ -63,6 +67,10 @@ const OWNER_ONLY_TABLES: &[&str] = &[
     "customer_trash",
     "document_trash",
     "trash_purged",
+    "document_designs",
+    "design_templates",
+    "design_assets",
+    "brand_kit",
 ];
 
 const DOCUMENT_OWNER_COLUMNS: &[&str] = &[

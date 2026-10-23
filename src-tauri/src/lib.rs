@@ -6,6 +6,7 @@ mod auth;
 mod backup;
 mod commands;
 mod database;
+mod design;
 mod error;
 mod filesystem;
 mod ocr;

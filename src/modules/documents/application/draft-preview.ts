@@ -6,7 +6,7 @@ import type { PdfPayload } from "../domain/pdf-payload";
 import { issuerLogos } from "../domain/presentation";
 import type { DocumentDeps } from "./context";
 import { finalizeWithin } from "./lifecycle";
-import { fileNameFor, payloadOf, type PdfRenderer } from "./pdf";
+import { designAssetsFor, fileNameFor, payloadOf, type PdfRenderer } from "./pdf";
 
 /** One line of the read-only pre-finalize checklist. `blocking` items stop Finalize. */
 export interface ChecklistItem {
@@ -31,6 +31,8 @@ export interface DraftPdfPreview {
   /** The number the draft would take if finalized now. Provisional: nothing is reserved. */
   provisionalNumber: string | null;
   checklist: ChecklistItem[];
+  /** Why the design was adjusted or replaced by Classic (Rust warning codes). Empty: printed as designed. */
+  designWarnings: { code: string; element?: string; detail?: string }[];
 }
 
 /** Thrown inside the preview transaction so it always rolls back. */
@@ -92,15 +94,17 @@ export async function previewDraftPdf(deps: DocumentDeps, renderer: PdfRenderer,
         ? { code: "noLines", blocking: true, path: field.path }
         : { code: "validation", blocking: true, path: field.path, detail: field.code },
     );
-    return { pages: null, provisionalNumber: null, checklist: draft ? [...checklist, ...advisories(draft, false)] : checklist };
+    return { pages: null, provisionalNumber: null, checklist: draft ? [...checklist, ...advisories(draft, false)] : checklist, designWarnings: [] };
   }
   const checklist = advisories(document, true);
-  if (!renderer.renderPreview) return { pages: null, provisionalNumber: document.displayNumber, checklist };
+  if (!renderer.renderPreview) return { pages: null, provisionalNumber: document.displayNumber, checklist, designWarnings: [] };
   const payload = previewPayload(document, language);
+  const assets = await deps.db.transaction((tx) => designAssetsFor(tx, document), { label: "document.preview_assets" });
   const rendered = await renderer.renderPreview({
     fileName: `preview-${fileNameFor(payload.number, language)}`,
     data: JSON.stringify(payload),
     logos: document.version.issuerSnapshot ? issuerLogos(document.version.issuerSnapshot, language) : [],
+    ...(assets.length ? { assets } : {}),
   });
-  return { pages: rendered.pages, provisionalNumber: document.displayNumber, checklist };
+  return { pages: rendered.pages, provisionalNumber: document.displayNumber, checklist, designWarnings: rendered.warnings ?? [] };
 }

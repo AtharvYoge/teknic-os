@@ -2,6 +2,7 @@ import type { SqlExecutor } from "@/core/database";
 import { fiscalYearOf } from "@/core/india";
 import { createCompanyRepository, toIssuerSnapshot } from "@/modules/company";
 import { createCustomerRepository, toCustomerSnapshot } from "@/modules/customers";
+import { captureDesignSnapshot } from "@/modules/designer";
 import type { DocumentRepository } from "../data/document-repository";
 import { calculateDraft, resolveDocumentTaxContext } from "../domain/calculation";
 import { conversionInvalid, documentCannotBeCancelled, documentNotEditable, documentNotTrashable } from "../domain/errors";
@@ -122,6 +123,7 @@ export async function finalizeWithin(deps: DocumentDeps, tx: SqlExecutor, id: st
     totals: totalsOf(result),
     finalizedAt,
     termsQr,
+    designSnapshot: await captureDesignSnapshot(tx, document.type, version.spiral ? "SPIRAL" : "STANDARD"),
   });
   await repository.markFinalized(id, fiscalYear, sequence, displayNumber);
 

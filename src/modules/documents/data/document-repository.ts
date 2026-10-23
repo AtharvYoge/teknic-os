@@ -81,6 +81,7 @@ const versionRow = z.object({
   show_bank_details: column.boolean().nullable(),
   terms_presentation: z.enum(TERMS_PRESENTATIONS).nullable(),
   terms_qr: column.text().nullable(),
+  design_snapshot: column.text().nullable(),
   rounding_adjustment_paise: column.paise(),
   spiral: column.json(spiralSchema).nullable(),
   subtotal_paise: nullableTotal,
@@ -223,6 +224,8 @@ export interface SealWrite {
   finalizedAt: string;
   /** QR mode with terms: the sealed QR text. Otherwise null. */
   termsQr: string | null;
+  /** The Document Designer design in force, brand colours resolved. Null: the Classic template. */
+  designSnapshot: string | null;
 }
 
 export interface DocumentRepository {
@@ -374,7 +377,7 @@ const VERSION_COLUMNS = `id, version_no, is_final, document_date, valid_until, d
   customer_gstin, issuer_snapshot, customer_snapshot, terms, declaration, notes, jurisdiction, issuer_address_kind,
   show_bank_details, terms_presentation, terms_qr, rounding_adjustment_paise, spiral,
   subtotal_paise, discount_paise, taxable_paise, cgst_paise, sgst_paise, igst_paise, total_tax_paise, grand_total_paise,
-  total_advance_paise, balance_due_paise, finalized_at`;
+  total_advance_paise, balance_due_paise, finalized_at, design_snapshot`;
 
 const LINE_COLUMNS = `id, line_no, product_id, source_line_id, product_name, description, hsn_sac, unit, approved_price_paise,
   unit_price_paise, quantity_milli, discount_kind, discount_bp, discount_fixed_paise, gst_rate_bp, gross_paise,
@@ -473,6 +476,7 @@ export function createDocumentRepository(db: SqlExecutor): DocumentRepository {
       showBankDetails: row.show_bank_details,
       termsPresentation: row.terms_presentation,
       termsQr: row.terms_qr,
+      designSnapshot: row.design_snapshot,
       roundingAdjustmentPaise: row.rounding_adjustment_paise,
       spiral: row.spiral,
       totals: totalsOf(row),
@@ -626,7 +630,7 @@ export function createDocumentRepository(db: SqlExecutor): DocumentRepository {
            issuer_snapshot = ?, customer_snapshot = ?, customer_name = ?, customer_gstin = ?, company_state_code = ?,
            place_of_supply_state_code = ?, tax_type = ?, rounding_adjustment_paise = ?, subtotal_paise = ?, discount_paise = ?,
            taxable_paise = ?, cgst_paise = ?, sgst_paise = ?, igst_paise = ?, total_tax_paise = ?, grand_total_paise = ?,
-           total_advance_paise = ?, balance_due_paise = ?, finalized_at = ?, terms_qr = ?, is_final = 1, updated_at = ${NOW}
+           total_advance_paise = ?, balance_due_paise = ?, finalized_at = ?, terms_qr = ?, design_snapshot = ?, is_final = 1, updated_at = ${NOW}
          WHERE id = ? AND is_final = 0`,
         [
           write.issuerSnapshot,
@@ -649,6 +653,7 @@ export function createDocumentRepository(db: SqlExecutor): DocumentRepository {
           t.balanceDuePaise,
           write.finalizedAt,
           write.termsQr,
+          write.designSnapshot,
           versionId,
         ],
       );

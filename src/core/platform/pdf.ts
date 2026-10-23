@@ -7,6 +7,8 @@ export interface PdfRenderRequest {
   fileName: string;
   data: string;
   logos: { mediaType: string; dataBase64: string }[];
+  /** Design images by SHA-256 (the host checks each hash). */
+  assets?: { sha256: string; mediaType: string; dataBase64: string }[];
 }
 
 /** Mirrors `RenderedPdf` in src-tauri/src/commands/pdf.rs. */
@@ -45,7 +47,11 @@ function folderError(cause: unknown): AppError {
 }
 
 /** Mirrors `PreviewFiles` in src-tauri/src/pdf/preview.rs. */
-const previewFilesSchema = z.object({ path: z.string().min(1), pages: z.array(z.string().startsWith("data:image/png;base64,")) });
+const previewFilesSchema = z.object({
+  path: z.string().min(1),
+  pages: z.array(z.string().startsWith("data:image/png;base64,")),
+  warnings: z.array(z.object({ code: z.string(), element: z.string().optional(), detail: z.string().optional() })).default([]),
+});
 
 /** Mirrors `PurgeReport` in src-tauri/src/trash/mod.rs. */
 const purgeItemSchema = z.object({

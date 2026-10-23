@@ -102,6 +102,13 @@ export interface PdfPayload {
   };
   signatory: { forCompany: string; name: string | null; designation: string | null; label: string };
   footer: string;
+  /**
+   * Document Designer (absent without a design, which keeps today's Classic output): the sealed
+   * design, the document type it is validated for, and the values its placeholders print.
+   */
+  design?: unknown;
+  documentType?: string;
+  placeholders?: Record<string, string>;
 }
 
 /** "PROFORMA INVOICE" → "Proforma invoice", for use inside a sentence. Scripts without case are unchanged. */

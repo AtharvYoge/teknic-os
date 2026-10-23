@@ -234,6 +234,11 @@ export interface DocumentVersion {
    * version was finalized. Null on drafts, in page mode, without terms, and on older documents.
    */
   termsQr: string | null;
+  /**
+   * The Document Designer design the version was finalized with (JSON, brand colours resolved),
+   * validated again by the Rust host before printing. Null or absent: today's Classic template.
+   */
+  designSnapshot?: string | null;
   roundingAdjustmentPaise: number;
   totals: DocumentTotals | null;
   /** Null: the standard layout. Sealed with the version like every other field. */

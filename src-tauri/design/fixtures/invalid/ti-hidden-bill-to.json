@@ -1,0 +1,344 @@
+{
+  "version": 1,
+  "base": "free",
+  "page": {
+    "size": "A4",
+    "marginsMm": {
+      "top": 12,
+      "right": 13,
+      "bottom": 15,
+      "left": 13
+    }
+  },
+  "firstPage": {
+    "elements": [
+      {
+        "id": "logo-en",
+        "type": "logoEnglish",
+        "name": "English logo",
+        "xMm": 13,
+        "yMm": 12,
+        "wMm": 70,
+        "hMm": 18,
+        "anchor": "top"
+      },
+      {
+        "id": "logo-mr",
+        "type": "logoMarathi",
+        "name": "Marathi logo",
+        "xMm": 13,
+        "yMm": 33,
+        "wMm": 70,
+        "hMm": 18,
+        "anchor": "top"
+      },
+      {
+        "id": "company",
+        "type": "companyInfo",
+        "name": "Company information",
+        "xMm": 86,
+        "yMm": 12,
+        "wMm": 72,
+        "hMm": 30,
+        "anchor": "top"
+      },
+      {
+        "id": "tagline",
+        "type": "text",
+        "name": "Tagline",
+        "xMm": 86,
+        "yMm": 44,
+        "wMm": 70,
+        "hMm": 7,
+        "anchor": "top",
+        "rotationDeg": 0,
+        "style": {
+          "fontSize": 9,
+          "color": "brand.primary"
+        },
+        "props": {
+          "content": {
+            "paragraphs": [
+              {
+                "align": "left",
+                "runs": [
+                  {
+                    "text": "Dear ",
+                    "marks": {
+                      "italic": true
+                    }
+                  },
+                  {
+                    "placeholder": "customer.name",
+                    "marks": {
+                      "bold": true,
+                      "color": "brand.accent"
+                    }
+                  },
+                  {
+                    "text": " — H",
+                    "marks": {}
+                  },
+                  {
+                    "text": "2",
+                    "marks": {
+                      "subscript": true
+                    }
+                  },
+                  {
+                    "text": "O x",
+                    "marks": {}
+                  },
+                  {
+                    "text": "2",
+                    "marks": {
+                      "superscript": true
+                    }
+                  },
+                  {
+                    "text": " struck",
+                    "marks": {
+                      "strike": true,
+                      "underline": true,
+                      "highlight": "#FFFF00",
+                      "letterSpacing": 0.5
+                    }
+                  }
+                ]
+              },
+              {
+                "list": "numbered",
+                "level": 1,
+                "runs": [
+                  {
+                    "text": "नमस्कार ",
+                    "marks": {
+                      "bold": true,
+                      "italic": true
+                    }
+                  },
+                  {
+                    "text": "mixed script",
+                    "marks": {
+                      "fontSize": 10
+                    }
+                  }
+                ]
+              },
+              {
+                "list": "bullet",
+                "level": 2,
+                "runs": [
+                  {
+                    "text": "Bullet item",
+                    "marks": {
+                      "fontFamily": "Noto Sans Devanagari"
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          "fit": {
+            "mode": "none"
+          }
+        }
+      },
+      {
+        "id": "divider",
+        "type": "divider",
+        "name": "Divider",
+        "xMm": 13,
+        "yMm": 52,
+        "wMm": 184,
+        "hMm": 0.3,
+        "anchor": "top",
+        "props": {
+          "stroke": {
+            "widthPt": 0.8,
+            "color": "#000000",
+            "style": "solid"
+          }
+        }
+      },
+      {
+        "id": "bill-to",
+        "type": "billTo",
+        "name": "Bill to",
+        "xMm": 13,
+        "yMm": 55,
+        "wMm": 57,
+        "hMm": 24,
+        "anchor": "top",
+        "hidden": true
+      },
+      {
+        "id": "ship-to",
+        "type": "shipTo",
+        "name": "Ship to",
+        "xMm": 73,
+        "yMm": 55,
+        "wMm": 57,
+        "hMm": 24,
+        "anchor": "top"
+      },
+      {
+        "id": "meta",
+        "type": "docMeta",
+        "name": "Document details",
+        "xMm": 160,
+        "yMm": 12,
+        "wMm": 37,
+        "hMm": 40,
+        "anchor": "top"
+      },
+      {
+        "id": "items",
+        "type": "itemsTable",
+        "name": "Items",
+        "xMm": 13,
+        "yMm": 82,
+        "wMm": 184,
+        "hMm": 40,
+        "anchor": "top",
+        "props": {
+          "columns": [
+            {
+              "key": "no",
+              "width": 0
+            },
+            {
+              "key": "description",
+              "width": 1
+            },
+            {
+              "key": "hsn",
+              "width": 0
+            },
+            {
+              "key": "quantity",
+              "width": 0
+            },
+            {
+              "key": "unit",
+              "width": 0
+            },
+            {
+              "key": "rate",
+              "width": 0
+            },
+            {
+              "key": "discount",
+              "width": 0
+            },
+            {
+              "key": "taxable",
+              "width": 0
+            },
+            {
+              "key": "gst",
+              "width": 0
+            },
+            {
+              "key": "amount",
+              "width": 0
+            }
+          ],
+          "zebra": false,
+          "borderStyle": "solid"
+        }
+      },
+      {
+        "id": "totals",
+        "type": "totals",
+        "name": "Totals",
+        "xMm": 117,
+        "yMm": 124,
+        "wMm": 80,
+        "hMm": 22,
+        "anchor": "top"
+      },
+      {
+        "id": "words",
+        "type": "amountInWords",
+        "name": "Amount in words",
+        "xMm": 13,
+        "yMm": 148,
+        "wMm": 184,
+        "hMm": 8,
+        "anchor": "top"
+      },
+      {
+        "id": "hsn",
+        "type": "hsnSummary",
+        "name": "Tax summary",
+        "xMm": 13,
+        "yMm": 158,
+        "wMm": 184,
+        "hMm": 24,
+        "anchor": "top"
+      },
+      {
+        "id": "bank",
+        "type": "bankDetails",
+        "name": "Bank details",
+        "xMm": 13,
+        "yMm": 184,
+        "wMm": 184,
+        "hMm": 18,
+        "anchor": "top"
+      },
+      {
+        "id": "notes",
+        "type": "notes",
+        "name": "Notes",
+        "xMm": 13,
+        "yMm": 204,
+        "wMm": 184,
+        "hMm": 14,
+        "anchor": "top"
+      },
+      {
+        "id": "signature",
+        "type": "signature",
+        "name": "Signature",
+        "xMm": 137,
+        "yMm": 252,
+        "wMm": 60,
+        "hMm": 30,
+        "anchor": "bottom"
+      },
+      {
+        "id": "stamp",
+        "type": "rectangle",
+        "name": "Box",
+        "xMm": 150,
+        "yMm": 230,
+        "wMm": 40,
+        "hMm": 15,
+        "anchor": "top",
+        "rotationDeg": -10,
+        "style": {
+          "background": "brand.primary",
+          "opacity": 0.3,
+          "cornerRadiusMm": 2
+        },
+        "props": {
+          "stroke": {
+            "widthPt": 1,
+            "color": "#000000",
+            "style": "dashed"
+          }
+        }
+      }
+    ]
+  },
+  "continuation": {
+    "repeatHeader": false,
+    "elements": []
+  },
+  "brand": {
+    "primary": "#1F4E79",
+    "accent": "#C0504D"
+  }
+}

@@ -5,6 +5,8 @@ import { documentNotEditable } from "../domain/errors";
 import type { CommercialDocument } from "../domain/model";
 import { buildPdfPayload, type PdfPayload } from "../domain/pdf-payload";
 import { issuerLogos } from "../domain/presentation";
+import { loadDesignAssets, referencedAssets, designSchema, type DesignAsset } from "@/modules/designer";
+import type { SqlExecutor } from "@/core/database";
 import { requireDocument, type DocumentDeps } from "./context";
 
 /** What the Rust host needs to lay out one PDF. The data is already formatted text. */
@@ -13,6 +15,8 @@ export interface PdfRenderRequest {
   data: string;
   /** Printed one below the other, in this order. At most two. */
   logos: { mediaType: string; dataBase64: string }[];
+  /** Images the payload's design references, by SHA-256. Absent without a design. */
+  assets?: DesignAsset[];
 }
 
 /**
@@ -41,7 +45,7 @@ export interface PdfRenderer {
   render(request: PdfRenderRequest): Promise<RenderedPdf>;
   open(path: string): Promise<void>;
   /** Renders a watermarked preview into a temp folder and returns one PNG data URL per page. */
-  renderPreview?(request: PdfRenderRequest): Promise<{ path: string; pages: string[] }>;
+  renderPreview?(request: PdfRenderRequest): Promise<{ path: string; pages: string[]; warnings?: { code: string; element?: string; detail?: string }[] }>;
   /** Removes every preview file. */
   clearPreviews?(): Promise<void>;
   /** Creates `Customers/<name> - <id>/` and its document-type folders. Absent outside the desktop app. */
@@ -75,9 +79,43 @@ async function loadIssued(deps: DocumentDeps, id: string): Promise<CommercialDoc
 
 export function payloadOf(document: CommercialDocument, language: Language): PdfPayload {
   const translation = resources[language].translation;
-  return buildPdfPayload(document, language, translation.documents.pdf, translation.products.units, (code) =>
+  const payload = buildPdfPayload(document, language, translation.documents.pdf, translation.products.units, (code) =>
     isGstStateCode(code) ? companyStateName(language, code) : code,
   );
+  const snapshot = document.version.designSnapshot;
+  if (!snapshot) return payload;
+  return { ...payload, design: JSON.parse(snapshot) as unknown, documentType: document.type, placeholders: placeholderValues(document, payload, language) };
+}
+
+/** The values the whitelisted placeholders print (src-tauri/design/placeholders.json), as formatted text. */
+export function placeholderValues(document: CommercialDocument, payload: PdfPayload, language: Language): Record<string, string> {
+  const labels = resources[language].translation.documents.pdf;
+  const meta = (label: string) => payload.meta.find((row) => row.label === label)?.value ?? "";
+  const issuer = document.version.issuerSnapshot;
+  return {
+    "company.name": payload.issuer.name,
+    "company.gstin": issuer?.gstin ?? "",
+    "company.phone": issuer?.phone ?? "",
+    "company.email": issuer?.email ?? "",
+    "customer.name": payload.billTo.name,
+    "customer.gstin": document.version.customerGstin ?? "",
+    "customer.address": payload.billTo.lines.join(", "),
+    "doc.title": payload.title,
+    "doc.number": payload.number,
+    "doc.date": payload.date,
+    "doc.validUntil": meta(labels.validUntil),
+    "doc.grandTotal": payload.totals.find((row) => row.label === labels.grandTotal)?.value ?? "",
+    "doc.amountInWords": payload.amountInWords.value,
+    "doc.placeOfSupply": meta(labels.placeOfSupply),
+  };
+}
+
+/** The stored images the document's sealed design uses (none without a design). */
+export async function designAssetsFor(db: SqlExecutor, document: CommercialDocument): Promise<DesignAsset[]> {
+  const snapshot = document.version.designSnapshot;
+  if (!snapshot) return [];
+  const parsed = designSchema.safeParse(JSON.parse(snapshot));
+  return parsed.success ? loadDesignAssets(db, referencedAssets(parsed.data)) : [];
 }
 
 /** Formats the finalized version only. Never reads the live company, customer or product. */
@@ -89,9 +127,11 @@ export async function pdfPayload(deps: DocumentDeps, id: string, language: Langu
 export async function generatePdf(deps: DocumentDeps, renderer: PdfRenderer, id: string, language: Language): Promise<RenderedPdf> {
   const document = await loadIssued(deps, id);
   const payload = payloadOf(document, language);
+  const assets = await deps.db.transaction((tx) => designAssetsFor(tx, document), { label: "document.pdf_assets" });
   return renderer.render({
     fileName: fileNameFor(payload.number, language, document.status === "CANCELLED"),
     data: JSON.stringify(payload),
     logos: document.version.issuerSnapshot ? issuerLogos(document.version.issuerSnapshot, language) : [],
+    ...(assets.length ? { assets } : {}),
   });
 }

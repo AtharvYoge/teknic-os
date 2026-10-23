@@ -205,6 +205,12 @@ export function DraftPreviewViewer({
               {preview.provisionalNumber ? t("preview.provisional", { number: preview.provisionalNumber }) : t("preview.noNumber")}
             </p>
           )}
+          {preview && preview.designWarnings.length > 0 && (
+            <div role="status" className="mb-2 rounded border border-amber-300 bg-amber-50 p-2 text-amber-900">
+              <p>{preview.designWarnings.some((w) => w.code === "design_refused") ? t("preview.designFallback") : t("preview.designAdjusted")}</p>
+              <p className="text-sm">{t("preview.designWarningCode", { codes: [...new Set(preview.designWarnings.map((w) => w.code))].join(", ") })}</p>
+            </div>
+          )}
           {preview && pages === null && <p className="text-zinc-700">{blocking ? t("preview.cannotLayOut") : t("preview.unavailable")}</p>}
           {pages?.[page] && (
             <img

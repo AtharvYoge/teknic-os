@@ -26,6 +26,8 @@ pub struct PreviewFiles {
     pub path: PathBuf,
     /// One `data:image/png;base64,` URL per page.
     pub pages: Vec<String>,
+    /// Design warnings (adjusted values, or the reason Classic was used instead).
+    pub warnings: Vec<crate::design::Warning>,
 }
 
 /// Renders a draft preview into `dir`. A payload without its watermark is refused, so a preview
@@ -47,7 +49,7 @@ pub fn write_preview(
             "a preview must carry its watermark",
         ));
     }
-    let preview = render_preview(&request.data, &request.logos, pixel_per_pt)?;
+    let preview = render_preview(&request.data, &request.logos, &request.assets, pixel_per_pt)?;
     fs::create_dir_all(dir)?;
     let sequence = SEQUENCE.fetch_add(1, Ordering::Relaxed);
     let stamp = std::time::SystemTime::now()
@@ -66,7 +68,11 @@ pub fn write_preview(
             )
         })
         .collect();
-    Ok(PreviewFiles { path, pages })
+    Ok(PreviewFiles {
+        path,
+        pages,
+        warnings: preview.warnings,
+    })
 }
 
 /// Removes every preview file. Returns how many were removed; a missing folder is fine.
@@ -100,6 +106,7 @@ mod tests {
             file_name: "ignored.pdf".into(),
             data: value.to_string(),
             logos: Vec::new(),
+            assets: Vec::new(),
         }
     }
 

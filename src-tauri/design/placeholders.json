@@ -1,0 +1,18 @@
+[
+  "company.name",
+  "company.gstin",
+  "company.phone",
+  "company.email",
+  "customer.name",
+  "customer.gstin",
+  "customer.address",
+  "doc.title",
+  "doc.number",
+  "doc.date",
+  "doc.validUntil",
+  "doc.grandTotal",
+  "doc.amountInWords",
+  "doc.placeOfSupply",
+  "page.number",
+  "page.count"
+]

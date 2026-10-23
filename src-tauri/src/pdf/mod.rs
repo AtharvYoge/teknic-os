@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 
 use base64::Engine as _;
 use serde::Deserialize;
+use sha2::Digest as _;
 use typst::diag::{FileError, FileResult, SourceDiagnostic};
 use typst::foundations::{Bytes, Datetime, Smart};
 use typst::syntax::{FileId, RootedPath, Source, VirtualPath, VirtualRoot};
@@ -19,17 +20,25 @@ use typst::{Library, LibraryExt, World};
 use typst_layout::PagedDocument;
 use typst_pdf::{PdfOptions, Timestamp};
 
+use crate::design;
 use crate::error::{HostError, HostResult};
 
+#[cfg(test)]
+mod designed_tests;
 pub mod preview;
 pub mod terms_qr;
 
 const TEMPLATE: &str = include_str!("../../pdf/document.typ");
+/// Free Document Designer designs (src/design). Classic and design-less documents use TEMPLATE.
+const DESIGNED: &str = include_str!("../../pdf/designed.typ");
 
-/// Noto Sans (Latin) and Noto Sans Devanagari, SIL Open Font License (fonts/OFL.txt).
-const FONTS: [&[u8]; 4] = [
+/// Noto Sans (Latin, with real italic faces) and Noto Sans Devanagari, SIL Open Font License
+/// (fonts/OFL.txt). Devanagari has no italic: italic is never asked of it, never synthesised.
+const FONTS: [&[u8]; 6] = [
     include_bytes!("../../fonts/NotoSans-Regular.ttf"),
     include_bytes!("../../fonts/NotoSans-Bold.ttf"),
+    include_bytes!("../../fonts/NotoSans-Italic.ttf"),
+    include_bytes!("../../fonts/NotoSans-BoldItalic.ttf"),
     include_bytes!("../../fonts/NotoSansDevanagari-Regular.ttf"),
     include_bytes!("../../fonts/NotoSansDevanagari-Bold.ttf"),
 ];
@@ -38,6 +47,17 @@ const FONTS: [&[u8]; 4] = [
 const MAX_LOGO_BYTES: usize = 1024 * 1024;
 /// The English and the Marathi logo, at most.
 const MAX_LOGOS: usize = 2;
+/// Design images in one document, at most; each is capped like a logo.
+const MAX_ASSETS: usize = 32;
+
+/// An image a design uses, sent with the request and checked against its SHA-256.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PdfAsset {
+    pub sha256: String,
+    pub media_type: String,
+    pub data_base64: String,
+}
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -55,6 +75,9 @@ pub struct PdfRequest {
     /// Printed one below the other in this order (English, then Marathi). Empty: no logo.
     #[serde(default)]
     pub logos: Vec<PdfLogo>,
+    /// Images referenced by the payload's design, by content hash.
+    #[serde(default)]
+    pub assets: Vec<PdfAsset>,
 }
 
 fn file_id(path: &str) -> FileId {
@@ -166,9 +189,73 @@ struct Prepared {
     world: DocumentWorld,
     ident: String,
     timestamp: Datetime,
+    warnings: Vec<design::Warning>,
 }
 
-fn prepare(data: &str, logos: &[PdfLogo]) -> HostResult<Prepared> {
+fn decode(data: &str, what: &str) -> HostResult<Vec<u8>> {
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(data.as_bytes())
+        .map_err(|error| HostError::invalid_argument(format!("{what} is not base64: {error}")))?;
+    if bytes.len() > MAX_LOGO_BYTES {
+        return Err(HostError::invalid_argument(format!("{what} is too large")));
+    }
+    Ok(bytes)
+}
+
+/// Validates the payload's design (if any) and picks the template. A refused design prints as
+/// Classic (today's template) and the warnings say why. Returns the template source.
+fn apply_design(
+    object: &mut serde_json::Map<String, serde_json::Value>,
+    assets: &[PdfAsset],
+    files: &mut Vec<(FileId, Bytes)>,
+    warnings: &mut Vec<design::Warning>,
+) -> HostResult<&'static str> {
+    let Some(value) = object.remove("design").filter(|v| !v.is_null()) else {
+        return Ok(TEMPLATE);
+    };
+    let doc = object
+        .get("documentType")
+        .and_then(|v| v.as_str())
+        .and_then(design::DocType::parse)
+        .ok_or_else(|| HostError::invalid_argument("documentType is missing"))?;
+    let accepted = design::accept(&value.to_string(), doc);
+    warnings.extend(accepted.warnings);
+    if accepted.design.base == design::Base::Classic {
+        return Ok(TEMPLATE);
+    }
+    if assets.len() > MAX_ASSETS {
+        return Err(HostError::invalid_argument("too many design images"));
+    }
+    let mut paths = std::collections::HashMap::new();
+    for asset in assets {
+        let bytes = decode(&asset.data_base64, "design image")?;
+        let digest = sha2::Sha256::digest(&bytes);
+        let hex: String = digest.iter().map(|b| format!("{b:02x}")).collect();
+        if hex != asset.sha256 {
+            return Err(HostError::invalid_argument(
+                "design image does not match its hash",
+            ));
+        }
+        let path = format!("/asset-{hex}.{}", logo_extension(&asset.media_type)?);
+        files.push((file_id(&path), Bytes::new(bytes)));
+        paths.insert(hex, path);
+    }
+    let values: std::collections::HashMap<String, String> = object
+        .get("placeholders")
+        .and_then(|v| serde_json::from_value(v.clone()).ok())
+        .unwrap_or_default();
+    let known = design::validate::placeholders();
+    let inputs = design::plan::Inputs {
+        values: &values,
+        known: &known,
+        assets: &paths,
+    };
+    let plan = design::plan::build(&accepted.design, &inputs, warnings);
+    object.insert("designPlan".into(), plan);
+    Ok(DESIGNED)
+}
+
+fn prepare(data: &str, logos: &[PdfLogo], assets: &[PdfAsset]) -> HostResult<Prepared> {
     let mut payload: serde_json::Value = serde_json::from_str(data).map_err(|error| {
         HostError::invalid_argument(format!("document data is not JSON: {error}"))
     })?;
@@ -193,12 +280,7 @@ fn prepare(data: &str, logos: &[PdfLogo]) -> HostResult<Prepared> {
     let mut paths = Vec::with_capacity(logos.len());
     let mut files = Vec::with_capacity(logos.len());
     for (index, logo) in logos.iter().enumerate() {
-        let bytes = base64::engine::general_purpose::STANDARD
-            .decode(logo.data_base64.as_bytes())
-            .map_err(|error| HostError::invalid_argument(format!("logo is not base64: {error}")))?;
-        if bytes.len() > MAX_LOGO_BYTES {
-            return Err(HostError::invalid_argument("logo is too large"));
-        }
+        let bytes = decode(&logo.data_base64, "logo")?;
         let path = format!("/logo-{index}.{}", logo_extension(&logo.media_type)?);
         paths.push(serde_json::Value::String(path.clone()));
         files.push((file_id(&path), Bytes::new(bytes)));
@@ -224,6 +306,12 @@ fn prepare(data: &str, logos: &[PdfLogo]) -> HostResult<Prepared> {
         files.push((file_id(path), Bytes::new(qr.svg.into_bytes())));
     }
 
+    let mut warnings = Vec::new();
+    let template = apply_design(object, assets, &mut files, &mut warnings)?;
+    for warning in &warnings {
+        log::warn!("design: {warning:?}");
+    }
+
     let fonts: Vec<Font> = FONTS
         .iter()
         .flat_map(|data| Font::iter(Bytes::new(*data)))
@@ -232,7 +320,7 @@ fn prepare(data: &str, logos: &[PdfLogo]) -> HostResult<Prepared> {
         library: LazyHash::new(Library::default()),
         book: LazyHash::new(FontBook::from_fonts(&fonts)),
         fonts,
-        main: Source::new(file_id("/document.typ"), TEMPLATE.to_owned()),
+        main: Source::new(file_id("/document.typ"), template.to_owned()),
         data_id: file_id("/data.json"),
         data: Bytes::new(payload.to_string().into_bytes()),
         logos: files,
@@ -242,6 +330,7 @@ fn prepare(data: &str, logos: &[PdfLogo]) -> HostResult<Prepared> {
         world,
         ident,
         timestamp,
+        warnings,
     })
 }
 
@@ -256,12 +345,19 @@ fn compile(prepared: &Prepared) -> HostResult<PagedDocument> {
 pub struct Preview {
     pub pdf: Vec<u8>,
     pub pages: Vec<Vec<u8>>,
+    /// Why the design was adjusted or replaced by Classic. Empty when it printed as designed.
+    pub warnings: Vec<design::Warning>,
 }
 
 /// Lays out a draft preview. Same template and fonts as `render`; the payload carries the
 /// watermark. `pixel_per_pt` sizes the page images (clamped to 0.5..=4).
-pub fn render_preview(data: &str, logos: &[PdfLogo], pixel_per_pt: f32) -> HostResult<Preview> {
-    let prepared = prepare(data, logos)?;
+pub fn render_preview(
+    data: &str,
+    logos: &[PdfLogo],
+    assets: &[PdfAsset],
+    pixel_per_pt: f32,
+) -> HostResult<Preview> {
+    let prepared = prepare(data, logos, assets)?;
     let document = compile(&prepared)?;
     let options = PdfOptions {
         ident: Smart::Custom(prepared.ident.clone()),
@@ -287,12 +383,22 @@ pub fn render_preview(data: &str, logos: &[PdfLogo], pixel_per_pt: f32) -> HostR
                 })?,
         );
     }
-    Ok(Preview { pdf, pages })
+    Ok(Preview {
+        pdf,
+        pages,
+        warnings: prepared.warnings,
+    })
 }
 
 /// Lays out and exports one PDF. Same input, same bytes.
+#[cfg(test)]
 pub fn render(data: &str, logos: &[PdfLogo]) -> HostResult<Vec<u8>> {
-    let prepared = prepare(data, logos)?;
+    render_with(data, logos, &[])
+}
+
+/// `render`, with the images a design uses.
+pub fn render_with(data: &str, logos: &[PdfLogo], assets: &[PdfAsset]) -> HostResult<Vec<u8>> {
+    let prepared = prepare(data, logos, assets)?;
     let document = compile(&prepared)?;
     let options = PdfOptions {
         ident: Smart::Custom(prepared.ident.clone()),
@@ -323,7 +429,7 @@ fn checked_file_name(name: &str) -> HostResult<&str> {
 /// Writes the PDF under `generated/` through a temporary file, so a crash never leaves half a PDF.
 pub fn write_generated(generated: &Path, request: &PdfRequest) -> HostResult<PathBuf> {
     let name = checked_file_name(&request.file_name)?;
-    let bytes = render(&request.data, &request.logos)?;
+    let bytes = render_with(&request.data, &request.logos, &request.assets)?;
     std::fs::create_dir_all(generated)?;
     let destination = generated.join(name);
     let partial = generated.join(format!("{name}.partial"));
@@ -368,7 +474,7 @@ mod tests {
     }
 
     fn text_runs(data: &str) -> Vec<(String, String)> {
-        let prepared = prepare(data, &[]).unwrap();
+        let prepared = prepare(data, &[], &[]).unwrap();
         let document = compile(&prepared).unwrap();
         let mut runs = Vec::new();
         for page in document.pages() {
@@ -425,7 +531,7 @@ mod tests {
 
     #[test]
     fn lays_out_a4_with_the_template_margins_and_a_repeated_header() {
-        let prepared = prepare(ENGLISH, &[]).unwrap();
+        let prepared = prepare(ENGLISH, &[], &[]).unwrap();
         let document = compile(&prepared).unwrap();
         let page = &document.pages()[0];
         assert_eq!(page.frame.size().x, Abs::mm(210.0));
@@ -461,7 +567,7 @@ mod tests {
                 .collect(),
         );
         let long = serde_json::to_string(&value).unwrap();
-        let prepared = prepare(&long, &[]).unwrap();
+        let prepared = prepare(&long, &[], &[]).unwrap();
         let document = compile(&prepared).unwrap();
         assert!(
             document.pages().len() >= 2,
@@ -489,7 +595,7 @@ mod tests {
     }
 
     fn page_texts(data: &str) -> Vec<String> {
-        let prepared = prepare(data, &[]).unwrap();
+        let prepared = prepare(data, &[], &[]).unwrap();
         let document = compile(&prepared).unwrap();
         document
             .pages()
@@ -638,7 +744,7 @@ mod tests {
     }
 
     fn pages_of(data: &str, logos: &[PdfLogo]) -> Vec<Frame> {
-        let prepared = prepare(data, logos).unwrap();
+        let prepared = prepare(data, logos, &[]).unwrap();
         let document = compile(&prepared).unwrap();
         document
             .pages()
@@ -1260,7 +1366,7 @@ mod tests {
 
     /// Checks one QR-mode render and returns its page count.
     fn assert_qr_layout(data: &str, text: &str, what: &str) -> usize {
-        let prepared = prepare(data, &[]).unwrap();
+        let prepared = prepare(data, &[], &[]).unwrap();
         let document = compile(&prepared).unwrap();
         let pages = document.pages();
         let joined_all: String = pages
@@ -1480,6 +1586,7 @@ mod tests {
             file_name: "PI_2030-31_001.pdf".into(),
             data: ENGLISH.into(),
             logos: Vec::new(),
+            assets: Vec::new(),
         };
         let path = write_generated(&generated, &request).unwrap();
         assert_eq!(path, generated.join("PI_2030-31_001.pdf"));
