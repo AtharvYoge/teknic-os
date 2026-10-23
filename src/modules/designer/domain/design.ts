@@ -70,6 +70,10 @@ const paragraph = z.strictObject({
   runs: z.array(run),
 });
 const richText = z.strictObject({ paragraphs: z.array(paragraph) });
+export type RichMarks = z.infer<typeof marks>;
+export type RichRun = z.infer<typeof run>;
+export type RichParagraph = z.infer<typeof paragraph>;
+export type RichText = z.infer<typeof richText>;
 
 const style = z.strictObject({
   fontFamily: fontFamily.optional(),

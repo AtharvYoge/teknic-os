@@ -1,6 +1,6 @@
 # Document Designer
 
-Status: **Phase 3 done** (panels, inspector, continuation page, header layouts). Phases 0–2 are done. Phases 4–7 (rich text, templates, background remover, true PDF preview and parity) are not started.
+Status: **Phase 4 done** (rich text). Phases 0–3 are done. Phases 5–7 (templates, background remover, true PDF preview and parity) are not started.
 
 ## Phase 0 scope
 
@@ -76,6 +76,15 @@ Status: **Phase 3 done** (panels, inspector, continuation page, header layouts).
 - **Header layouts:** Classic, logo left, centred, logos both sides, stacked, compact. One click moves the two logos and the company information and sizes a header band over them. Undoable. Text elements can shrink to fit (min 6 pt, 4 lines); Typst already applies that fit.
 - **Header guides** are the existing snap lines (logo edges and centres, equal gaps). There is no separate company-info gap slider in the designer. The company profile gap still belongs to the Classic template.
 
+## Phase 4 scope: rich text
+
+- **Model** (`editor/rich-text.ts`): paragraphs of runs, the same JSON Typst prints. Edits normalise (merge identical neighbours, drop empty runs). A mark on part of a run splits it. Placeholders stay one unit and keep the marks around them.
+- **Word toggles:** a mixed selection becomes all set; a selection that is all set is cleared. A caret does not change existing text; it sets the marks for the next characters.
+- **Also:** change case, clear formatting, format painter, and paste sanitising. Clipboard HTML keeps only bold, italic, underline, strike, superscript and subscript. `<script>` is removed and never stored.
+- **Undo:** `editText` uses the key `text:<id>`, so edits of one element within a second are one step, including a canvas move if it shares that window only when the key matches. Canvas gestures keep their own key.
+- **Inspector:** Bold, Italic, Underline, Strikethrough, clear, upper case, and a text box. Italic is disabled when the text is Devanagari, because that face does not exist and is never synthesised. Ctrl+B in the text box toggles bold.
+- **Windows IME:** a composition commits on the textarea `change` event as one string, so Marathi input is not assembled key by key. That path is not tested on a Windows build.
+
 ## Decision log
 
 1. **The preview is a finalize that is always rolled back.** `finalizeWithin` contains the exact finalize steps, so the preview uses the same snapshots, calculation and next number. The transaction is then rolled back, so no number is consumed or reserved, the status stays `DRAFT` and no audit row is kept. Because of this, financial calculations are not duplicated or changed. Tests check that the sequences, audit count, status and sealed-version count are unchanged, and that a later finalize gets exactly the provisional number.
@@ -106,3 +115,4 @@ Status: **Phase 3 done** (panels, inspector, continuation page, header layouts).
 26. **Copies get new ids and a shared new group id, and lose `locked`.** Paste offsets grow 5 mm per paste and are clamped to the page.
 27. **Header alignment reuses element snapping.** A separate gap slider would duplicate the snap lines (logo edges, centres, equal gaps). The company-profile gap is unchanged and only affects the Classic template.
 28. **Shrink-to-fit is stored on text elements** (`props.fit`) and rendered by Typst. The inspector sets min 6 pt and 4 lines. The canvas still approximates the wrap until the Phase 7 parity pass.
+29. **Rich text is edited as the stored JSON, not through a second editor document.** ProseMirror would keep its own document beside the paragraphs Typst already prints. The command module is the editor; the inspector is a thin view over it. Paste never stores HTML.

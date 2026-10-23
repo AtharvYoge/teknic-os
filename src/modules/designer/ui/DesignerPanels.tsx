@@ -1,9 +1,10 @@
 import type { ChangeEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/Button";
-import { ELEMENT_TYPES, type DesignElement } from "../domain/design";
+import { ELEMENT_TYPES, type DesignElement, type RichText } from "../domain/design";
 import { HEADER_LAYOUTS } from "../editor/arrange";
 import type { Editor, EditorState, Refusal } from "../editor/editor";
+import { changeCase, clearFormatting, contentOf, fromClipboard, toggleMark, whole } from "../editor/rich-text";
 
 const LIBRARY = ELEMENT_TYPES.filter((type) => type !== "text" && type !== "image" && type !== "line" && type !== "rectangle" && type !== "divider");
 const COLUMNS = ["no", "description", "hsn", "quantity", "unit", "rate", "discount", "taxable", "gst", "amount"] as const;
@@ -188,6 +189,9 @@ export function InspectorColumn({
                 </Button>
               </div>
             )}
+            {single.type === "text" && !readOnly && contentOf(single.props) && (
+              <TextSection editor={editor} id={single.id} content={contentOf(single.props) ?? { paragraphs: [] }} />
+            )}
             {single.type === "text" && !readOnly && (
               <label className="flex items-center gap-1">
                 <input
@@ -227,6 +231,54 @@ export function InspectorColumn({
           </div>
         )}
       </section>
+    </div>
+  );
+}
+
+function TextSection({ editor, id, content }: { editor: Editor; id: string; content: RichText }) {
+  const { t } = useTranslation();
+  const plain = content.paragraphs.map((paragraph) => paragraph.runs.map((run) => run.text ?? "").join("")).join("\n");
+  const devanagari = /[\u0900-\u097F]/.test(plain) || content.paragraphs.some((paragraph) => paragraph.runs.some((run) => run.marks?.fontFamily === "Noto Sans Devanagari"));
+  const apply = (mark: "bold" | "italic" | "underline" | "strike") => {
+    const range = whole(content);
+    editor.editText(id, toggleMark(content, range.from, range.to, mark).text);
+  };
+  return (
+    <div className="flex flex-col gap-1" role="group" aria-label={t("designer.text.label")}>
+      {(["bold", "italic", "underline", "strike"] as const).map((mark) => (
+        <Button
+          key={mark}
+          variant="ghost"
+          disabled={mark === "italic" && devanagari}
+          title={mark === "italic" && devanagari ? t("designer.text.italicUnavailable") : undefined}
+          onClick={() => {
+            apply(mark);
+          }}
+        >
+          {t(`designer.text.${mark}`)}
+        </Button>
+      ))}
+      <Button variant="ghost" onClick={() => { const range = whole(content); editor.editText(id, clearFormatting(content, range.from, range.to)); }}>
+        {t("designer.text.clear")}
+      </Button>
+      <Button variant="ghost" onClick={() => { const range = whole(content); editor.editText(id, changeCase(content, range.from, range.to, "upper")); }}>
+        {t("designer.text.upper")}
+      </Button>
+      <label className="flex flex-col text-zinc-600">
+        {t("designer.text.words")}
+        <textarea
+          className="min-h-16 rounded border border-zinc-300 px-2 py-1 text-zinc-900"
+          value={plain}
+          onChange={(event) => {
+            editor.editText(id, fromClipboard(event.target.value));
+          }}
+          onKeyDown={(event) => {
+            if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "b") return;
+            event.preventDefault();
+            apply("bold");
+          }}
+        />
+      </label>
     </div>
   );
 }

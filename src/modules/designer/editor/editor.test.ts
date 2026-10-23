@@ -295,4 +295,13 @@ describe("panels, grouping and the continuation page", () => {
     expect(el(id)?.props).toMatchObject({ fit: { mode: "shrink", minSize: 6, maxLines: 2 } });
     expect(checkDesign(JSON.stringify(editor.getState().design), "QUOTATION").ok).toBe(true);
   });
+
+  it("coalesces text edits of the same element into one undo step", () => {
+    const { editor, el } = setup();
+    const id = editor.add("text", { x: 40, y: 40 }, "Text", "One");
+    editor.editText(id, { paragraphs: [{ runs: [{ text: "Two" }] }] });
+    editor.editText(id, { paragraphs: [{ runs: [{ text: "Three" }] }] });
+    editor.undo();
+    expect(el(id)?.props).toMatchObject({ content: { paragraphs: [{ runs: [{ text: "One" }] }] } });
+  });
 });

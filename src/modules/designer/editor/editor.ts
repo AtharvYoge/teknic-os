@@ -4,6 +4,8 @@ import { createBlock, createElement, isThin, newId, type Addable } from "./eleme
 import { clampDelta, clampToPage, elementBounds, intersects, normaliseAngle, rectOf, round, type Point, type Rect } from "./geometry";
 import { commit, createHistory, redo, replacePresent, undo, type History } from "./history";
 import { assetOf, dropTargetAt, isImageLike, isLogoSlot, placementFor, type DropTarget, type EditorAsset, type ImageMode } from "./images";
+import { contentOf, normalise } from "./rich-text";
+import type { RichText } from "../domain/design";
 
 /**
  * The Document Designer editor: one design, its selection, undo history and the images it uses.
@@ -90,6 +92,8 @@ export interface Editor {
   applyHeader(layout: HeaderLayout): void;
   /** Shrink-to-fit or off. The canvas and the PDF use the same step size. */
   setTextFit(id: string, fit: { mode: "none" } | { mode: "shrink"; minSize: number; maxLines: number }): void;
+  /** Replaces a text element's content. Repeated edits of the same element within a second are one undo step. */
+  editText(id: string, content: RichText): void;
 
   undo(): void;
   redo(): void;
@@ -469,6 +473,17 @@ export function createEditor(initial: Design, options: EditorOptions): Editor {
       if (design === present().design) return;
       surface = "first";
       change(design, []);
+    },
+    editText(id, content) {
+      const next = normalise(content);
+      change(
+        mapElements(present().design, surface, (e) => {
+          if (e.id !== id || (e.type !== "text" && !contentOf(e.props))) return e;
+          return { ...e, props: { ...propsObject(e), content: next } };
+        }),
+        undefined,
+        `text:${id}`,
+      );
     },
     setTextFit(id, fit) {
       change(mapElements(present().design, surface, (e) => {
