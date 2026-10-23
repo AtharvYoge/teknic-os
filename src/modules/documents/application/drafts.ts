@@ -95,7 +95,7 @@ export function calculateIfPossible(draft: NormalizedDraft, taxContext: TaxConte
   return calculateDraft(draft, taxContext);
 }
 
-function draftWrite(draft: NormalizedDraft, context: DraftContext, result: DocumentCalculationResult | null): DraftVersionWrite {
+export function draftWrite(draft: NormalizedDraft, context: DraftContext, result: DocumentCalculationResult | null): DraftVersionWrite {
   return {
     documentDate: draft.documentDate,
     validUntil: draft.validUntil,
@@ -155,10 +155,13 @@ export async function writeDraft(
 ): Promise<CommercialDocument> {
   const repository = deps.repositoryFor(tx);
   const existing = documentId ? await requireDocument(repository, documentId) : null;
-  if (existing && existing.status !== "DRAFT") throw documentNotEditable(existing.id, existing.status);
+  // A finalized document is edited only through its pending revision, for the same customer.
+  const revision = existing?.status === "FINALIZED" && existing.trashedAt === null ? (existing.revision ?? null) : null;
+  if (existing && existing.status !== "DRAFT" && !revision) throw documentNotEditable(existing.id, existing.status);
   const documentType = existing?.type ?? type;
 
   const fields: FieldError[] = [];
+  if (revision && draft.customerId !== existing?.customerId) fields.push({ path: "customer", code: "revisionCustomer" });
   const context = await draftContext(tx, draft, fields);
   if (context.customer && !context.customer.isActive && context.customer.id !== existing?.customerId) {
     fields.push({ path: "customer", code: "customerInactive" });
@@ -169,7 +172,10 @@ export async function writeDraft(
 
   const id = existing?.id ?? deps.clock.ulid();
   let versionId: string;
-  if (existing) {
+  if (revision) {
+    versionId = revision.id;
+    await repository.updateDraftVersion(versionId, write);
+  } else if (existing) {
     versionId = existing.version.id;
     await repository.updateDraftDocument(id, draft.customerId);
     await repository.updateDraftVersion(versionId, write);
@@ -188,6 +194,16 @@ export async function writeDraft(
   await repository.replaceAdvances(versionId, advances);
 
   const saved = await requireDocument(repository, id);
+  if (revision) {
+    await deps.audit(
+      tx,
+      auditRecord(deps, "document.revision_saved", id, "Saved document revision", null, {
+        versionId,
+        lineCount: draft.lines.length,
+      }),
+    );
+    return saved;
+  }
   await auditDraft(tx, deps, existing, saved, draft, origin);
   return saved;
 }

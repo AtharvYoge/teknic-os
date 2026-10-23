@@ -19,10 +19,13 @@ import { draftDefaults, lineFromProduct, previewDraft, writeDraft, type DraftPre
 import {
   cancelDocument,
   deleteDraft,
+  discardRevision,
   finalizeDocument,
+  markGstFiled,
   moveToTrash,
   releaseDocumentNumber,
   restoreFromTrash,
+  startRevision,
   type RenumberRequest,
 } from "./lifecycle";
 import { numbering, updateNumbering, type NumberingRow, type NumberingUpdate } from "./numbering";
@@ -44,7 +47,14 @@ export interface DocumentService {
   deleteDraft(id: string): Promise<void>;
   get(id: string): Promise<CommercialDocument>;
   search(filters: DocumentSearch): Promise<DocumentListItem[]>;
+  /** For a document with a pending revision, seals the revision under the same number. */
   finalize(id: string): Promise<CommercialDocument>;
+  /** Opens (or returns) the pending revision of a finalized document; edit it with `updateDraft`. */
+  startRevision(id: string): Promise<CommercialDocument>;
+  /** Discards a pending revision; the finalized version is untouched. */
+  discardRevision(id: string): Promise<CommercialDocument>;
+  /** Marks a finalized tax invoice as filed in GSTR-1; it can no longer be revised. */
+  markGstFiled(id: string): Promise<CommercialDocument>;
   cancel(id: string, reason: string): Promise<CommercialDocument>;
   /**
    * Finalized or cancelled documents only. Issued documents are never physically deleted; their
@@ -127,6 +137,9 @@ export function createDocumentService(
     get: (id) => db.transaction((tx) => requireDocument(deps.repositoryFor(tx), id), { label: "document.get" }),
     search: (filters) => db.transaction((tx) => deps.repositoryFor(tx).search(filters), { label: "document.search" }),
     finalize: async (id) => finalizeDocument(await authorize(deps, "document.finalize"), id),
+    startRevision: async (id) => startRevision(await authorize(deps, "document.draft"), id),
+    discardRevision: async (id) => discardRevision(await authorize(deps, "document.draft"), id),
+    markGstFiled: async (id) => markGstFiled(await authorize(deps, "document.finalize"), id),
     cancel: async (id, reason) => cancelDocument(await authorize(deps, "document.cancel"), id, reason),
     moveToTrash: async (id) => {
       const allowed = await authorize(deps, "document.trash");

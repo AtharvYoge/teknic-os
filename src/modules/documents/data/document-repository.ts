@@ -131,6 +131,9 @@ const advanceRow = z.object({
   reference: column.text().nullable(),
 });
 
+const idRow = z.object({ id: z.string() });
+const filedRow = z.object({ filed_at: z.string() });
+
 const relatedRow = z.object({
   id: column.text(),
   document_type: z.enum(DOCUMENT_TYPES),
@@ -233,6 +236,10 @@ export interface DocumentRepository {
   insertDocument(id: string, type: DocumentType, customerId: string | null): Promise<void>;
   insertVersion(id: string, documentId: string, versionNo: number, write: DraftVersionWrite): Promise<void>;
   setCurrentVersion(documentId: string, versionId: string): Promise<void>;
+  /** Deletes an unsealed revision version (its lines and advances first). */
+  deleteRevision(versionId: string): Promise<void>;
+  /** Records that a finalized tax invoice was filed in a GST return (append-only). */
+  markGstFiled(documentId: string, filedAt: string, userId: string | null): Promise<void>;
   updateDraftDocument(documentId: string, customerId: string | null): Promise<void>;
   updateDraftVersion(versionId: string, write: DraftVersionWrite): Promise<void>;
   replaceLines(versionId: string, lines: readonly StoredLine[]): Promise<void>;
@@ -509,6 +516,22 @@ export function createDocumentRepository(db: SqlExecutor): DocumentRepository {
       if (!row) return null;
       if (row.current_version_id === null) throw badRow(`documents ${id} has no current version.`);
       const version = await loadVersion(row.current_version_id);
+      const pending = await selectOptional(
+        db,
+        idRow,
+        `SELECT n.id FROM document_versions n
+         WHERE n.document_id = ? AND n.is_final = 0
+           AND n.version_no > (SELECT o.version_no FROM document_versions o WHERE o.id = ?)
+         ORDER BY n.version_no DESC LIMIT 1`,
+        [id, row.current_version_id],
+      );
+      const revision = pending ? await loadVersion(pending.id) : null;
+      const filed = await selectOptional(
+        db,
+        filedRow,
+        "SELECT filed_at FROM document_gst_filings WHERE document_id = ?",
+        [id],
+      );
       const sources = await selectRows(
         db,
         relatedRow,
@@ -539,6 +562,8 @@ export function createDocumentRepository(db: SqlExecutor): DocumentRepository {
         version,
         sources: sources.map(relatedOf),
         targets: targets.map(relatedOf),
+        revision,
+        gstFiledAt: filed?.filed_at ?? null,
       };
     },
 
@@ -556,6 +581,26 @@ export function createDocumentRepository(db: SqlExecutor): DocumentRepository {
 
     async setCurrentVersion(documentId, versionId) {
       await db.execute(`UPDATE documents SET current_version_id = ?, updated_at = ${NOW} WHERE id = ?`, [versionId, documentId]);
+    },
+
+    async deleteRevision(versionId) {
+      await db.execute(
+        "DELETE FROM document_lines WHERE version_id = (SELECT id FROM document_versions WHERE id = ? AND is_final = 0)",
+        [versionId],
+      );
+      await db.execute(
+        "DELETE FROM document_advances WHERE version_id = (SELECT id FROM document_versions WHERE id = ? AND is_final = 0)",
+        [versionId],
+      );
+      await db.execute("DELETE FROM document_versions WHERE id = ? AND is_final = 0", [versionId]);
+    },
+
+    async markGstFiled(documentId, filedAt, userId) {
+      await db.execute("INSERT INTO document_gst_filings (document_id, filed_at, user_id) VALUES (?, ?, ?)", [
+        documentId,
+        filedAt,
+        userId,
+      ]);
     },
 
     async updateDraftDocument(documentId, customerId) {

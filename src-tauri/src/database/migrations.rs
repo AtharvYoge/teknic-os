@@ -62,6 +62,7 @@ pub static MIGRATIONS: &[Migration] = &[
         "customer_address_optional",
         "0022_customer_address_optional.sql"
     ),
+    migration!(23, "document_revisions", "0023_document_revisions.sql"),
 ];
 
 const CREATE_MIGRATIONS_TABLE: &str = "
@@ -341,6 +342,77 @@ mod tests {
             let sql = format!("UPDATE customer_addresses SET {change}");
             assert!(connection.execute(&sql, []).is_err(), "{change}");
         }
+    }
+
+    const REVISION_SEAL: &str = "issuer_snapshot = '{}', customer_snapshot = '{}', \
+        customer_name = 'Sample Customer', company_state_code = '27', \
+        place_of_supply_state_code = '29', tax_type = 'INTER', subtotal_paise = 0, \
+        discount_paise = 0, taxable_paise = 0, cgst_paise = 0, sgst_paise = 0, igst_paise = 0, \
+        total_tax_paise = 0, grand_total_paise = 0, total_advance_paise = 0, \
+        balance_due_paise = 0, finalized_at = '2030-04-01T04:30:00.000Z', is_final = 1";
+
+    #[test]
+    fn a_finalized_document_moves_only_to_a_newer_final_version_with_an_audit_row() {
+        let (_dir, mut connection) = connection();
+        migrate(&mut connection, MIGRATIONS).unwrap();
+        let run = |sql: &str| connection.execute_batch(sql);
+        run("INSERT INTO customers (id, name, name_normalized)
+             VALUES ('01ARZ3NDEKTSV4RRFFQ69G5FE0', 'Sample Customer', 'sample customer');
+             INSERT INTO documents (id, document_type, customer_id)
+             VALUES ('01ARZ3NDEKTSV4RRFFQ69G5FE1', 'TAX_INVOICE', '01ARZ3NDEKTSV4RRFFQ69G5FE0');
+             INSERT INTO document_versions (id, document_id, version_no, document_date)
+             VALUES ('01ARZ3NDEKTSV4RRFFQ69G5FE2', '01ARZ3NDEKTSV4RRFFQ69G5FE1', 1, '2030-04-01');
+             UPDATE documents SET current_version_id = '01ARZ3NDEKTSV4RRFFQ69G5FE2';")
+        .unwrap();
+        run(&format!("UPDATE document_versions SET {REVISION_SEAL}")).unwrap();
+        run(
+            "UPDATE documents SET status = 'FINALIZED', fiscal_year = '2030-31',
+             sequence_number = 1, display_number = 'INV/2030-31/001'",
+        )
+        .unwrap();
+        run(
+            "INSERT INTO document_versions (id, document_id, version_no, document_date)
+             VALUES ('01ARZ3NDEKTSV4RRFFQ69G5FE3', '01ARZ3NDEKTSV4RRFFQ69G5FE1', 2, '2030-04-02')",
+        )
+        .unwrap();
+        let next = "UPDATE documents SET current_version_id = '01ARZ3NDEKTSV4RRFFQ69G5FE3'";
+        // A draft revision cannot become current.
+        assert!(run(next).is_err());
+        run(&format!(
+            "UPDATE document_versions SET {REVISION_SEAL}
+             WHERE id = '01ARZ3NDEKTSV4RRFFQ69G5FE3'"
+        ))
+        .unwrap();
+        // Without the audit row it is still refused.
+        assert!(run(next).is_err());
+        run("INSERT INTO audit_logs
+               (id, action, entity_type, entity_id, old_value, new_value, summary)
+             VALUES ('01ARZ3NDEKTSV4RRFFQ69G5FE4', 'document.revised', 'document',
+                     '01ARZ3NDEKTSV4RRFFQ69G5FE1', '{\"versionId\":\"01ARZ3NDEKTSV4RRFFQ69G5FE2\"}',
+                     '{\"versionId\":\"01ARZ3NDEKTSV4RRFFQ69G5FE3\"}', 'Revised')")
+        .unwrap();
+        // The number cannot change alongside it.
+        assert!(run(&format!("{next}, display_number = 'INV/2030-31/009'")).is_err());
+        run(next).unwrap();
+        // Going back to the old version is refused, and the old version stays sealed.
+        assert!(
+            run("UPDATE documents SET current_version_id = '01ARZ3NDEKTSV4RRFFQ69G5FE2'").is_err()
+        );
+        let old =
+            "UPDATE document_versions SET notes = 'x' WHERE id = '01ARZ3NDEKTSV4RRFFQ69G5FE2'";
+        assert!(run(old).is_err());
+        assert!(run("DELETE FROM document_versions").is_err());
+
+        // A filed tax invoice gets no new version.
+        run("INSERT INTO document_gst_filings (document_id, filed_at)
+             VALUES ('01ARZ3NDEKTSV4RRFFQ69G5FE1', '2030-05-11')")
+        .unwrap();
+        assert!(run(
+            "INSERT INTO document_versions (id, document_id, version_no, document_date)
+             VALUES ('01ARZ3NDEKTSV4RRFFQ69G5FE5', '01ARZ3NDEKTSV4RRFFQ69G5FE1', 3, '2030-04-03')"
+        )
+        .is_err());
+        assert!(run("DELETE FROM document_gst_filings").is_err());
     }
 
     #[test]
@@ -923,9 +995,9 @@ mod tests {
 
         assert_eq!(
             migrate(&mut connection, MIGRATIONS).unwrap(),
-            vec![13, 14, 15, 16, 17, 18, 19, 20, 21, 22]
+            vec![13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]
         );
-        assert_eq!(schema_version(&connection).unwrap(), 22);
+        assert_eq!(schema_version(&connection).unwrap(), 23);
         let (terms, presentation, qr, total): (String, Option<String>, Option<String>, i64) = connection
             .query_row(
                 "SELECT terms, terms_presentation, terms_qr, grand_total_paise FROM document_versions",
@@ -1001,9 +1073,9 @@ mod tests {
         ).unwrap();
         assert_eq!(
             migrate(&mut connection, MIGRATIONS).unwrap(),
-            vec![15, 16, 17, 18, 19, 20, 21, 22]
+            vec![15, 16, 17, 18, 19, 20, 21, 22, 23]
         );
-        assert_eq!(schema_version(&connection).unwrap(), 22);
+        assert_eq!(schema_version(&connection).unwrap(), 23);
         let count: i64 = connection
             .query_row("SELECT count(*) FROM documents", [], |r| r.get(0))
             .unwrap();
@@ -1195,7 +1267,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             migrate(&mut connection, MIGRATIONS).unwrap(),
-            vec![16, 17, 18, 19, 20, 21, 22]
+            vec![16, 17, 18, 19, 20, 21, 22, 23]
         );
         let (seq, shown): (i64, String) = connection
             .query_row("SELECT sequence_number, display_number FROM documents WHERE id = '01ARZ3NDEKTSV4RRFFQ69G5FE1'", [], |r| Ok((r.get(0)?, r.get(1)?)))

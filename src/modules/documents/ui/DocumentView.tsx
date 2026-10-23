@@ -553,6 +553,55 @@ export function DocumentView({
           </Panel>
         )}
 
+        {document.status === "FINALIZED" && document.trashedAt === null && (
+          <Panel title={t("documents.revision.revise")}>
+            {document.gstFiledAt ? (
+              <p className="text-zinc-700">{t("documents.revision.filed", { date: format.date(document.gstFiledAt) })}</p>
+            ) : (
+              <div className="flex flex-col gap-2">
+                <p className="text-zinc-700">{t("documents.revision.reviseHelp")}</p>
+                {document.type === "TAX_INVOICE" && (
+                  <p role="note" className="text-amber-800">
+                    {t("documents.revision.taxInvoiceWarning")}
+                  </p>
+                )}
+                {document.targets.length > 0 && (
+                  <p role="note" className="text-amber-800">
+                    {t("documents.revision.convertedWarning")}
+                  </p>
+                )}
+                <div className="flex flex-wrap gap-2">
+                  <Button
+                    disabled={busy}
+                    onClick={() => {
+                      void run("Starting revision failed", async () => {
+                        await documents.startRevision(document.id);
+                        await navigate(`/documents/${document.id}`, { replace: true });
+                      });
+                    }}
+                  >
+                    {t("documents.revision.revise")}
+                  </Button>
+                  {document.type === "TAX_INVOICE" && isOwner && (
+                    <Button
+                      variant="ghost"
+                      disabled={busy}
+                      onClick={() => {
+                        if (!window.confirm(t("documents.revision.markFiledConfirm"))) return;
+                        void run("Marking as filed failed", async () => {
+                          onChange(await documents.markGstFiled(document.id));
+                        });
+                      }}
+                    >
+                      {t("documents.revision.markFiled")}
+                    </Button>
+                  )}
+                </div>
+              </div>
+            )}
+          </Panel>
+        )}
+
         {document.status === "FINALIZED" && (
           <Panel title={t("documents.sections.cancel")}>
             {!cancelling ? (

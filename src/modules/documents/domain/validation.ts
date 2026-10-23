@@ -50,6 +50,8 @@ export const DOCUMENT_VALIDATION_CODES = [
   "numberRequired",
   "renumberTaken",
   "termsTooLongForQr",
+  "revisionCustomer",
+  "revisionFiscalYear",
 ] as const;
 
 export type DocumentValidationCode = (typeof DOCUMENT_VALIDATION_CODES)[number];

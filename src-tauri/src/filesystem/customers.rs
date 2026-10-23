@@ -140,6 +140,21 @@ pub fn customer_folder(customers_root: &Path, id: &str, name: &str) -> HostResul
     Ok(folder)
 }
 
+/// Writes `source` into `folder` as `name`, replacing the file there. Used only for a revised
+/// document, whose PDF takes the place of the one it revises. The copy is read back and compared.
+pub fn replace_copy(source: &Path, folder: &Path, name: &str) -> HostResult<PathBuf> {
+    let bytes = fs::read(source)?;
+    fs::create_dir_all(folder)?;
+    let target = folder.join(name);
+    let partial = folder.join(format!(".{name}.partial"));
+    fs::write(&partial, &bytes)?;
+    fs::rename(&partial, &target)?;
+    if fs::read(&target)? != bytes {
+        return Err(refuse("the copied PDF did not match the generated PDF"));
+    }
+    Ok(target)
+}
+
 /// Copies `source` into `folder` as `name`. Identical bytes already there: nothing is written.
 /// A different file with that name is kept and the copy becomes `name (2).pdf`, and so on.
 /// The copy is read back and compared before it is reported.
@@ -201,7 +216,8 @@ type DocumentRow = (
 );
 
 /// Copies a generated PDF into the folder of the customer the finalized document is linked to,
-/// under its type's folder. `number` must be the document's stored number.
+/// under its type's folder. `number` must be the document's stored number. A revised document
+/// (current version after the first) replaces its earlier PDF at the same path.
 pub fn export_document(
     connection: &Connection,
     customers_root: &Path,
@@ -211,10 +227,11 @@ pub fn export_document(
     file_name: &str,
 ) -> HostResult<PathBuf> {
     let sql = format!(
-        "SELECT d.document_type, d.status, d.display_number, d.customer_id, c.name, {SPIRAL_SQL}
+        "SELECT d.document_type, d.status, d.display_number, d.customer_id, c.name, {SPIRAL_SQL},
+         (SELECT v.version_no > 1 FROM document_versions v WHERE v.id = d.current_version_id)
          FROM documents d LEFT JOIN customers c ON c.id = d.customer_id WHERE d.id = ?1"
     );
-    let row: Option<(DocumentRow, bool)> = connection
+    let row: Option<(DocumentRow, bool, Option<bool>)> = connection
         .query_row(&sql, [document_id], |row| {
             Ok((
                 (
@@ -225,10 +242,11 @@ pub fn export_document(
                     row.get(4)?,
                 ),
                 row.get(5)?,
+                row.get(6)?,
             ))
         })
         .optional()?;
-    let ((document_type, status, display_number, customer_id, customer_name), spiral) =
+    let ((document_type, status, display_number, customer_id, customer_name), spiral, revised) =
         row.ok_or_else(|| refuse("no such document"))?;
     if status == "DRAFT" || display_number.as_deref() != Some(number) {
         return Err(refuse(
@@ -239,11 +257,12 @@ pub fn export_document(
         return Err(refuse("the document has no customer"));
     };
     let folder = customer_folder(customers_root, &customer_id, &customer_name)?;
-    export_copy(
-        generated_pdf,
-        &document_dir(&folder, &document_type, spiral)?,
-        file_name,
-    )
+    let dir = document_dir(&folder, &document_type, spiral)?;
+    if revised == Some(true) && status == "FINALIZED" {
+        replace_copy(generated_pdf, &dir, file_name)
+    } else {
+        export_copy(generated_pdf, &dir, file_name)
+    }
 }
 
 #[cfg(test)]
@@ -345,5 +364,19 @@ mod tests {
         assert_eq!(fs::read(&second).unwrap(), b"%PDF- one");
         assert_eq!(export_copy(&source, &folder, "QTN_1.pdf").unwrap(), second);
         assert!(!folder.join(".QTN_1.pdf.partial").exists());
+    }
+
+    #[test]
+    fn a_revised_pdf_replaces_the_file_at_the_same_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("QTN_1.pdf");
+        let folder = dir.path().join("Quotations");
+        fs::write(&source, b"%PDF- one").unwrap();
+        export_copy(&source, &folder, "QTN_1.pdf").unwrap();
+        fs::write(&source, b"%PDF- revised").unwrap();
+        let path = replace_copy(&source, &folder, "QTN_1.pdf").unwrap();
+        assert_eq!(path, folder.join("QTN_1.pdf"));
+        assert_eq!(fs::read(&path).unwrap(), b"%PDF- revised");
+        assert_eq!(fs::read_dir(&folder).unwrap().count(), 1);
     }
 }

@@ -754,6 +754,19 @@ export const en = {
       amountInWords: "In words",
       notCalculated: "Totals appear when the customer, the company state and at least one item are set.",
     },
+    revision: {
+      revise: "Revise",
+      reviseHelp: "Edit this document in place. It keeps its number; finalizing replaces its PDF.",
+      editing: "Revising {{number}}. It keeps its number; finalizing replaces its PDF.",
+      discard: "Discard revision",
+      finalize: "Finalize revision",
+      convertedWarning: "Documents were already converted from this one. They are not changed by the revision.",
+      taxInvoiceWarning:
+        "This tax invoice is revised in place under the same number. Do this only before it is reported in GSTR-1. After filing, cancel it and issue a new invoice (or a credit or debit note) instead.",
+      markFiled: "Mark as filed in GSTR-1",
+      markFiledConfirm: "Once marked as filed, this invoice can no longer be revised. Continue?",
+      filed: "Filed in GSTR-1 on {{date}}. Correct it by cancelling and issuing a new invoice.",
+    },
     actions: {
       saveDraft: "Save draft",
       finalize: "Finalize",
@@ -820,6 +833,8 @@ export const en = {
       renumberTaken: "A live document of this type already has this number in this financial year. Choose a different number.",
       numberRequired: "Enter the number this document should have.",
       termsTooLongForQr: "These terms are too long for a QR code. Shorten them or set Terms on this document to Full page; nothing is cut off.",
+      revisionCustomer: "A revision keeps the document's customer. To bill another customer, cancel this document and create a new one.",
+      revisionFiscalYear: "A revision must stay in the document's fiscal year.",
     },
     spiral: {
       title: "Document layout",
@@ -1069,6 +1084,7 @@ export const en = {
     roundingError: "This amount is too large to calculate exactly.",
     documentNotFound: "This document could not be found.",
     documentNotEditable: "This document is finalized or cancelled and cannot be changed.",
+    documentNotRevisable: "This document cannot be revised: it is cancelled, in Trash, or a tax invoice already filed in GST.",
     documentCannotBeCancelled: "Only a finalized document can be cancelled.",
     documentConversionInvalid: "This document cannot be converted this way.",
     documentNotTrashable: "Only a finalized or cancelled document can be moved to Trash. A draft is deleted instead.",

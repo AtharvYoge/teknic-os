@@ -9,6 +9,11 @@ export function documentNotEditable(id: string, status: string): AppError {
   return new AppError("DOCUMENT_NOT_EDITABLE", "errors.documentNotEditable", { detail: `${id} is ${status}` });
 }
 
+/** Only a finalized document that is not in Trash, and not a filed tax invoice, can be revised. */
+export function documentNotRevisable(id: string, status: string): AppError {
+  return new AppError("DOCUMENT_NOT_REVISABLE", "errors.documentNotRevisable", { detail: `${id} is ${status}` });
+}
+
 /** Only a finalized document can be cancelled. A draft is deleted instead; a cancelled one stays cancelled. */
 export function documentCannotBeCancelled(id: string, status: string): AppError {
   return new AppError("DOCUMENT_CANNOT_BE_CANCELLED", "errors.documentCannotBeCancelled", { detail: `${id} is ${status}` });

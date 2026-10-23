@@ -366,6 +366,15 @@ Existing data: every document already in Trash that holds a number gets one `doc
 Trash clean-up (no migration; `ARCHITECTURE.md` §9.4a) adds the audit actions `trash.customer_purged`,
 `trash.files_purged` and `trash.files_purge_failed`.
 
+### 6.12d Revisions in place (migration 23)
+
+User-approved, deliberate change to one trigger. A finalized document can be **revised**: it keeps its row, its number and its fiscal year, and no number is consumed. "Revise" adds a new unsealed `document_versions` row (`version_no` + 1, dated today) that is edited like a draft (Staff may edit it; only the Owner finalizes). Finalizing seals that version, writes a `document.revised` audit row (`old_value.versionId`, `new_value.versionId`) and then moves `documents.current_version_id` to it. The PDF is regenerated and replaces the old file at the same path in `generated/` and in the customer folder (no second copy). Earlier versions are never updated or deleted (the schema 5 triggers are unchanged); they are kept only for integrity and the audit log and are not shown anywhere. A pending revision can be discarded (only the unsealed version is deleted).
+
+- `documents_issued_no_update` is recreated from schema 16 word for word plus exactly one branch: FINALIZED → FINALIZED, not in Trash, every other column unchanged, the new `current_version_id` is a final version of the same document with a higher `version_no`, and the matching `document.revised` audit row exists. Every other protection is identical.
+- `document_versions_no_revision_when_closed`: no new version for a cancelled document or a filed tax invoice.
+- `document_gst_filings (document_id, filed_at, user_id)`: append-only, finalized tax invoices only, Owner-only. "Mark as filed in GSTR-1" ends in-place revision; after that a tax invoice is corrected by cancel and reissue. Linking a reissue as "superseded by" is not built.
+- A revision keeps the customer and must stay in the document's fiscal year. Revising a document that has converted documents shows a warning; the converted documents are not changed.
+
 ### 6.13 Settings
 
 `app_settings` (per installation: UI language, backup retention) vs typed company tables (per company). Both

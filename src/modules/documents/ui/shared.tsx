@@ -74,6 +74,10 @@ export function validationMessage(t: (key: ValidationKey) => string, code: Docum
       return t("documents.validation.renumberTaken");
     case "termsTooLongForQr":
       return t("documents.validation.termsTooLongForQr");
+    case "revisionCustomer":
+      return t("documents.validation.revisionCustomer");
+    case "revisionFiscalYear":
+      return t("documents.validation.revisionFiscalYear");
     default: {
       const exhaustive: never = code;
       return exhaustive;

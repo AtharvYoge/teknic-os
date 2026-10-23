@@ -274,6 +274,14 @@ export interface CommercialDocument {
   sources: readonly RelatedDocument[];
   /** Documents converted from this one. */
   targets: readonly RelatedDocument[];
+  /**
+   * A finalized document's pending revision: a newer, unsealed version edited like a draft. On
+   * finalize it becomes the current version; the document keeps its number. Earlier versions stay
+   * stored but are never shown.
+   */
+  revision?: DocumentVersion | null;
+  /** When a tax invoice was marked as filed in a GST return. A filed invoice cannot be revised. */
+  gstFiledAt?: string | null;
 }
 
 export interface DocumentListItem {

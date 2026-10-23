@@ -1,17 +1,24 @@
 import type { SqlExecutor } from "@/core/database";
-import { fiscalYearOf } from "@/core/india";
+import { businessDateOf, fiscalYearOf } from "@/core/india";
 import { createCompanyRepository, toIssuerSnapshot } from "@/modules/company";
 import { createCustomerRepository, toCustomerSnapshot } from "@/modules/customers";
 import { captureDesignSnapshot } from "@/modules/designer";
 import type { DocumentRepository } from "../data/document-repository";
 import { calculateDraft, resolveDocumentTaxContext } from "../domain/calculation";
-import { conversionInvalid, documentCannotBeCancelled, documentNotEditable, documentNotTrashable } from "../domain/errors";
+import {
+  conversionInvalid,
+  documentCannotBeCancelled,
+  documentNotEditable,
+  documentNotRevisable,
+  documentNotTrashable,
+} from "../domain/errors";
 import type { CommercialDocument } from "../domain/model";
 import { MAX_SEQUENCE, formatDisplayNumber } from "../domain/numbering";
 import { isTermsUrl, termsSha256 } from "../domain/terms-qr";
-import { DocumentValidationError, type FieldError } from "../domain/validation";
+import { versionToInput } from "../domain/text";
+import { DocumentValidationError, parseDraftInput, type FieldError } from "../domain/validation";
 import { auditRecord, requireDocument, type DocumentDeps } from "./context";
-import { storedLines, totalsOf } from "./drafts";
+import { calculateIfPossible, draftContext, draftWrite, storedLines, totalsOf } from "./drafts";
 
 /**
  * A converted document may not take more of a source line than is left.
@@ -56,8 +63,10 @@ export async function finalizeDocument(deps: DocumentDeps, id: string): Promise<
 export async function finalizeWithin(deps: DocumentDeps, tx: SqlExecutor, id: string): Promise<CommercialDocument> {
   const repository = deps.repositoryFor(tx);
   const document = await requireDocument(repository, id);
-  if (document.status !== "DRAFT") throw documentNotEditable(id, document.status);
-  const version = document.version;
+  // A finalized document with a pending revision: seal the revision under the same number.
+  const pending = document.status === "FINALIZED" && document.trashedAt === null ? (document.revision ?? null) : null;
+  if (document.status !== "DRAFT" && !pending) throw documentNotEditable(id, document.status);
+  const version = pending ?? document.version;
 
   const fields: FieldError[] = [];
   const company = await createCompanyRepository(tx).loadCurrent();
@@ -71,7 +80,10 @@ export async function finalizeWithin(deps: DocumentDeps, tx: SqlExecutor, id: st
     fields.push({ path: "customer", code: "customerState" });
   }
   if (version.lines.length === 0) fields.push({ path: "lines", code: "noLines" });
-  await assertWithinSource(repository, document, fields);
+  if (pending && fiscalYearOf(version.documentDate) !== document.fiscalYear) {
+    fields.push({ path: "documentDate", code: "revisionFiscalYear" });
+  }
+  await assertWithinSource(repository, { ...document, version }, fields);
   if (fields.length > 0 || !company || !customer) throw new DocumentValidationError(fields);
 
   const taxContext = resolveDocumentTaxContext(company.stateCode, version.placeOfSupplyStateCode, customer.stateCode);
@@ -102,9 +114,13 @@ export async function finalizeWithin(deps: DocumentDeps, tx: SqlExecutor, id: st
   };
   const buyer = toCustomerSnapshot(customer, finalizedAt);
   const fiscalYear = fiscalYearOf(version.documentDate);
-  const series = await repository.series(document.type);
-  const sequence = await repository.allocateSequence(document.type, fiscalYear);
-  const displayNumber = formatDisplayNumber(series, fiscalYear, sequence);
+  let sequence = document.sequenceNumber ?? 0;
+  let displayNumber = document.displayNumber ?? "";
+  if (!pending) {
+    const series = await repository.series(document.type);
+    sequence = await repository.allocateSequence(document.type, fiscalYear);
+    displayNumber = formatDisplayNumber(series, fiscalYear, sequence);
+  }
 
   const termsQr = qrLink;
 
@@ -125,6 +141,19 @@ export async function finalizeWithin(deps: DocumentDeps, tx: SqlExecutor, id: st
     termsQr,
     designSnapshot: await captureDesignSnapshot(tx, document.type, version.spiral ? "SPIRAL" : "STANDARD"),
   });
+  if (pending) {
+    // The audit row comes first: the database allows the version switch only when it exists.
+    await deps.audit(
+      tx,
+      auditRecord(deps, "document.revised", id, "Revised finalized document", { versionId: document.version.id }, {
+        versionId: version.id,
+        displayNumber,
+        grandTotalPaise: result.grandTotalPaise,
+      }),
+    );
+    await repository.setCurrentVersion(id, version.id);
+    return requireDocument(repository, id);
+  }
   await repository.markFinalized(id, fiscalYear, sequence, displayNumber);
 
   await deps.audit(
@@ -351,5 +380,87 @@ export async function restoreFromTrash(deps: DocumentDeps, id: string, number?: 
       return requireDocument(repository, id);
     },
     { label: "document.restore" },
+  );
+}
+
+/** Reasons a finalized document cannot take a revision now. */
+function assertRevisable(document: CommercialDocument): void {
+  if (document.status !== "FINALIZED" || document.trashedAt !== null || (document.gstFiledAt ?? null) !== null) {
+    throw documentNotRevisable(document.id, document.gstFiledAt ? "FILED" : document.trashedAt ? "TRASHED" : document.status);
+  }
+}
+
+/**
+ * Opens a revision of a finalized document: a new, unsealed version (version_no + 1) copied from the
+ * current one and dated today. The document keeps its row and number. Returns it with `revision` set;
+ * an existing pending revision is returned as is.
+ */
+export async function startRevision(deps: DocumentDeps, id: string): Promise<CommercialDocument> {
+  return deps.db.transaction(
+    async (tx) => {
+      const repository = deps.repositoryFor(tx);
+      const document = await requireDocument(repository, id);
+      assertRevisable(document);
+      if (document.revision) return document;
+      const draft = parseDraftInput({
+        ...versionToInput(document.customerId, document.version),
+        documentDate: businessDateOf(new Date(deps.clock.now())),
+      });
+      const fields: FieldError[] = [];
+      const context = await draftContext(tx, draft, fields);
+      const result = calculateIfPossible(draft, context.taxContext);
+      const versionId = deps.clock.ulid();
+      await repository.insertVersion(versionId, id, document.version.versionNo + 1, draftWrite(draft, context, result));
+      await repository.replaceLines(versionId, storedLines(draft.lines, result, () => deps.clock.ulid()));
+      await repository.replaceAdvances(
+        versionId,
+        draft.advances.map((advance, index) => ({ id: deps.clock.ulid(), sortOrder: index + 1, advance })),
+      );
+      await deps.audit(
+        tx,
+        auditRecord(deps, "document.revision_started", id, "Started document revision", { versionId: document.version.id }, {
+          versionId,
+        }),
+      );
+      return requireDocument(repository, id);
+    },
+    { label: "document.start_revision" },
+  );
+}
+
+/** Throws away a pending revision. The finalized version and its PDF are untouched. */
+export async function discardRevision(deps: DocumentDeps, id: string): Promise<CommercialDocument> {
+  return deps.db.transaction(
+    async (tx) => {
+      const repository = deps.repositoryFor(tx);
+      const document = await requireDocument(repository, id);
+      const revision = document.revision ?? null;
+      if (!revision) throw documentNotEditable(id, document.status);
+      await repository.deleteRevision(revision.id);
+      await deps.audit(
+        tx,
+        auditRecord(deps, "document.revision_discarded", id, "Discarded document revision", { versionId: revision.id }, null),
+      );
+      return requireDocument(repository, id);
+    },
+    { label: "document.discard_revision" },
+  );
+}
+
+/** Records that a finalized tax invoice was filed in GSTR-1. From then on it is corrected only by cancel and reissue. */
+export async function markGstFiled(deps: DocumentDeps, id: string): Promise<CommercialDocument> {
+  return deps.db.transaction(
+    async (tx) => {
+      const repository = deps.repositoryFor(tx);
+      const document = await requireDocument(repository, id);
+      if (document.type !== "TAX_INVOICE" || document.status !== "FINALIZED") throw documentNotRevisable(id, document.status);
+      if (document.gstFiledAt) return document;
+      if (document.revision) await repository.deleteRevision(document.revision.id);
+      const at = deps.clock.now();
+      await repository.markGstFiled(id, at, deps.actor?.id ?? null);
+      await deps.audit(tx, auditRecord(deps, "document.gst_filed", id, "Marked tax invoice as filed", null, { filedAt: at }));
+      return requireDocument(repository, id);
+    },
+    { label: "document.gst_filed" },
   );
 }

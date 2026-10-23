@@ -624,4 +624,65 @@ describe("complete document workflow", () => {
       rmSync(root, { recursive: true, force: true });
     }
   }, 30_000);
+
+  it("revises a finalized document in place under the same number and keeps the old version sealed", async () => {
+    const root = mkdtempSync(join(tmpdir(), "teknic-revise-"));
+    const office = openOffice(join(root, "teknic.db"), true);
+    try {
+      await office.company.save({ ...emptyCompanyInput(), legalName: "Sample Engineering Pvt Ltd", gstin: COMPANY_GSTIN, stateCode: "27" });
+      const customer = await office.customers.create({ ...emptyCustomerInput(), name: "Sample Paper Industries", gstin: CUSTOMER_GSTIN });
+      const other = await office.customers.create({ ...emptyCustomerInput(), name: "Other Sample Mills", gstin: CUSTOMER_GSTIN_LATER });
+      const product = await office.products.create({
+        ...emptyProductInput(),
+        name: "NC Cutter",
+        hsnSac: "0000",
+        gstRate: "1800",
+        unit: "NOS",
+        price: "8,50,000",
+      });
+      const line = await office.documents.lineFromProduct(product.id);
+      const base = await office.documents.newDraft("TAX_INVOICE");
+      const draft = await office.documents.createDraft("TAX_INVOICE", { ...base, customerId: customer.id, lines: [line] });
+      const issued = await office.documents.finalize(draft.id);
+      expect(issued.displayNumber).toBe("INV/2030-31/001");
+
+      const opened = await office.documents.startRevision(issued.id);
+      expect(opened.revision?.versionNo).toBe(2);
+      expect(opened.version.id).toBe(issued.version.id);
+      expect((await office.documents.startRevision(issued.id)).revision?.id).toBe(opened.revision?.id);
+      const revisionInput = asDraft({ ...opened, version: opened.revision ?? opened.version });
+      await expect(office.documents.updateDraft(issued.id, { ...revisionInput, customerId: other.id })).rejects.toBeInstanceOf(
+        DocumentValidationError,
+      );
+      await office.documents.updateDraft(issued.id, {
+        ...revisionInput,
+        lines: revisionInput.lines.map((item) => ({ ...item, quantity: "2" })),
+      });
+      const revised = await office.documents.finalize(issued.id);
+      expect(revised.id).toBe(issued.id);
+      expect(revised.displayNumber).toBe("INV/2030-31/001");
+      expect(revised.version.versionNo).toBe(2);
+      expect(revised.version.lines[0]?.quantityMilli).toBe(2000);
+      expect(revised.revision).toBeNull();
+      expect(await nextSequence(office.db, "TAX_INVOICE")).toBe(2);
+      expect(await count(office.db, "document_versions")).toBe(2);
+      expect(await actions(office.db, issued.id)).toContain("document.revised");
+
+      // Discarding a revision leaves the finalized version alone.
+      await office.documents.startRevision(issued.id);
+      const discarded = await office.documents.discardRevision(issued.id);
+      expect(discarded.revision).toBeNull();
+      expect(discarded.version.id).toBe(revised.version.id);
+
+      // A filed tax invoice cannot be revised; a cancelled one cannot either.
+      const filed = await office.documents.markGstFiled(issued.id);
+      expect(filed.gstFiledAt).toBe(NOW);
+      await expect(office.documents.startRevision(issued.id)).rejects.toMatchObject({ code: "DOCUMENT_NOT_REVISABLE" });
+      await office.documents.cancel(issued.id, "Synthetic cancellation");
+      await expect(office.documents.startRevision(issued.id)).rejects.toMatchObject({ code: "DOCUMENT_NOT_REVISABLE" });
+    } finally {
+      office.driver.close();
+      rmSync(root, { recursive: true, force: true });
+    }
+  }, 30_000);
 });

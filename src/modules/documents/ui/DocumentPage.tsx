@@ -78,6 +78,17 @@ function ExistingDocument({ id, notice }: { id: string; notice: DocumentNotice }
 
   if (error) return <Failure error={error} />;
   if (!document) return <Loading />;
+  if (document.status === "FINALIZED" && document.trashedAt === null && document.revision) {
+    return (
+      <DocumentEditor
+        type={document.type}
+        documentId={document.id}
+        initial={versionToInput(document.customerId, document.revision)}
+        notice={notice}
+        revisionOf={document.displayNumber ?? ""}
+      />
+    );
+  }
   if (document.status === "DRAFT") {
     return (
       <DocumentEditor

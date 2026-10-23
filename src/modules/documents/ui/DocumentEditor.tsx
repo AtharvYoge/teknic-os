@@ -33,11 +33,14 @@ export function DocumentEditor({
   documentId,
   initial,
   notice,
+  revisionOf = null,
 }: {
   type: DocumentType;
   documentId: string | null;
   initial: DocumentDraftInput;
   notice: DocumentNotice;
+  /** Set while editing the pending revision of this finalized document (its number). */
+  revisionOf?: string | null;
 }) {
   const { t, i18n } = useTranslation();
   const format = useFormat();
@@ -215,8 +218,13 @@ export function DocumentEditor({
     setConfirming(null);
     setBusy(true);
     try {
-      await documents.deleteDraft(documentId);
-      await navigate("/documents", { replace: true });
+      if (revisionOf !== null) {
+        await documents.discardRevision(documentId);
+        await navigate(`/documents/${documentId}`, { replace: true });
+      } else {
+        await documents.deleteDraft(documentId);
+        await navigate("/documents", { replace: true });
+      }
     } catch (cause) {
       setError(toAppError(cause));
     } finally {
@@ -237,7 +245,11 @@ export function DocumentEditor({
     >
       <PageHeader
         title={documentId ? t(`documents.types.${type}`) : t(`documents.new.${type}`)}
-        subtitle={t("documents.status", { status: t("documents.statuses.DRAFT") })}
+        subtitle={
+          revisionOf !== null
+            ? t("documents.revision.editing", { number: revisionOf })
+            : t("documents.status", { status: t("documents.statuses.DRAFT") })
+        }
         actions={
           <Link to="/documents" className={linkButtonClass}>
             {t("documents.actions.back")}
@@ -818,7 +830,7 @@ export function DocumentEditor({
                     setConfirming("finalize");
                   }}
                 >
-                  {t("documents.actions.finalize")}
+                  {revisionOf !== null ? t("documents.revision.finalize") : t("documents.actions.finalize")}
                 </Button>
               )}
               {documentId && (
@@ -829,7 +841,7 @@ export function DocumentEditor({
                     setConfirming("delete");
                   }}
                 >
-                  {t("documents.actions.deleteDraft")}
+                  {revisionOf !== null ? t("documents.revision.discard") : t("documents.actions.deleteDraft")}
                 </Button>
               )}
             </>
