@@ -227,6 +227,7 @@ mod tests {
             media_type: "image/png".into(),
             data_base64: base64::engine::general_purpose::STANDARD.encode(PNG),
             name: Some("logo.png".into()),
+            source_sha256: None,
         }
     }
 
