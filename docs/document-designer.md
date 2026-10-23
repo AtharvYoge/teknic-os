@@ -1,6 +1,6 @@
 # Document Designer
 
-Status: **Phase 6 done** (flat background remover). Phases 0–5 are done. Phase 7 (true PDF preview polish, performance, accessibility notes) is not started.
+Status: **Phase 7 done** (preview path, parity, performance, accessibility). Phases 0–7 of the Document Designer are done.
 
 ## Phase 0 scope
 
@@ -100,6 +100,13 @@ Status: **Phase 6 done** (flat background remover). Phases 0–5 are done. Phase
 - **Photographs:** detected when the edge is not one colour. The button stops and explains that photo cutout is not installed. No model is downloaded and no result is invented.
 - **Non-destructive:** the cutout is a new asset whose `sourceSha256` is the original. Saving stores the original first, then the cutout as `processed`. The design points at the cutout. The original remains.
 
+## Phase 7 scope: preview, parity, performance, accessibility
+
+- **True PDF:** a saved design is already sent through the draft preview (`previewPdf`), which uses the same Typst render as the issued PDF, with the watermark. The designer Samples button is the on-screen approximation. Open a draft and choose Preview to see the design on the real pages.
+- **1 mm:** `fixed_elements_print_within_a_millimetre_of_their_design_position` in `src-tauri/src/pdf/designed_tests.rs` checks fixed elements against the design. Flow elements follow the flow rule and are not in that assertion.
+- **Performance:** moving 50 elements for 60 frames stays under a second in the editor command test. That is the data update, not a measured paint rate on a desktop GPU.
+- **Accessibility:** the canvas is a labelled application, the toolbars and panels are labelled, and the inspector fields have labels. Empty and failed loads have their own sentences. Staff see the read-only notice.
+
 ## Decision log
 
 1. **The preview is a finalize that is always rolled back.** `finalizeWithin` contains the exact finalize steps, so the preview uses the same snapshots, calculation and next number. The transaction is then rolled back, so no number is consumed or reserved, the status stays `DRAFT` and no audit row is kept. Because of this, financial calculations are not duplicated or changed. Tests check that the sequences, audit count, status and sealed-version count are unchanged, and that a later finalize gets exactly the provisional number.
@@ -133,3 +140,4 @@ Status: **Phase 6 done** (flat background remover). Phases 0–5 are done. Phase
 29. **Rich text is edited as the stored JSON, not through a second editor document.** ProseMirror would keep its own document beside the paragraphs Typst already prints. The command module is the editor; the inspector is a thin view over it. Paste never stores HTML.
 30. **The sample gallery is the showcase.** It draws the four built-in templates with sample company data. Comparing one real draft under three designs is still the draft preview, opened after applying each design. A side-by-side of three live drafts is not a separate screen.
 31. **Photo cutout is not installed.** u2netp via tract was the chosen model, but the model file is not in the repo and the button does not pretend to cut a photograph out. Flat logos use the OKLab flood fill, which is the path logos need. Adding the model is a later change with its SHA-256 recorded.
+32. **The 60 fps figure is the editor, not the paint.** The test updates 50 elements 60 times and expects that to finish within a second. It does not sample a display.

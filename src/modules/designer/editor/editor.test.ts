@@ -296,6 +296,16 @@ describe("panels, grouping and the continuation page", () => {
     expect(checkDesign(JSON.stringify(editor.getState().design), "QUOTATION").ok).toBe(true);
   });
 
+  it("moves fifty elements sixty times inside a second", () => {
+    const { editor } = setup();
+    const ids = Array.from({ length: 50 }, (_, index) => editor.add("text", { x: 15 + (index % 10) * 12, y: 20 + Math.floor(index / 10) * 10 }, "T", "x"));
+    editor.select(ids);
+    const started = performance.now();
+    for (let frame = 0; frame < 60; frame += 1) editor.moveSelection(0.05, 0, `gesture:${String(frame)}`);
+    expect(performance.now() - started).toBeLessThan(1000);
+    expect(editor.getState().design.firstPage.elements.filter((element) => ids.includes(element.id))).toHaveLength(50);
+  });
+
   it("coalesces text edits of the same element into one undo step", () => {
     const { editor, el } = setup();
     const id = editor.add("text", { x: 40, y: 40 }, "Text", "One");
