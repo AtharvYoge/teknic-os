@@ -39,13 +39,13 @@ const trashRow = z.object({
 
 const addressRow = z.object({
   kind: z.enum(["BILLING", "SHIPPING"]),
-  line1: column.text(),
+  line1: column.text().nullable(),
   line2: column.text().nullable(),
   line3: column.text().nullable(),
-  city: column.text(),
+  city: column.text().nullable(),
   state: column.text(),
   state_code: column.text(),
-  pincode: column.text(),
+  pincode: column.text().nullable(),
   country: column.text(),
 });
 

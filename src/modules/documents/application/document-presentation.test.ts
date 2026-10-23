@@ -94,7 +94,7 @@ describe("issuer address on documents", () => {
     const quote = await s.finalized("QUOTATION", s.intraId);
     expect(quote.version.issuerSnapshot?.addressKind).toBe("PLANT");
     const payload = await s.documents.pdfPayload(quote.id, "en");
-    expect(payload.issuer.lines[0]).toBe("Works: Plot 7, Synthetic MIDC, Chakan - 410501, Maharashtra (27)");
+    expect(payload.issuer.lines[0]).toBe("Plant: Plot 7, Synthetic MIDC, Chakan - 410501, Maharashtra (27)");
     expect(payload.issuer.lines.join("\n")).not.toContain("Synthetic Tower");
   });
 
@@ -129,7 +129,7 @@ describe("issuer address on documents", () => {
     const invoice = await s.documents.finalize((await s.documents.convert(finalPi.id, [{ sourceLineId: piLine.id, quantityMilli: 1000 }])).id);
     for (const document of [quote, finalPi, invoice]) {
       expect(document.version.issuerSnapshot?.addressKind).toBe("PLANT");
-      expect((await s.documents.pdfPayload(document.id, "en")).issuer.lines[0]).toBe("Works: Plot 7, Synthetic MIDC, Chakan - 410501, Maharashtra (27)");
+      expect((await s.documents.pdfPayload(document.id, "en")).issuer.lines[0]).toBe("Plant: Plot 7, Synthetic MIDC, Chakan - 410501, Maharashtra (27)");
     }
   });
 

@@ -57,6 +57,11 @@ pub static MIGRATIONS: &[Migration] = &[
     migration!(19, "spiral_layout", "0019_spiral_layout.sql"),
     migration!(20, "trash_purged", "0020_trash_purged.sql"),
     migration!(21, "document_designer", "0021_document_designer.sql"),
+    migration!(
+        22,
+        "customer_address_optional",
+        "0022_customer_address_optional.sql"
+    ),
 ];
 
 const CREATE_MIGRATIONS_TABLE: &str = "
@@ -311,6 +316,31 @@ mod tests {
         // Idempotent on the next start.
         assert!(migrate(&mut connection, MIGRATIONS).unwrap().is_empty());
         crate::database::maintenance::integrity_check(&connection).unwrap();
+    }
+
+    #[test]
+    fn a_customer_address_needs_only_the_state_from_schema_22() {
+        let (_dir, mut connection) = connection();
+        migrate(&mut connection, MIGRATIONS).unwrap();
+        connection
+            .execute_batch(
+                "INSERT INTO customers (id, name, name_normalized)
+                 VALUES ('01ARZ3NDEKTSV4RRFFQ69G5FC0', 'Sample Customer', 'sample customer');
+                 INSERT INTO customer_addresses (id, customer_id, kind, state, state_code)
+                 VALUES ('01ARZ3NDEKTSV4RRFFQ69G5FC1', '01ARZ3NDEKTSV4RRFFQ69G5FC0',
+                         'BILLING', 'Maharashtra', '27');",
+            )
+            .unwrap();
+        let bad = [
+            "pincode = '12'",
+            "city = '  '",
+            "line1 = ''",
+            "state_code = NULL",
+        ];
+        for change in bad {
+            let sql = format!("UPDATE customer_addresses SET {change}");
+            assert!(connection.execute(&sql, []).is_err(), "{change}");
+        }
     }
 
     #[test]
@@ -893,9 +923,9 @@ mod tests {
 
         assert_eq!(
             migrate(&mut connection, MIGRATIONS).unwrap(),
-            vec![13, 14, 15, 16, 17, 18, 19, 20, 21]
+            vec![13, 14, 15, 16, 17, 18, 19, 20, 21, 22]
         );
-        assert_eq!(schema_version(&connection).unwrap(), 21);
+        assert_eq!(schema_version(&connection).unwrap(), 22);
         let (terms, presentation, qr, total): (String, Option<String>, Option<String>, i64) = connection
             .query_row(
                 "SELECT terms, terms_presentation, terms_qr, grand_total_paise FROM document_versions",
@@ -971,9 +1001,9 @@ mod tests {
         ).unwrap();
         assert_eq!(
             migrate(&mut connection, MIGRATIONS).unwrap(),
-            vec![15, 16, 17, 18, 19, 20, 21]
+            vec![15, 16, 17, 18, 19, 20, 21, 22]
         );
-        assert_eq!(schema_version(&connection).unwrap(), 21);
+        assert_eq!(schema_version(&connection).unwrap(), 22);
         let count: i64 = connection
             .query_row("SELECT count(*) FROM documents", [], |r| r.get(0))
             .unwrap();
@@ -1165,7 +1195,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             migrate(&mut connection, MIGRATIONS).unwrap(),
-            vec![16, 17, 18, 19, 20, 21]
+            vec![16, 17, 18, 19, 20, 21, 22]
         );
         let (seq, shown): (i64, String) = connection
             .query_row("SELECT sequence_number, display_number FROM documents WHERE id = '01ARZ3NDEKTSV4RRFFQ69G5FE1'", [], |r| Ok((r.get(0)?, r.get(1)?)))

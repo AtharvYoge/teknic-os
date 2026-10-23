@@ -193,3 +193,26 @@ describe("customer snapshot", () => {
     expect(JSON.stringify(customerAuditValue(customer))).not.toContain("Changed");
   });
 });
+
+describe("optional address parts", () => {
+  it("accepts a billing address with only the state", () => {
+    const parsed = parseCustomerInput({
+      ...emptyCustomerInput(),
+      name: "Sample Customer",
+      billingAddress: { ...emptyCustomerInput().billingAddress, state: "Maharashtra", stateCode: "27" },
+    });
+    expect(parsed.billingAddress).toMatchObject({ line1: null, city: null, pincode: null, stateCode: "27" });
+  });
+
+  it("still requires the state once an address is started, and checks a supplied pincode", () => {
+    const problems = codes({
+      ...emptyCustomerInput(),
+      name: "Sample Customer",
+      billingAddress: { ...emptyCustomerInput().billingAddress, city: "Pune", pincode: "12" },
+    });
+    expect(problems).toContain("billingAddress.stateCode:required");
+    expect(problems).toContain("billingAddress.pincode:pincode");
+    expect(problems).not.toContain("billingAddress.line1:required");
+    expect(problems).not.toContain("billingAddress.city:required");
+  });
+});

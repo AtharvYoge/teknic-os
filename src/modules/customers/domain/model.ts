@@ -36,13 +36,14 @@ export interface CustomerInput {
 }
 
 export interface CustomerAddress {
-  line1: string;
+  /** Optional: a customer may be known only by state (and city). */
+  line1: string | null;
   line2: string | null;
   line3: string | null;
-  city: string;
+  city: string | null;
   state: string;
   stateCode: GstStateCode;
-  pincode: string;
+  pincode: string | null;
   country: string;
 }
 
@@ -135,13 +136,13 @@ export interface NormalizedCustomer {
 }
 
 const addressSchema = z.object({
-  line1: z.string(),
+  line1: z.string().nullable(),
   line2: z.string().nullable(),
   line3: z.string().nullable(),
-  city: z.string(),
+  city: z.string().nullable(),
   state: z.string(),
   stateCode: z.string(),
-  pincode: z.string(),
+  pincode: z.string().nullable(),
   country: z.string(),
 });
 
@@ -196,13 +197,13 @@ export function emptyCustomerInput(): CustomerInput {
 function addressToInput(address: CustomerAddress | null): CustomerAddressInput {
   if (!address) return { ...EMPTY_ADDRESS };
   return {
-    line1: address.line1,
+    line1: address.line1 ?? "",
     line2: address.line2 ?? "",
     line3: address.line3 ?? "",
-    city: address.city,
+    city: address.city ?? "",
     state: address.state,
     stateCode: address.stateCode,
-    pincode: address.pincode,
+    pincode: address.pincode ?? "",
     country: address.country,
   };
 }

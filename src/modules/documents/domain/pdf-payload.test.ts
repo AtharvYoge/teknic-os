@@ -5,7 +5,7 @@ import { resources } from "@/i18n";
 import { FONT_SCALE_PERCENT, LOGO_HEIGHT_MM, type IssuerSnapshot } from "@/modules/company";
 import { fileNameFor } from "../application/pdf";
 import type { CommercialDocument } from "./model";
-import { buildPdfPayload } from "./pdf-payload";
+import { buildPdfPayload, cityPincode, joinedAddress } from "./pdf-payload";
 import { documentLayout, issuerLogos, showsBankDetails } from "./presentation";
 import { LEGACY_TERMS_QR_FORMAT, isTermsUrl, termsSha256 } from "./terms-qr";
 
@@ -307,5 +307,17 @@ describe("PDF payload", () => {
     expect(fileNameFor("QTN/2030-31/001", "mr")).toBe("QTN_2030-31_001-mr.pdf");
     expect(fileNameFor("INV/2030-31/004", "en", true)).toBe("INV_2030-31_004-cancelled.pdf");
     expect(fileNameFor("INV/2030-31/004", "mr", true)).toBe("INV_2030-31_004-mr-cancelled.pdf");
+  });
+});
+
+describe("addresses with missing parts", () => {
+  it("leaves no stray dash, comma or empty line", () => {
+    expect(cityPincode("Pune", "411001")).toBe("Pune - 411001");
+    expect(cityPincode("Pune", null)).toBe("Pune");
+    expect(cityPincode(null, "411001")).toBe("411001");
+    expect(cityPincode(null, null)).toBe("");
+    const stateOnly = { line1: null, line2: null, line3: null, city: null, state: "Maharashtra", stateCode: "27", pincode: null };
+    expect(joinedAddress(stateOnly)).toBe("Maharashtra (27)");
+    expect(joinedAddress({ ...stateOnly, city: "Pune" })).toBe("Pune, Maharashtra (27)");
   });
 });

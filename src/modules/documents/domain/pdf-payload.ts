@@ -117,20 +117,26 @@ function sentenceCase(title: string): string {
 }
 
 interface AddressLike {
-  line1: string;
+  line1: string | null;
   line2: string | null;
   line3: string | null;
-  city: string;
+  city: string | null;
   state: string;
   stateCode: string;
-  pincode: string;
+  pincode: string | null;
   country?: string;
+}
+
+/** "City - 411001", "City", "411001" or "": a missing part leaves no stray dash. */
+export function cityPincode(city: string | null, pincode: string | null): string {
+  return [city?.trim(), pincode?.trim()].filter((part): part is string => Boolean(part)).join(" - ");
 }
 
 function addressLines(address: AddressLike | null): string[] {
   if (!address) return [];
-  const lines = [address.line1, address.line2, address.line3].filter((line): line is string => Boolean(line));
-  lines.push(`${address.city} - ${address.pincode}`);
+  const lines = [address.line1, address.line2, address.line3].filter((line): line is string => Boolean(line?.trim()));
+  const place = cityPincode(address.city, address.pincode);
+  if (place !== "") lines.push(place);
   lines.push(`${address.state} (${address.stateCode})${address.country && address.country !== "India" ? `, ${address.country}` : ""}`);
   return lines;
 }

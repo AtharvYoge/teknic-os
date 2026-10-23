@@ -145,7 +145,7 @@ The live customer. A finalized document will store a `CustomerSnapshot` (schemaV
 | Table | Key columns | Notes |
 |---|---|---|
 | `customers` | `id`, `name`, `name_normalized`, `gstin`, `pan`, `udyam_number`, `state_code`, `notes`, `shipping_same_as_billing`, `is_active` | Partial unique indexes on `gstin` and `pan` where not null. |
-| `customer_addresses` | `customer_id`, `kind` (`BILLING`/`SHIPPING`), `line1..3`, `city`, `state`, `state_code`, `pincode`, `country` | One of each kind. |
+| `customer_addresses` | `customer_id`, `kind` (`BILLING`/`SHIPPING`), `line1..3`, `city`, `state`, `state_code`, `pincode`, `country` | One of each kind. `line1`, `city` and `pincode` are optional (schema 22); `state` and `state_code` stay required for place of supply. |
 | `customer_contacts` | `customer_id`, `contact_name`, `phone`, `email` | At most one row. Absent when all three are blank. |
 | `customer_aliases` | `customer_id`, `alias`, `alias_normalized` | `UNIQUE (customer_id, alias_normalized)`. |
 

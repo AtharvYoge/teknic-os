@@ -142,7 +142,7 @@ export function createCopilotGateway(services: CopilotServices): CopilotGateway 
     };
   }
 
-  function customerMaster(customer: { id: string; name: string; gstin: string | null; billingAddress: { line1: string } | null }): CurrentMasterView {
+  function customerMaster(customer: { id: string; name: string; gstin: string | null; billingAddress: { line1: string | null } | null }): CurrentMasterView {
     return {
       kind: "customer",
       id: customer.id,

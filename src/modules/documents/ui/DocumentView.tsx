@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useNavigate } from "react-router";
+import { cityPincode } from "../domain/pdf-payload";
 import { FileDown, FolderOpen } from "lucide-react";
 import { useServices } from "@/app/app-context";
 import { useIsOwner } from "@/app/session-context";
@@ -22,22 +23,27 @@ import type { DocumentNotice } from "./DocumentPage";
 import { Field, StatusBadge, TotalsTable, controlClass, errorsByPath, linkButtonClass, textareaClass, unitText, validationMessage } from "./shared";
 
 interface AddressView {
-  line1: string;
+  line1: string | null;
   line2: string | null;
   line3: string | null;
-  city: string;
+  city: string | null;
   state: string;
   stateCode: string;
-  pincode: string;
+  pincode: string | null;
 }
 
 function Address({ address }: { address: AddressView | null }) {
   if (!address) return null;
+  const street = [address.line1, address.line2, address.line3].filter(Boolean).join(", ");
   return (
     <p className="text-zinc-700">
-      {[address.line1, address.line2, address.line3].filter(Boolean).join(", ")}
-      <br />
-      {address.city} - {address.pincode}, {address.state} ({address.stateCode})
+      {street !== "" && (
+        <>
+          {street}
+          <br />
+        </>
+      )}
+      {[cityPincode(address.city, address.pincode), `${address.state} (${address.stateCode})`].filter((part) => part !== "").join(", ")}
     </p>
   );
 }

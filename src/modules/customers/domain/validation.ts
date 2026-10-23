@@ -118,10 +118,10 @@ export function parseCustomerInput(input: CustomerInput): NormalizedCustomer {
     if (restEmpty && countryIsDefault) return null;
 
     const before = fields.length;
-    const line1 = clipped(value.line1, 200, `${prefix}.line1`, true);
+    const line1 = clipped(value.line1, 200, `${prefix}.line1`);
     const line2 = clipped(value.line2, 200, `${prefix}.line2`);
     const line3 = clipped(value.line3, 200, `${prefix}.line3`);
-    const city = clipped(value.city, 100, `${prefix}.city`, true);
+    const city = clipped(value.city, 100, `${prefix}.city`);
 
     let code = blank(value.stateCode);
     if (code === "" && fillFromGstin && gstState) code = gstState;
@@ -135,13 +135,14 @@ export function parseCustomerInput(input: CustomerInput): NormalizedCustomer {
     if (state === "") add(`${prefix}.state`, "required");
     else if (state.length > 100) add(`${prefix}.state`, "tooLong");
 
-    const pincode = blank(value.pincode);
-    if (!isPincode(pincode)) add(`${prefix}.pincode`, pincode === "" ? "required" : "pincode");
+    const pincodeText = blank(value.pincode);
+    const pincode = pincodeText === "" ? null : pincodeText;
+    if (pincode !== null && !isPincode(pincode)) add(`${prefix}.pincode`, "pincode");
 
     const country = countryText === "" ? "India" : countryText;
     if (country.length > 100) add(`${prefix}.country`, "tooLong");
 
-    if (fields.length > before || !line1 || !city || state === "" || !addressState || !isPincode(pincode)) return null;
+    if (fields.length > before || state === "" || !addressState) return null;
     return { line1, line2, line3, city, state, stateCode: addressState, pincode, country };
   };
 
