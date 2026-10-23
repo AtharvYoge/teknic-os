@@ -21,10 +21,10 @@ function checkText(t: TFunction, item: ChecklistItem): string {
       return t("preview.checks.customerGstinMissing");
     case "noLines":
       return t("preview.checks.noLines");
-    case "overflowNotChecked":
-      return t("preview.checks.overflowNotChecked");
-    case "placeholdersNotChecked":
-      return t("preview.checks.placeholdersNotChecked");
+    case "textOverflow":
+      return t("preview.checks.textOverflow", { element: item.path ?? "" });
+    case "unknownPlaceholder":
+      return t("preview.checks.unknownPlaceholder", { element: item.path ?? "" });
   }
 }
 

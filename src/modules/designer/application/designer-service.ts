@@ -4,8 +4,8 @@ import { sha256HexOfBytes } from "@/core/hash";
 import { createUlid } from "@/core/ids";
 import { recordAudit } from "@/modules/audit";
 import { openAccess, type Access } from "@/modules/identity/access";
-import { listOriginalAssets, loadDesignAssets, loadDesignJson, storeAssetSql, storeDesignSql } from "../data/design-repository";
-import { CLASSIC_DESIGN, checkDesign, designSchema, referencedAssets, type Design, type DesignDocumentType, type DesignIssue, type DesignLayout } from "../domain/design";
+import { listOriginalAssets, listTemplates, loadDesignAssets, loadDesignJson, loadTemplateJson, storeAssetSql, storeBrandSql, storeDesignSql, storeTemplateSql } from "../data/design-repository";
+import { CLASSIC_DESIGN, checkDesign, designSchema, referencedAssets, type Brand, type Design, type DesignDocumentType, type DesignIssue, type DesignLayout } from "../domain/design";
 import { base64ToBytes, checkImageBytes, isAssetMediaType, type AssetMediaType, type EditorAsset } from "../editor/images";
 
 /** The Rust host's designer commands. Absent outside the desktop app (tests, browser dev). */
@@ -34,6 +34,10 @@ export interface DesignerService {
   save(type: DesignDocumentType, layout: DesignLayout, design: Design, assets: readonly EditorAsset[]): Promise<{ design: Design; warnings: DesignIssue[] }>;
   /** Uploaded images, for the logos and assets tray. */
   libraryAssets(): Promise<EditorAsset[]>;
+  templates(): Promise<{ id: string; name: string }[]>;
+  saveTemplate(name: string, design: Design): Promise<void>;
+  loadTemplate(id: string): Promise<Design>;
+  saveBrand(colours: Brand): Promise<void>;
   /** Reads a file dropped from the desktop. Null outside the desktop app. */
   readonly readDroppedImage: ((path: string) => Promise<{ name: string; mediaType: AssetMediaType; dataBase64: string }>) | null;
 }
@@ -106,6 +110,33 @@ export function createDesignerService(db: SqlDatabase, access: Access = openAcce
 
     async libraryAssets() {
       return (await listOriginalAssets(db)).flatMap((a) => toEditorAsset(a) ?? []);
+    },
+
+    templates() {
+      return listTemplates(db);
+    },
+
+    async saveTemplate(name, design) {
+      await access.allow("design.write");
+      const json = JSON.stringify(design);
+      const check = checkDesign(json, "QUOTATION");
+      if (!check.ok) throw refused(check.errors.map((e) => e.code).join(", "));
+      const trimmed = name.trim();
+      if (trimmed.length < 1 || trimmed.length > 120) throw refused("template_name");
+      await storeTemplateSql(db, createUlid(), trimmed, json, new Date().toISOString());
+    },
+
+    async loadTemplate(id) {
+      const json = await loadTemplateJson(db, id);
+      if (json === null) throw refused("template_missing");
+      const check = checkDesign(json, "QUOTATION");
+      if (!check.ok) throw refused(check.errors.map((e) => e.code).join(", "));
+      return check.design;
+    },
+
+    async saveBrand(colours) {
+      await access.allow("design.write");
+      await storeBrandSql(db, JSON.stringify({ colours }), new Date().toISOString());
     },
 
     readDroppedImage: host ? (path) => host.readImage(path) : null,

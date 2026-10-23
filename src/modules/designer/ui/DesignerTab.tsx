@@ -10,11 +10,14 @@ import type { CompanyProfile } from "@/modules/company";
 import { LogoCropDialog } from "@/modules/company/ui/LogoCropDialog";
 import { canvasCropper } from "@/modules/company/ui/logo-crop";
 import type { DesignDocumentType, DesignIssue, DesignLayout } from "../domain/design";
+import { BUILT_IN_TEMPLATES, builtInTemplate } from "../application/templates";
+import { CLASSIC_DESIGN } from "../domain/design";
 import { createEditor, type Editor, type Refusal } from "../editor/editor";
 import type { Point } from "../editor/geometry";
 import { assetOf, dataUrl, dropTargetAt, imageFitOf, isImageLike, isLogoSlot, problemOfHostMessage, type ImageMode } from "../editor/images";
 import { DesignCanvas, nextZoom, type CanvasHandle } from "./DesignCanvas";
 import { InspectorColumn, LibraryColumn } from "./DesignerPanels";
+import { ElementView } from "./ElementView";
 import type { CanvasCompany } from "./ElementView";
 import { assetFromBase64, assetFromFile, type ImageResult } from "./image-input";
 import { useEditorState } from "./use-editor";
@@ -156,6 +159,8 @@ function DesignerWorkspace({
   const [stored, setStored] = useState(loaded.stored);
   const [cropping, setCropping] = useState<string | null>(null);
   const [hint, setHint] = useState<Point | null>(null);
+  const [samples, setSamples] = useState(false);
+  const [templates, setTemplates] = useState<{ id: string; name: string }[]>([]);
   const [ghost, setGhost] = useState<{ url: string; x: number; y: number } | null>(null);
   const company = useMemo(() => canvasCompany(profile), [profile]);
   const readOnly = state.readOnly;
@@ -163,6 +168,19 @@ function DesignerWorkspace({
   useEffect(() => {
     canvas.current?.fit();
   }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    void designer.templates().then(
+      (rows) => {
+        if (!cancelled) setTemplates(rows);
+      },
+      () => undefined,
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [designer, state.dirty]);
 
   const nameOf = useCallback((id: string) => {
     const e = editor.getState().design.firstPage.elements.find((x) => x.id === id);
@@ -353,6 +371,80 @@ function DesignerWorkspace({
             ))}
           </select>
         </label>
+        <label className="flex flex-col text-zinc-600">
+          {t("designer.templates.label")}
+          <select
+            aria-label={t("designer.templates.label")}
+            className="h-8 rounded border border-zinc-300 bg-white px-2 text-zinc-900"
+            value=""
+            disabled={readOnly}
+            onChange={(event) => {
+              const id = event.target.value;
+              event.target.value = "";
+              if (BUILT_IN_TEMPLATES.includes(id as (typeof BUILT_IN_TEMPLATES)[number])) editor.replaceDesign(builtInTemplate(id as (typeof BUILT_IN_TEMPLATES)[number]));
+              else if (id) {
+                void designer.loadTemplate(id).then(
+                  (design) => {
+                    editor.replaceDesign(design);
+                  },
+                  () => {
+                    setMessage({ kind: "error", text: t("designer.loadFailed") });
+                  },
+                );
+              }
+            }}
+          >
+            <option value="">{t("designer.templates.choose")}</option>
+            {BUILT_IN_TEMPLATES.map((id) => (
+              <option key={id} value={id}>
+                {t(`designer.templates.${id}`)}
+              </option>
+            ))}
+            {templates.map((item) => (
+              <option key={item.id} value={item.id}>
+                {item.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        {!readOnly && (
+          <>
+            <Button
+              variant="ghost"
+              onClick={() => {
+                editor.replaceDesign(CLASSIC_DESIGN);
+              }}
+            >
+              {t("designer.templates.reset")}
+            </Button>
+            <Button
+              variant="ghost"
+              onClick={() => {
+                const name = window.prompt(t("designer.templates.namePrompt"));
+                if (!name?.trim()) return;
+                void designer.saveTemplate(name, state.design).then(
+                  () => {
+                    setMessage({ kind: "info", text: t("designer.saved") });
+                  },
+                  () => {
+                    setMessage({ kind: "error", text: t("designer.saveFailed") });
+                  },
+                );
+              }}
+            >
+              {t("designer.templates.save")}
+            </Button>
+          </>
+        )}
+        <Button
+          variant="ghost"
+          aria-pressed={samples}
+          onClick={() => {
+            setSamples((on) => !on);
+          }}
+        >
+          {t("designer.templates.samples")}
+        </Button>
         <div className="ml-auto flex items-center gap-2">
           {state.dirty && <span className="text-amber-700">{t("designer.unsaved")}</span>}
           {!readOnly && (
@@ -518,6 +610,24 @@ function DesignerWorkspace({
             });
           }}
         />
+      )}
+
+      {samples && (
+        <div className="grid grid-cols-2 gap-2">
+          {BUILT_IN_TEMPLATES.map((id) => {
+            const sample = builtInTemplate(id);
+            return (
+              <section key={id} aria-label={t(`designer.templates.${id}`)} className="h-52 overflow-hidden rounded border border-zinc-200 bg-zinc-100">
+                <h3 className="px-2 py-1 text-sm font-semibold">{t(`designer.templates.${id}`)}</h3>
+                <div className="relative bg-white" style={{ width: 210, height: 297, transform: "scale(0.28)", transformOrigin: "top left" }}>
+                  {sample.firstPage.elements.filter((element) => !element.hidden).slice(0, 8).map((element) => (
+                    <ElementView key={element.id} element={element} scale={1} brand={sample.brand} company={company} assetUrl={() => null} dropTarget={false} />
+                  ))}
+                </div>
+              </section>
+            );
+          })}
+        </div>
       )}
 
       <div className="flex gap-3" style={{ height: "max(520px, calc(100vh - 300px))" }}>

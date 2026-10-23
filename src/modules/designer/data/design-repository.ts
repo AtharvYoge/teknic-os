@@ -89,6 +89,31 @@ export async function storeAssetSql(
   );
 }
 
+export async function listTemplates(db: SqlExecutor): Promise<{ id: string; name: string }[]> {
+  return selectRows(db, z.object({ id: column.text(), name: column.text() }), "SELECT id, name FROM design_templates ORDER BY name, id");
+}
+
+export async function loadTemplateJson(db: SqlExecutor, id: string): Promise<string | null> {
+  const row = await selectOptional(db, z.object({ design_json: column.text() }), "SELECT design_json FROM design_templates WHERE id = ?", [id]);
+  return row?.design_json ?? null;
+}
+
+export async function storeTemplateSql(db: SqlExecutor, id: string, name: string, json: string, now: string): Promise<void> {
+  await db.execute(
+    `INSERT INTO design_templates (id, name, design_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?)
+     ON CONFLICT (id) DO UPDATE SET name = excluded.name, design_json = excluded.design_json, updated_at = excluded.updated_at`,
+    [id, name, json, now, now],
+  );
+}
+
+export async function storeBrandSql(db: SqlExecutor, json: string, now: string): Promise<void> {
+  await db.execute(
+    `INSERT INTO brand_kit (id, kit_json, updated_at) VALUES (1, ?, ?)
+     ON CONFLICT (id) DO UPDATE SET kit_json = excluded.kit_json, updated_at = excluded.updated_at`,
+    [json, now],
+  );
+}
+
 /** Writes the working design of one type and layout. The caller has validated it. */
 export async function storeDesignSql(
   db: SqlExecutor,

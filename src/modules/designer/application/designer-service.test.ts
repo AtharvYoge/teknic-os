@@ -57,6 +57,18 @@ describe("designer service without a host", () => {
     expect(await db.select("SELECT COUNT(*) AS n FROM design_assets")).toEqual([{ n: 0 }]);
   });
 
+  it("saves a template and loads it back", async () => {
+    const service = createDesignerService(createMigratedDatabase());
+    await service.saveTemplate("Modern copy", withImage(PNG_SHA));
+    const listed = await service.templates();
+    expect(listed.map((item) => item.name)).toEqual(["Modern copy"]);
+    const id = listed[0]?.id;
+    if (!id) throw new Error("missing template");
+    const loaded = await service.loadTemplate(id);
+    expect(loaded.firstPage.elements.some((element) => element.type === "image")).toBe(true);
+    await service.saveBrand({ primary: "#1F4E79" });
+  });
+
   it("refuses staff", async () => {
     const service = createDesignerService(createMigratedDatabase(), fixedAccess({ id: "01ARZ3NDEKTSV4RRFFQ69G5FAV", displayName: "Staff", role: "STAFF", active: true }));
     await expect(service.save("QUOTATION", "STANDARD", CLASSIC_DESIGN, [])).rejects.toMatchObject({ code: "NOT_AUTHORIZED" });

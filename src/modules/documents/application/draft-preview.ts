@@ -4,6 +4,7 @@ import type { CommercialDocument } from "../domain/model";
 import { DocumentValidationError, type DocumentValidationCode, type FieldError } from "../domain/validation";
 import type { PdfPayload } from "../domain/pdf-payload";
 import { issuerLogos } from "../domain/presentation";
+import { designSchema, layoutIssues, loadDesignJson, type DesignDocumentType } from "@/modules/designer";
 import type { DocumentDeps } from "./context";
 import { finalizeWithin } from "./lifecycle";
 import { designAssetsFor, fileNameFor, payloadOf, type PdfRenderer } from "./pdf";
@@ -15,9 +16,8 @@ export interface ChecklistItem {
     | "hsnMissing"
     | "noLines"
     | "validation"
-    // Phase 0 stubs: always "not checked" until the layout engine reports them.
-    | "overflowNotChecked"
-    | "placeholdersNotChecked";
+    | "textOverflow"
+    | "unknownPlaceholder";
   blocking: boolean;
   /** Field path or line number the item points at, when there is one. */
   path: string | null;
@@ -50,9 +50,22 @@ function advisories(document: CommercialDocument, sealed: boolean): ChecklistIte
       if (!line.hsnSac?.trim()) items.push({ code: "hsnMissing", blocking: false, path: `lines.${String(index)}.hsnSac` });
     });
   }
-  items.push({ code: "overflowNotChecked", blocking: false, path: null });
-  items.push({ code: "placeholdersNotChecked", blocking: false, path: null });
   return items;
+}
+
+async function layoutChecklist(deps: DocumentDeps, document: CommercialDocument): Promise<ChecklistItem[]> {
+  const type: DesignDocumentType = document.type === "PROFORMA_INVOICE" || document.type === "TAX_INVOICE" ? document.type : "QUOTATION";
+  const json = await loadDesignJson(deps.db, type, document.version.spiral ? "SPIRAL" : "STANDARD");
+  if (json === null) return [];
+  let raw: unknown;
+  try {
+    raw = JSON.parse(json);
+  } catch {
+    return [];
+  }
+  const parsed = designSchema.safeParse(raw);
+  if (!parsed.success) return [];
+  return layoutIssues(parsed.data).map((issue) => ({ code: issue.code, blocking: false, path: issue.detail ? `${issue.element} ${issue.detail}` : issue.element }));
 }
 
 /**
@@ -94,9 +107,10 @@ export async function previewDraftPdf(deps: DocumentDeps, renderer: PdfRenderer,
         ? { code: "noLines", blocking: true, path: field.path }
         : { code: "validation", blocking: true, path: field.path, detail: field.code },
     );
-    return { pages: null, provisionalNumber: null, checklist: draft ? [...checklist, ...advisories(draft, false)] : checklist, designWarnings: [] };
+    const layout = draft ? await layoutChecklist(deps, draft) : [];
+    return { pages: null, provisionalNumber: null, checklist: draft ? [...checklist, ...advisories(draft, false), ...layout] : checklist, designWarnings: [] };
   }
-  const checklist = advisories(document, true);
+  const checklist = [...advisories(document, true), ...(await layoutChecklist(deps, document))];
   if (!renderer.renderPreview) return { pages: null, provisionalNumber: document.displayNumber, checklist, designWarnings: [] };
   const payload = previewPayload(document, language);
   const assets = await deps.db.transaction((tx) => designAssetsFor(tx, document), { label: "document.preview_assets" });

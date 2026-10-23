@@ -94,6 +94,9 @@ export interface Editor {
   setTextFit(id: string, fit: { mode: "none" } | { mode: "shrink"; minSize: number; maxLines: number }): void;
   /** Replaces a text element's content. Repeated edits of the same element within a second are one undo step. */
   editText(id: string, content: RichText): void;
+  /** Replaces the design in one undo step. Reset and templates use this. */
+  replaceDesign(design: Design): void;
+  setBrand(brand: Design["brand"]): void;
 
   undo(): void;
   redo(): void;
@@ -473,6 +476,13 @@ export function createEditor(initial: Design, options: EditorOptions): Editor {
       if (design === present().design) return;
       surface = "first";
       change(design, []);
+    },
+    replaceDesign(design) {
+      change(design, []);
+    },
+    setBrand(brand) {
+      const current = present().design;
+      change({ ...current, base: "free", brand });
     },
     editText(id, content) {
       const next = normalise(content);

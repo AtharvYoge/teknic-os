@@ -73,10 +73,10 @@ describe("draft preview", () => {
     expect((await services.documents.finalize(draft.id)).displayNumber).toBe(preview.provisionalNumber);
   });
 
-  it("lists a missing customer GSTIN and HSN on a tax invoice, and stubs the layout checks", async () => {
+  it("lists a missing customer GSTIN and HSN on a tax invoice, and finds no layout problems without a saved design", async () => {
     const { services, draft } = await setup(false, "");
     const { checklist } = await services.documents.previewPdf(draft.id, "en");
-    expect(checklist.map((item) => item.code)).toEqual(["customerGstinMissing", "hsnMissing", "overflowNotChecked", "placeholdersNotChecked"]);
+    expect(checklist.map((item) => item.code)).toEqual(["customerGstinMissing", "hsnMissing"]);
     expect(checklist.every((item) => !item.blocking)).toBe(true);
   });
 

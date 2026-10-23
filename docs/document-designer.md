@@ -1,6 +1,6 @@
 # Document Designer
 
-Status: **Phase 4 done** (rich text). Phases 0–3 are done. Phases 5–7 (templates, background remover, true PDF preview and parity) are not started.
+Status: **Phase 5 done** (templates, brand kit, sample gallery, layout checks). Phases 0–4 are done. Phases 6–7 (background remover, true PDF preview and parity) are not started.
 
 ## Phase 0 scope
 
@@ -85,6 +85,14 @@ Status: **Phase 4 done** (rich text). Phases 0–3 are done. Phases 5–7 (templ
 - **Inspector:** Bold, Italic, Underline, Strikethrough, clear, upper case, and a text box. Italic is disabled when the text is Devanagari, because that face does not exist and is never synthesised. Ctrl+B in the text box toggles bold.
 - **Windows IME:** a composition commits on the textarea `change` event as one string, so Marathi input is not assembled key by key. That path is not tested on a Windows build.
 
+## Phase 5 scope: templates, brand kit, samples, layout checks
+
+- **Built-in templates:** Classic (today's design, `base: classic`), Modern, Minimal and Spiral Machinery. The last three apply a header layout and a brand colour. All four pass Tax Invoice validation.
+- **Saved templates** go in `design_templates` (owner only). Apply, Reset to Classic and Save as template are on the designer toolbar. Reset loads Classic, so an unedited reset prints with today's template.
+- **Brand kit:** `saveBrand` writes the single `brand_kit` row. `setBrand` on the editor puts colours on the design in one undo step.
+- **Sample gallery:** the Samples button shows the four templates with the same sample company the canvas uses.
+- **Pre-finalize checklist:** text that will not fit its box, and unknown placeholders, are advisory items (`textOverflow`, `unknownPlaceholder`). A Classic design and a document with no saved design add neither. They do not block Finalize.
+
 ## Decision log
 
 1. **The preview is a finalize that is always rolled back.** `finalizeWithin` contains the exact finalize steps, so the preview uses the same snapshots, calculation and next number. The transaction is then rolled back, so no number is consumed or reserved, the status stays `DRAFT` and no audit row is kept. Because of this, financial calculations are not duplicated or changed. Tests check that the sequences, audit count, status and sealed-version count are unchanged, and that a later finalize gets exactly the provisional number.
@@ -116,3 +124,4 @@ Status: **Phase 4 done** (rich text). Phases 0–3 are done. Phases 5–7 (templ
 27. **Header alignment reuses element snapping.** A separate gap slider would duplicate the snap lines (logo edges, centres, equal gaps). The company-profile gap is unchanged and only affects the Classic template.
 28. **Shrink-to-fit is stored on text elements** (`props.fit`) and rendered by Typst. The inspector sets min 6 pt and 4 lines. The canvas still approximates the wrap until the Phase 7 parity pass.
 29. **Rich text is edited as the stored JSON, not through a second editor document.** ProseMirror would keep its own document beside the paragraphs Typst already prints. The command module is the editor; the inspector is a thin view over it. Paste never stores HTML.
+30. **The sample gallery is the showcase.** It draws the four built-in templates with sample company data. Comparing one real draft under three designs is still the draft preview, opened after applying each design. A side-by-side of three live drafts is not a separate screen.
