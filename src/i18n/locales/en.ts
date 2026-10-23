@@ -1544,6 +1544,12 @@ export const en = {
       italicUnavailable: "Italic is not available for Devanagari. The italic button stays off so the PDF does not fake it.",
       words: "Text",
     },
+    cutout: {
+      remove: "Remove background",
+      working: "Removing the background…",
+      photo: "This looks like a photograph. Automatic photo cutout is not installed, so nothing was changed. Use a flat logo, or crop it.",
+      failed: "The background could not be removed. The picture was left as it is.",
+    },
     header: {
       title: "Header layouts",
       classic: "Classic",

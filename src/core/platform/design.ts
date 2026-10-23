@@ -23,7 +23,7 @@ export interface DesignSaveRequest {
   documentType: string;
   layout: string;
   designJson: string;
-  assets: { sha256: string; mediaType: string; dataBase64: string; name?: string }[];
+  assets: { sha256: string; mediaType: string; dataBase64: string; name?: string; sourceSha256?: string }[];
 }
 
 /** The host's message (for example `design.image_too_large: 600000`), or the error as text. */

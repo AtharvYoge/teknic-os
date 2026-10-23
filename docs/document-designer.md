@@ -1,6 +1,6 @@
 # Document Designer
 
-Status: **Phase 5 done** (templates, brand kit, sample gallery, layout checks). Phases 0–4 are done. Phases 6–7 (background remover, true PDF preview and parity) are not started.
+Status: **Phase 6 done** (flat background remover). Phases 0–5 are done. Phase 7 (true PDF preview polish, performance, accessibility notes) is not started.
 
 ## Phase 0 scope
 
@@ -93,6 +93,13 @@ Status: **Phase 5 done** (templates, brand kit, sample gallery, layout checks). 
 - **Sample gallery:** the Samples button shows the four templates with the same sample company the canvas uses.
 - **Pre-finalize checklist:** text that will not fit its box, and unknown placeholders, are advisory items (`textOverflow`, `unknownPlaceholder`). A Classic design and a document with no saved design add neither. They do not block Finalize.
 
+## Phase 6 scope: background remover
+
+- **Where:** Remove background, on a selected PNG, JPEG or WebP image (not SVG). It runs in the webview on the pixels. Nothing is uploaded.
+- **Flat graphics:** the corner colour is the key, measured in OKLab. Edge-connected pixels of that colour become transparent. A short band fades the edge. Light pixels on the cut lose their halo. Interior holes stay unless a later control asks for them; the button keeps holes.
+- **Photographs:** detected when the edge is not one colour. The button stops and explains that photo cutout is not installed. No model is downloaded and no result is invented.
+- **Non-destructive:** the cutout is a new asset whose `sourceSha256` is the original. Saving stores the original first, then the cutout as `processed`. The design points at the cutout. The original remains.
+
 ## Decision log
 
 1. **The preview is a finalize that is always rolled back.** `finalizeWithin` contains the exact finalize steps, so the preview uses the same snapshots, calculation and next number. The transaction is then rolled back, so no number is consumed or reserved, the status stays `DRAFT` and no audit row is kept. Because of this, financial calculations are not duplicated or changed. Tests check that the sequences, audit count, status and sealed-version count are unchanged, and that a later finalize gets exactly the provisional number.
@@ -125,3 +132,4 @@ Status: **Phase 5 done** (templates, brand kit, sample gallery, layout checks). 
 28. **Shrink-to-fit is stored on text elements** (`props.fit`) and rendered by Typst. The inspector sets min 6 pt and 4 lines. The canvas still approximates the wrap until the Phase 7 parity pass.
 29. **Rich text is edited as the stored JSON, not through a second editor document.** ProseMirror would keep its own document beside the paragraphs Typst already prints. The command module is the editor; the inspector is a thin view over it. Paste never stores HTML.
 30. **The sample gallery is the showcase.** It draws the four built-in templates with sample company data. Comparing one real draft under three designs is still the draft preview, opened after applying each design. A side-by-side of three live drafts is not a separate screen.
+31. **Photo cutout is not installed.** u2netp via tract was the chosen model, but the model file is not in the repo and the button does not pretend to cut a photograph out. Flat logos use the OKLab flood fill, which is the path logos need. Adding the model is a later change with its SHA-256 recorded.

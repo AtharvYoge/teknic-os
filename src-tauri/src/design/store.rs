@@ -27,6 +27,9 @@ pub struct NewAsset {
     pub data_base64: String,
     #[serde(default)]
     pub name: Option<String>,
+    /// Set when this image is a cutout of another stored asset.
+    #[serde(default)]
+    pub source_sha256: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -72,11 +75,26 @@ fn store_asset(connection: &Connection, asset: &NewAsset, now: &str) -> HostResu
         return Err(assets::Problem::Content.error("hash mismatch"));
     }
     let name: Option<String> = asset.name.as_deref().map(|n| n.chars().take(120).collect());
+    let source = asset.source_sha256.as_deref().filter(|s| s.len() == 64);
+    let kind = if source.is_some() {
+        "processed"
+    } else {
+        "original"
+    };
     connection.execute(
-        "INSERT INTO design_assets (sha256, media_type, bytes, kind, name, created_at)
-         VALUES (?1, ?2, ?3, 'original', ?4, ?5)
+        "INSERT INTO design_assets
+            (sha256, media_type, bytes, kind, source_sha256, name, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
          ON CONFLICT (sha256) DO NOTHING",
-        params![asset.sha256, asset.media_type, bytes, name, now],
+        params![
+            asset.sha256,
+            asset.media_type,
+            bytes,
+            kind,
+            source,
+            name,
+            now
+        ],
     )?;
     Ok(())
 }

@@ -14,6 +14,7 @@ import { BUILT_IN_TEMPLATES, builtInTemplate } from "../application/templates";
 import { CLASSIC_DESIGN } from "../domain/design";
 import { createEditor, type Editor, type Refusal } from "../editor/editor";
 import type { Point } from "../editor/geometry";
+import { isFlatGraphic, removeFlatBackground } from "../editor/cutout";
 import { assetOf, dataUrl, dropTargetAt, imageFitOf, isImageLike, isLogoSlot, problemOfHostMessage, type ImageMode } from "../editor/images";
 import { DesignCanvas, nextZoom, type CanvasHandle } from "./DesignCanvas";
 import { InspectorColumn, LibraryColumn } from "./DesignerPanels";
@@ -571,6 +572,51 @@ function DesignerWorkspace({
             {cropSource && single && (
               <Button variant="ghost" onClick={() => { setCropping(single.id); }}>
                 {t("designer.toolbar.crop")}
+              </Button>
+            )}
+            {cropSource && single && croppable && (
+              <Button
+                variant="ghost"
+                onClick={() => {
+                  const image = new Image();
+                  image.src = dataUrl(croppable);
+                  void image.decode().then(
+                    () => {
+                      const board = document.createElement("canvas");
+                      board.width = image.naturalWidth;
+                      board.height = image.naturalHeight;
+                      const ctx = board.getContext("2d");
+                      if (!ctx || image.naturalWidth === 0) {
+                        setMessage({ kind: "error", text: t("designer.cutout.failed") });
+                        return;
+                      }
+                      ctx.drawImage(image, 0, 0);
+                      const pixels = ctx.getImageData(0, 0, board.width, board.height);
+                      const raster = { width: board.width, height: board.height, data: pixels.data };
+                      if (!isFlatGraphic(raster)) {
+                        setMessage({ kind: "error", text: t("designer.cutout.photo") });
+                        return;
+                      }
+                      const cut = removeFlatBackground(raster, { tolerance: 0.08, enclosed: false });
+                      ctx.putImageData(new ImageData(new Uint8ClampedArray(cut.data), cut.width, cut.height), 0, 0);
+                      const base64 = board.toDataURL("image/png").split(",")[1] ?? "";
+                      void assetFromBase64(base64, "image/png", croppable.name ?? "cutout.png").then((result) => {
+                        if (!result.ok) {
+                          setMessage({ kind: "error", text: problemText(result) });
+                          return;
+                        }
+                        editor.addAsset({ ...result.asset, sourceSha256: croppable.sha256 });
+                        editor.setAsset(single.id, result.asset.sha256);
+                        setMessage(null);
+                      });
+                    },
+                    () => {
+                      setMessage({ kind: "error", text: t("designer.cutout.failed") });
+                    },
+                  );
+                }}
+              >
+                {t("designer.cutout.remove")}
               </Button>
             )}
             {single && isLogoSlot(single) && singleAsset && !single.locked && (

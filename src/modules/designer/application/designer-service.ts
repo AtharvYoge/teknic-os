@@ -14,7 +14,7 @@ export interface DesignerHost {
     documentType: DesignDocumentType;
     layout: DesignLayout;
     designJson: string;
-    assets: { sha256: string; mediaType: string; dataBase64: string; name?: string }[];
+    assets: { sha256: string; mediaType: string; dataBase64: string; name?: string; sourceSha256?: string }[];
   }): Promise<{ designJson: string; warnings: DesignIssue[] }>;
   readImage(path: string): Promise<{ name: string; mediaType: AssetMediaType; dataBase64: string }>;
 }
@@ -97,13 +97,14 @@ export function createDesignerService(db: SqlDatabase, access: Access = openAcce
       const actor = await access.allow("design.write");
       const json = JSON.stringify(design);
       const referenced = new Set(referencedAssets(design));
-      const fresh = assets.filter((a) => !a.stored && referenced.has(a.sha256));
+      for (const asset of assets) if (asset.sourceSha256 && referenced.has(asset.sha256)) referenced.add(asset.sourceSha256);
+      const fresh = assets.filter((a) => !a.stored && referenced.has(a.sha256)).sort((a, b) => Number(Boolean(a.sourceSha256)) - Number(Boolean(b.sourceSha256)));
       if (!host) return saveWithoutHost(type, layout, json, fresh, actor);
       const report = await host.save({
         documentType: type,
         layout,
         designJson: json,
-        assets: fresh.map((a) => ({ sha256: a.sha256, mediaType: a.mediaType, dataBase64: a.dataBase64, ...(a.name ? { name: a.name } : {}) })),
+        assets: fresh.map((a) => ({ sha256: a.sha256, mediaType: a.mediaType, dataBase64: a.dataBase64, ...(a.name ? { name: a.name } : {}), ...(a.sourceSha256 ? { sourceSha256: a.sourceSha256 } : {}) })),
       });
       return { design: designSchema.parse(JSON.parse(report.designJson)), warnings: report.warnings };
     },

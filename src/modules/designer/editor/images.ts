@@ -20,6 +20,8 @@ export interface EditorAsset {
   mediaType: AssetMediaType;
   dataBase64: string;
   name: string | null;
+  /** The original this cutout was made from, when this is a processed image. */
+  sourceSha256?: string | null;
   stored: boolean;
   widthPx?: number;
   heightPx?: number;

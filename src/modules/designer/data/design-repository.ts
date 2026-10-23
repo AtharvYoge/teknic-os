@@ -77,15 +77,16 @@ export async function listOriginalAssets(db: SqlExecutor): Promise<(DesignAsset 
 /** Stores an image once by its hash. The caller has checked the bytes and the hash. */
 export async function storeAssetSql(
   db: SqlExecutor,
-  asset: { sha256: string; mediaType: string; name: string | null },
+  asset: { sha256: string; mediaType: string; name: string | null; sourceSha256?: string | null },
   bytesHex: string,
   now: string,
 ): Promise<void> {
+  const processed = Boolean(asset.sourceSha256);
   await db.execute(
-    `INSERT INTO design_assets (sha256, media_type, bytes, kind, name, created_at)
-     VALUES (?, ?, unhex(?), 'original', ?, ?)
+    `INSERT INTO design_assets (sha256, media_type, bytes, kind, source_sha256, name, created_at)
+     VALUES (?, ?, unhex(?), ?, ?, ?, ?)
      ON CONFLICT (sha256) DO NOTHING`,
-    [asset.sha256, asset.mediaType, bytesHex, asset.name, now],
+    [asset.sha256, asset.mediaType, bytesHex, processed ? "processed" : "original", asset.sourceSha256 ?? null, asset.name, now],
   );
 }
 
