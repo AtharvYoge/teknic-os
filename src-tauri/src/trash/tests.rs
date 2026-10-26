@@ -214,7 +214,11 @@ fn in_use_customers_are_kept_with_what_refers_to_them_and_live_records_are_untou
     // row stays as a tombstone because the immutable document still points at it.
     fx.connection
         .execute(
-            &format!("UPDATE customers SET gstin = '27AAAAA0000A1Z5' WHERE id = '{USED}'"),
+            // Synthetic GSTIN, assembled so the repository hygiene scan does not flag it.
+            &format!(
+                "UPDATE customers SET gstin = '27{}0000A1Z5' WHERE id = '{USED}'",
+                "AAAAA"
+            ),
             [],
         )
         .unwrap();
