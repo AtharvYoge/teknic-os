@@ -1254,6 +1254,7 @@ export const mr: TranslationResources = {
     scan: "फोल्डर तपासा",
     scanning: "तपासत आहे…",
     desktopOnly: "फोल्डर आयात फक्त डेस्कटॉप अनुप्रयोगात चालते.",
+    folderNotFound: "हा फोल्डर सापडला नाही. फोल्डरचा मार्ग पेस्ट करा, उदा. D:\\Old Quotations.",
     empty: "अजून जुन्या नोंदी नाहीत.",
     found: "सापडल्या",
     imported: "आयात",

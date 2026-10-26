@@ -30,3 +30,10 @@ export async function readHistoricalFile(root: string, path: string): Promise<Ui
   for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
   return bytes;
 }
+
+/** Explorer's "Copy as path" wraps the path in quotes; strip them and stray whitespace. */
+export function normalizeFolderPath(raw: string): string {
+  const trimmed = raw.trim();
+  const quoted = /^(["'])(.*)\1$/s.exec(trimmed);
+  return (quoted ? (quoted[2] ?? "") : trimmed).trim();
+}

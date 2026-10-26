@@ -1256,6 +1256,7 @@ export const en = {
     scan: "Scan folder",
     scanning: "Scanning…",
     desktopOnly: "Folder import runs in the desktop application.",
+    folderNotFound: "That folder was not found. Paste a folder path, for example D:\\Old Quotations.",
     empty: "No historical records yet.",
     found: "Found",
     imported: "Imported",

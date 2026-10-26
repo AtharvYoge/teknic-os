@@ -7,6 +7,8 @@ import { Button } from "@/components/ui/Button";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { Panel } from "@/components/ui/Panel";
 import { toAppError, type AppError } from "@/core/errors";
+import { hostMessage } from "@/core/platform/design";
+import { normalizeFolderPath } from "@/core/platform/files";
 import { createUlid } from "@/core/ids";
 import { isTauri, listHistoricalFiles, readHistoricalFile } from "@/core/platform";
 import { emptyCustomerInput, type CustomerService } from "@/modules/customers";
@@ -157,7 +159,7 @@ export function HistoricalImportPage() {
   }, [historical]);
 
   async function scan() {
-    const root = folder.trim();
+    const root = normalizeFolderPath(folder);
     if (root === "" || busy) return;
     if (!isTauri()) {
       setNotice(t("historical.desktopOnly"));
@@ -189,7 +191,11 @@ export function HistoricalImportPage() {
       setReport(next);
       setRows(await historical.list(200));
     } catch (cause) {
-      setError(toAppError(cause));
+      const message = hostMessage(cause);
+      if (message.includes("folder_not_found") || message.includes("not a folder")) {
+        setError(null);
+        setNotice(t("historical.folderNotFound"));
+      } else setError(toAppError(cause));
     } finally {
       setBusy(false);
     }

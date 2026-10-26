@@ -4,14 +4,45 @@ const MAX_CHARS = 200_000;
 export function extractPdfText(bytes: Uint8Array): string | null {
   const raw = new TextDecoder("latin1").decode(bytes);
   if (!raw.startsWith("%PDF")) return null;
-  const parts: string[] = [];
-  for (const match of raw.matchAll(/\((?:\\\)|\\.|[^\\)])*\)\s*Tj/g)) {
-    const end = match[0].lastIndexOf(")");
-    const inner = match[0].slice(1, end);
-    parts.push(inner.replace(/\\n/g, "\n").replace(/\\(.)/g, "$1"));
-  }
+  const parts = literalStrings(raw);
   const text = parts.join("\n").trim();
   return text === "" ? null : text.slice(0, MAX_CHARS);
+}
+
+const MAX_LITERAL = 4096;
+
+/**
+ * Finds `(literal) Tj` operators in one linear pass. The earlier regex backtracked
+ * exponentially on runs of `\)` and quadratically on unclosed `(`, which froze the
+ * Vault scan (and the app window) on some real PDFs.
+ */
+function literalStrings(raw: string): string[] {
+  const parts: string[] = [];
+  let i = raw.indexOf("(");
+  while (i !== -1 && parts.length < MAX_CHARS) {
+    let j = i + 1;
+    let closed = false;
+    while (j < raw.length && j - i <= MAX_LITERAL) {
+      const char = raw[j];
+      if (char === "\\") j += 2;
+      else if (char === ")") {
+        closed = true;
+        break;
+      } else j += 1;
+    }
+    if (!closed) {
+      i = raw.indexOf("(", Math.min(j, raw.length));
+      continue;
+    }
+    let k = j + 1;
+    while (k < raw.length && /\s/.test(raw[k] ?? "")) k += 1;
+    if (raw.startsWith("Tj", k)) {
+      const inner = raw.slice(i + 1, j);
+      parts.push(inner.replace(/\\n/g, "\n").replace(/\\(.)/g, "$1"));
+    }
+    i = raw.indexOf("(", j + 1);
+  }
+  return parts;
 }
 
 export function extractPlainText(bytes: Uint8Array): string | null {
