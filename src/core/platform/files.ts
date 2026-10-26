@@ -8,6 +8,14 @@ const listedFileSchema = z.object({
   modifiedAt: z.string(),
 });
 
+/** The host stops listing at this many files (MAX_FILES in src-tauri/src/commands/files.rs). */
+export const VAULT_FILE_LIMIT = 10_000;
+
+const pdfPageSchema = z.object({
+  page: z.number().int().positive(),
+  text: z.string(),
+});
+
 export interface ListedHistoricalFile {
   path: string;
   name: string;
@@ -29,6 +37,15 @@ export async function readHistoricalFile(root: string, path: string): Promise<Ui
   const bytes = new Uint8Array(binary.length);
   for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
   return bytes;
+}
+
+/**
+ * The text layer of a PDF (compressed streams included), read by the host in a worker process.
+ * An empty list means the PDF has no text and may need OCR. Any failure throws.
+ */
+export async function readHistoricalPdfText(root: string, path: string): Promise<{ page: number; text: string }[]> {
+  if (!isTauri()) throw new Error("unavailable");
+  return z.array(pdfPageSchema).parse(await invokeCommand<unknown>("historical_pdf_text", { root, path }));
 }
 
 /** Explorer's "Copy as path" wraps the path in quotes; strip them and stray whitespace. */

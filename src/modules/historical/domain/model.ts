@@ -65,6 +65,8 @@ export interface HistoricalFileInfo {
 export interface HistoricalFileSource {
   list(root: string): Promise<readonly HistoricalFileInfo[]>;
   read(path: string): Promise<Uint8Array>;
+  /** Text of a PDF whose streams are compressed. Empty when it has no text layer. */
+  pdfText?(path: string): Promise<readonly { page: number; text: string }[]>;
 }
 
 export interface ImportItemResult {

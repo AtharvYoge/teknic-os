@@ -14,6 +14,16 @@ The Vault scans a folder you choose. It only reads files and never changes or mo
 - Files larger than 20 MB are skipped.
 - An entry that cannot be read is skipped and counted, and the scan goes on. This covers a permission-denied folder, a locked file and a OneDrive placeholder that is not downloaded. The count is written to the log.
 - PDF text is extracted in a single linear pass, so an unusual PDF cannot freeze the window.
+- When the 10,000-file limit is reached, the Vault says so in English or Marathi. Scan smaller folders (for example one year at a time) to include the rest.
+- **Stop** ends the scan before the next file. Files already scanned are kept.
+
+## How files are read
+
+1. Plain text and simple uncompressed PDFs are read in the window.
+2. Other PDFs, including the PDFs TEKNIC OS itself makes, are read by lopdf (MIT, see `THIRD_PARTY.md`). This handles compressed (Flate) streams, fully offline.
+3. Only images and PDFs with no text layer go to OCR (Windows built-in OCR).
+
+Steps 2 and 3 run in a separate copy of the app (a worker process) with a 120-second limit. The Windows PDF renderer and OCR are native code that can crash the process calling them on some files, and that cannot be caught. In the worker, a crash or hang fails only that file. It is counted as failed or unreadable, and the scan goes on.
 
 ## Logs
 

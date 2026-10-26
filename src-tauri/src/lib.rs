@@ -61,6 +61,13 @@ fn create_main_window(app: &tauri::App) -> tauri::Result<()> {
     Ok(())
 }
 
+/// The OCR and PDF-text child processes (see `ocr::isolated`). Returns the exit code when this
+/// process was started as one, so `main` exits before any window is created.
+pub fn ocr_worker() -> Option<i32> {
+    let job = ocr::isolated::Job::from_flag(&std::env::args().nth(1)?)?;
+    Some(ocr::isolated::worker_main(job))
+}
+
 pub fn run() {
     // A panic would otherwise leave nothing in the log file; record it before the default hook.
     let default_hook = std::panic::take_hook();
@@ -121,6 +128,7 @@ pub fn run() {
             commands::files::historical_read_file,
             commands::ocr::historical_ocr_status,
             commands::ocr::historical_ocr,
+            commands::ocr::historical_pdf_text,
             commands::ai::ai_credential_status,
             commands::ai::ai_credential_set,
             commands::ai::ai_credential_clear,

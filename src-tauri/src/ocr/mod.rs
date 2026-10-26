@@ -1,7 +1,10 @@
 //! Local OCR. The Windows build calls the operating system's OCR. Every other build reports
 //! that the engine is unavailable. Document text is never logged and never executed.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+
+pub mod isolated;
+pub mod pdf_text;
 
 use crate::error::{HostError, HostResult};
 
@@ -18,7 +21,7 @@ pub struct OcrStatus {
 }
 
 /// One page of OCR text. `confidence` is absent when the engine does not report one.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct OcrPageDto {
     pub page: u32,

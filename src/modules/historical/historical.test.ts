@@ -350,4 +350,93 @@ describe("historical evidence", () => {
     expect(session.error?.code).toBe("PROVIDER_UNAVAILABLE");
     expect(await historical.list()).toEqual(before);
   });
+
+  it("reads a compressed PDF through the host text reader and never sends it to OCR", async () => {
+    const historical = createHistoricalService(createMigratedDatabase());
+    const root = folder();
+    // Compressed streams: no literal "(text) Tj" in the bytes, as in every Typst PDF.
+    writeFileSync(join(root, "QTN_2030-31_007.pdf"), "%PDF-1.7\n1 0 obj <</Filter /FlateDecode>> stream\nx\u009c\u0001\nendstream\n%%EOF");
+    const asked: string[] = [];
+    let ocrCalls = 0;
+    const report = await historical.importFolder(
+      root,
+      {
+        ...nodeFileSource(),
+        pdfText: (path) => {
+          asked.push(path);
+          return Promise.resolve([{ page: 1, text: "QUOTATION\nNo. QTN/2030-31/007\nBILL TO\nSample Customer" }]);
+        },
+      },
+      {
+        ocr: {
+          id: "fixture",
+          recognize: () => {
+            ocrCalls += 1;
+            return Promise.resolve(null);
+          },
+        },
+      },
+    );
+    expect(report.imported).toBe(1);
+    expect(report.unreadable).toBe(0);
+    expect(asked).toHaveLength(1);
+    expect(ocrCalls).toBe(0);
+    const [row] = await historical.list();
+    expect(row?.classification).toBe("QUOTATION");
+    expect(row?.extraction).toBe("native");
+  });
+
+  it("falls back to OCR when the host PDF reader fails or finds no text", async () => {
+    const historical = createHistoricalService(createMigratedDatabase());
+    const root = folder();
+    writeFileSync(join(root, "a.pdf"), "%PDF-1.7\nscan one\n%%EOF");
+    writeFileSync(join(root, "b.pdf"), "%PDF-1.7\nscan two\n%%EOF");
+    let ocrCalls = 0;
+    const report = await historical.importFolder(
+      root,
+      {
+        ...nodeFileSource(),
+        pdfText: (path) => (path.endsWith("a.pdf") ? Promise.reject(new Error("ocr_crashed")) : Promise.resolve([])),
+      },
+      {
+        ocr: {
+          id: "fixture",
+          recognize: () => {
+            ocrCalls += 1;
+            return Promise.resolve({ text: `Type: Quotation\nNumber: QTN-${String(ocrCalls)}\n`, confidence: 9000 });
+          },
+        },
+      },
+    );
+    expect(ocrCalls).toBe(2);
+    expect(report.imported).toBe(2);
+  });
+
+  it("stops before the next file when the scan is stopped and keeps what was recorded", async () => {
+    const historical = createHistoricalService(createMigratedDatabase());
+    const root = folder();
+    for (const name of ["a.txt", "b.txt", "c.txt", "d.txt"]) write(root, name, quotation.replace("QTN-1", `QTN-${name}`));
+    const controller = new AbortController();
+    const report = await historical.importFolder(root, nodeFileSource(), {
+      signal: controller.signal,
+      onProgress: (progress) => {
+        if (progress.done === 2) controller.abort();
+      },
+    });
+    expect(report.found).toBe(4);
+    expect(report.done).toBe(2);
+    expect(report.items).toHaveLength(2);
+    expect(await historical.list()).toHaveLength(2);
+  });
+
+  it("indexes a long document in batches (thousands of grams) and finds it", async () => {
+    const historical = createHistoricalService(createMigratedDatabase());
+    const root = folder();
+    const filler = Array.from({ length: 3000 }, (_, index) => `word${String(index)}`).join(" ");
+    write(root, "long.txt", `Zylophone Cutter\n${quotation}${filler}\n`);
+    const report = await historical.importFolder(root, nodeFileSource());
+    expect(report.imported).toBe(1);
+    const found = await historical.search({ mode: "keyword", query: "Zylophone", type: null, dateFrom: "", dateTo: "", gstin: null, limit: 20, offset: 0 });
+    expect(found).toHaveLength(1);
+  });
 });

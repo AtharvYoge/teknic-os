@@ -1255,6 +1255,10 @@ export const en = {
     folder: "Folder",
     scan: "Scan folder",
     scanning: "Scanning…",
+    stop: "Stop",
+    stopped: "Scan stopped. Files already scanned are kept; scan again to continue.",
+    capped:
+      "Only the first {{limit}} files were scanned. Scan smaller folders (for example one year at a time) to include the rest.",
     desktopOnly: "Folder import runs in the desktop application.",
     folderNotFound: "That folder was not found. Paste a folder path, for example D:\\Old Quotations.",
     empty: "No historical records yet.",

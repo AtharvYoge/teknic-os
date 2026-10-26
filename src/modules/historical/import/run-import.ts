@@ -27,6 +27,8 @@ export interface ImportOptions {
   ocr?: OcrEngine;
   clock?: ImportClock;
   onProgress?: (progress: ImportProgress) => void;
+  /** Stops the scan before the next file. Files already recorded stay recorded. */
+  signal?: AbortSignal;
 }
 
 type Bucket = "imported" | "already" | "duplicate" | "changed" | "failed" | "unreadable";
@@ -47,6 +49,21 @@ interface PreparedText {
   classificationConfidence: number;
 }
 
+function isPdf(bytes: Uint8Array): boolean {
+  return bytes.length >= 4 && bytes[0] === 0x25 && bytes[1] === 0x50 && bytes[2] === 0x44 && bytes[3] === 0x46;
+}
+
+/** The host's PDF reader handles compressed streams; a failure there falls back to OCR. */
+async function hostPdfText(files: HistoricalFileSource, file: HistoricalFileInfo, bytes: Uint8Array): Promise<PreparedText | null> {
+  if (!files.pdfText || !isPdf(bytes)) return null;
+  try {
+    const pages = await files.pdfText(file.path);
+    return prepared(pages.map((page) => ({ ...page, confidence: null })), "pdf", null, file.name);
+  } catch {
+    return null;
+  }
+}
+
 function nativeText(bytes: Uint8Array): { text: string; extractor: "text" | "pdf" } | null {
   const pdf = extractPdfText(bytes);
   if (pdf && pdf.trim() !== "") return { text: pdf, extractor: "pdf" };
@@ -59,7 +76,7 @@ function nativeText(bytes: Uint8Array): { text: string; extractor: "text" | "pdf
 function needsOcr(filename: string, bytes: Uint8Array): boolean {
   const lower = filename.toLowerCase();
   if (/\.(png|jpe?g|tif|tiff|bmp)$/.test(lower)) return true;
-  return bytes.length >= 4 && bytes[0] === 0x25 && bytes[1] === 0x50 && bytes[2] === 0x44 && bytes[3] === 0x46;
+  return isPdf(bytes);
 }
 
 function prepared(pages: readonly OcrPage[], extractor: PreparedText["extractor"], ocrEngine: string | null, filename: string): PreparedText | null {
@@ -326,6 +343,8 @@ async function recordFile(
       if (!content) return { outcome: "UNREADABLE", bucket: "unreadable", errorCode: null };
       return await storeText(db, clock, jobId, file, sha256, content);
     }
+    const fromPdf = await hostPdfText(files, file, bytes);
+    if (fromPdf) return await storeText(db, clock, jobId, file, sha256, fromPdf);
     if (!needsOcr(file.name, bytes)) return { outcome: "UNREADABLE", bucket: "unreadable", errorCode: null };
     const prior = await db.transaction((tx) => repo.findExtraction(tx, sha256), { label: "historical.prior" });
     if (prior?.usable) return await rememberExisting(db, clock, jobId, file, sha256, prior.id);
@@ -373,6 +392,7 @@ export async function importFolder(
     { label: "historical.job" },
   );
 
+  const items: ImportProgress["items"][number][] = [];
   const progress: ImportProgress = {
     found: listed.length,
     done: 0,
@@ -382,10 +402,11 @@ export async function importFolder(
     changed: 0,
     failed: 0,
     unreadable: 0,
-    items: [],
+    items,
   };
 
   for (const file of listed) {
+    if (options.signal?.aborted) break;
     const { outcome, bucket, errorCode } = await recordFile(db, files, file, jobId, ocr, clock);
     if (bucket === "imported") progress.imported += 1;
     if (bucket === "changed") progress.changed += 1;
@@ -394,7 +415,9 @@ export async function importFolder(
     if (bucket === "failed") progress.failed += 1;
     if (bucket === "unreadable") progress.unreadable += 1;
     progress.done += 1;
-    progress.items = [...progress.items, { path: file.path, filename: file.name, outcome, errorCode }];
+    // Appended in place: copying the list per file was quadratic (50 million copies at the
+    // 10,000-file cap).
+    items.push({ path: file.path, filename: file.name, outcome, errorCode });
     await db.transaction(
       (tx) =>
         tx.execute(

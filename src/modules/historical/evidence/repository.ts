@@ -183,9 +183,7 @@ export async function insertEvidence(
       [field.id, input.id, field.key, field.value, field.confidence, field.page, field.sourceSpan, field.fieldStatus],
     );
   }
-  for (const gram of input.grams) {
-    await tx.execute("INSERT OR IGNORE INTO historical_search_grams (gram, document_id) VALUES (?, ?)", [gram, input.id]);
-  }
+  await insertGrams(tx, input.id, input.grams);
   if (input.price) {
     await tx.execute(
       `INSERT INTO historical_price_observations (
@@ -295,9 +293,7 @@ export async function completeExtraction(
       [field.id, documentId, field.key, field.value, field.confidence, field.page, field.sourceSpan, field.fieldStatus],
     );
   }
-  for (const gram of input.grams) {
-    await tx.execute("INSERT OR IGNORE INTO historical_search_grams (gram, document_id) VALUES (?, ?)", [gram, documentId]);
-  }
+  await insertGrams(tx, documentId, input.grams);
   if (input.price) {
     await tx.execute(
       `INSERT INTO historical_price_observations (
@@ -542,4 +538,21 @@ export async function pricesForLabel(tx: SqlExecutor, label: string): Promise<Pr
 export async function countDocuments(tx: SqlExecutor): Promise<number> {
   const row = await selectOptional(tx, z.object({ n: column.integer() }), "SELECT count(*) AS n FROM historical_documents");
   return row?.n ?? 0;
+}
+
+const GRAM_BATCH = 200;
+
+/**
+ * Up to 4,000 grams per file. One statement per gram was 4,000 host round trips inside one
+ * transaction, enough on Windows to pass the 10 s transaction limit; batches keep it to 20.
+ */
+export async function insertGrams(tx: SqlExecutor, documentId: string, grams: readonly string[]): Promise<void> {
+  for (let start = 0; start < grams.length; start += GRAM_BATCH) {
+    const batch = grams.slice(start, start + GRAM_BATCH);
+    const values = batch.map(() => "(?, ?)").join(", ");
+    await tx.execute(
+      `INSERT OR IGNORE INTO historical_search_grams (gram, document_id) VALUES ${values}`,
+      batch.flatMap((gram) => [gram, documentId]),
+    );
+  }
 }

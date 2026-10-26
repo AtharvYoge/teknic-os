@@ -37,6 +37,8 @@ typst-pdf = "0.15.1"
 typst-render = "0.15.1"
 # Terms & Conditions QR codes: Project Nayuki's reference encoder, no dependencies.
 qrcodegen = "1.8"
+# Vault: text of PDFs with compressed streams, offline. MIT licence (docs/THIRD_PARTY.md).
+lopdf = { version = "0.42", default-features = false }
 ureq = "2.12"
 # Without a platform feature keyring 3 uses an in-memory mock and forgets the key at once.
 keyring = { version = "3", features = ["windows-native", "apple-native"] }

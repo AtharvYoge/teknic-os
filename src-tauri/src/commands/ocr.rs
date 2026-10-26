@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use crate::commands::files::read_confined;
+use crate::commands::files::{clean_root, read_confined};
 use crate::error::HostResult;
 use crate::ocr::{self, OcrPageDto, OcrStatus};
 
@@ -15,9 +15,21 @@ pub fn historical_ocr_status() -> OcrStatus {
 #[tauri::command]
 pub async fn historical_ocr(root: String, path: String) -> HostResult<Vec<OcrPageDto>> {
     tauri::async_runtime::spawn_blocking(move || {
-        let bytes = read_confined(Path::new(&root), Path::new(&path))?;
-        ocr::recognize_bytes(&bytes)
+        let bytes = read_confined(&clean_root(&root), Path::new(&path))?;
+        ocr::isolated::recognize_isolated(&bytes)
     })
     .await
     .map_err(|_| crate::error::HostError::unavailable("ocr_unavailable"))?
+}
+
+/// The text layer of one PDF inside the selected folder, read in the worker process. An empty
+/// list means the PDF has no text and may need OCR.
+#[tauri::command]
+pub async fn historical_pdf_text(root: String, path: String) -> HostResult<Vec<OcrPageDto>> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let bytes = read_confined(&clean_root(&root), Path::new(&path))?;
+        ocr::isolated::pdf_text_isolated(&bytes)
+    })
+    .await
+    .map_err(|_| crate::error::HostError::unavailable("pdf_text_unavailable"))?
 }

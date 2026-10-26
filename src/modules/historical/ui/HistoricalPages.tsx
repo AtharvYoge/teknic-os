@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useParams } from "react-router";
 import { useServices } from "@/app/app-context";
@@ -8,7 +8,7 @@ import { PageHeader } from "@/components/ui/PageHeader";
 import { Panel } from "@/components/ui/Panel";
 import { toAppError, type AppError } from "@/core/errors";
 import { hostMessage } from "@/core/platform/design";
-import { normalizeFolderPath } from "@/core/platform/files";
+import { normalizeFolderPath, readHistoricalPdfText, VAULT_FILE_LIMIT } from "@/core/platform/files";
 import { createUlid } from "@/core/ids";
 import { isTauri, listHistoricalFiles, readHistoricalFile } from "@/core/platform";
 import { emptyCustomerInput, type CustomerService } from "@/modules/customers";
@@ -139,6 +139,8 @@ export function HistoricalImportPage() {
   const [error, setError] = useState<AppError | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [stopped, setStopped] = useState(false);
+  const stopper = useRef<AbortController | null>(null);
   const [filter, setFilter] = useState<QueueFilter>("all");
   const [sort, setSort] = useState<QueueSort>("newest");
   const [query, setQuery] = useState("");
@@ -168,6 +170,9 @@ export function HistoricalImportPage() {
     setBusy(true);
     setError(null);
     setNotice(null);
+    setStopped(false);
+    const controller = new AbortController();
+    stopper.current = controller;
     try {
       const next = await historical.importFolder(
         root,
@@ -180,15 +185,19 @@ export function HistoricalImportPage() {
               modifiedAt: file.modifiedAt,
             })),
           read: (path) => readHistoricalFile(root, path),
+          pdfText: (path) => readHistoricalPdfText(root, path),
         },
         {
           ocr: desktopOcrEngine(root),
+          signal: controller.signal,
+          // A new object so React re-renders; the item list is not shown, so it is not copied.
           onProgress: (progress) => {
-            setReport({ ...progress, items: [...progress.items] });
+            setReport({ ...progress });
           },
         },
       );
       setReport(next);
+      setStopped(controller.signal.aborted);
       setRows(await historical.list(200));
     } catch (cause) {
       const message = hostMessage(cause);
@@ -197,6 +206,7 @@ export function HistoricalImportPage() {
         setNotice(t("historical.folderNotFound"));
       } else setError(toAppError(cause));
     } finally {
+      stopper.current = null;
       setBusy(false);
     }
   }
@@ -227,7 +237,20 @@ export function HistoricalImportPage() {
           >
             {busy ? t("historical.scanning") : t("historical.scan")}
           </Button>
+          {busy && (
+            <Button
+              onClick={() => {
+                stopper.current?.abort();
+              }}
+            >
+              {t("historical.stop")}
+            </Button>
+          )}
         </div>
+        {report && report.found >= VAULT_FILE_LIMIT && (
+          <p className="mt-3 text-[13px] text-amber-700">{t("historical.capped", { limit: format.number(VAULT_FILE_LIMIT) })}</p>
+        )}
+        {stopped && <p className="mt-3 text-[13px] text-zinc-600">{t("historical.stopped")}</p>}
         {notice && <p className="mt-3 text-[13px] text-zinc-600">{notice}</p>}
         {error && <p className="mt-3 text-[13px] text-red-700">{t(error.messageKey, error.params)}</p>}
         {report && (
