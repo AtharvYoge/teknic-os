@@ -1386,4 +1386,98 @@ mod tests {
             "other files are left alone"
         );
     }
+
+    #[test]
+    fn a_revision_between_standard_spiral_and_slicer_moves_its_copy_between_folders() {
+        use crate::filesystem::customers::{customer_folder, export_document};
+        use std::fs;
+        let (dir, mut connection) = connection();
+        migrate(&mut connection, MIGRATIONS).unwrap();
+        let a = "01ARZ3NDEKTSV4RRFFQ69G5FE0";
+        let doc = "01ARZ3NDEKTSV4RRFFQ69G5FE1";
+        connection
+            .execute_batch(&format!(
+                "INSERT INTO customers (id, name, name_normalized)
+                 VALUES ('{a}', 'Sample Customer', 'sample customer');
+                 INSERT INTO documents (id, document_type, customer_id)
+                 VALUES ('{doc}', 'QUOTATION', '{a}');
+                 INSERT INTO document_versions (id, document_id, version_no, document_date)
+                 VALUES ('01ARZ3NDEKTSV4RRFFQ69G5F10', '{doc}', 1, '2030-04-01');
+                 UPDATE documents SET current_version_id = '01ARZ3NDEKTSV4RRFFQ69G5F10';
+                 UPDATE document_versions SET {REVISION_SEAL};
+                 UPDATE documents SET status = 'FINALIZED', fiscal_year = '2030-31',
+                   sequence_number = 1, display_number = 'QTN/2030-31/001';"
+            ))
+            .unwrap();
+        let root = dir.path().join("Customers");
+        let folder = customer_folder(&root, a, "Sample Customer").unwrap();
+        let name = "QTN_2030-31_001.pdf";
+        let pdf = |text: &str| {
+            format!(
+                "%PDF-1.7 <xmp:CreatorTool>TEKNIC OS</xmp:CreatorTool> \
+                 <rdf:li xml:lang=\"x-default\">QUOTATION QTN/2030-31/001</rdf:li> {text}"
+            )
+        };
+        let at = |sub: &str| {
+            if sub.is_empty() {
+                folder.join("Quotations").join(name)
+            } else {
+                folder.join(sub).join("Quotations").join(name)
+            }
+        };
+        fs::write(at(""), pdf("v1")).unwrap();
+        let spec =
+            r#"{"rows":[],"note":null,"kindAttn":null,"discussionDate":null,"basicOnly":false"#;
+        // (version, spiral JSON, old_value layout fields, folder it must end in, folder it leaves)
+        let steps = [
+            (
+                2,
+                format!("'{spec},\"machine\":\"SLICER\"}}'"),
+                "\"layout\":\"STANDARD\"",
+                "Slicer Machinery",
+                "",
+            ),
+            (
+                3,
+                format!("'{spec}}}'"),
+                "\"layout\":\"SLICER\"",
+                "Spiral Machinery",
+                "Slicer Machinery",
+            ),
+            // An audit row from before Slicer only says whether it was Spiral.
+            (
+                4,
+                "NULL".to_owned(),
+                "\"spiral\":true",
+                "",
+                "Spiral Machinery",
+            ),
+        ];
+        for (no, spiral, old_layout, into, from) in steps {
+            // Version ids ...F10 (v1), ...F11 (v2), ...
+            let version = format!("01ARZ3NDEKTSV4RRFFQ69G5F{}", 9 + no);
+            let previous = format!("01ARZ3NDEKTSV4RRFFQ69G5F{}", 8 + no);
+            connection
+                .execute_batch(&format!(
+                    "INSERT INTO document_versions
+                       (id, document_id, version_no, document_date, spiral)
+                     VALUES ('{version}', '{doc}', {no}, '2030-04-02', {spiral});
+                     UPDATE document_versions SET {REVISION_SEAL} WHERE id = '{version}';
+                     INSERT INTO audit_logs
+                       (id, action, entity_type, entity_id, old_value, new_value, summary)
+                     VALUES ('01ARZ3NDEKTSV4RRFFQ69G5FA{no}', 'document.revised', 'document',
+                       '{doc}',
+                       '{{\"versionId\":\"{previous}\",\"customerId\":\"{a}\",{old_layout}}}',
+                       '{{\"versionId\":\"{version}\",\"customerId\":\"{a}\"}}', 'Revised');
+                     UPDATE documents SET current_version_id = '{version}' WHERE id = '{doc}';"
+                ))
+                .unwrap();
+            let source = dir.path().join(name);
+            fs::write(&source, pdf(&format!("v{no}"))).unwrap();
+            let written =
+                export_document(&connection, &root, doc, "QTN/2030-31/001", &source, name).unwrap();
+            assert_eq!(written, at(into), "version {no}");
+            assert!(!at(from).exists(), "version {no} leaves {from:?}");
+        }
+    }
 }

@@ -6,6 +6,7 @@ import { ADDRESS_KINDS, DOCUMENT_TYPES, TERMS_PRESENTATIONS, issuerSnapshotSchem
 import { customerSnapshotSchema } from "@/modules/customers";
 import {
   DOCUMENT_STATUSES,
+  MACHINES,
   type CommercialDocument,
   type DocumentAdvance,
   type DocumentLine,
@@ -50,12 +51,17 @@ const documentRow = z.object({
   updated_at: column.timestamp(),
 });
 
+/** SQL: the layout of the current version `v` (STANDARD, SPIRAL or SLICER). */
+const LAYOUT_SQL = `CASE WHEN v.spiral IS NULL THEN 'STANDARD'
+  WHEN json_extract(v.spiral, '$.machine') = 'SLICER' THEN 'SLICER' ELSE 'SPIRAL' END`;
+
 const spiralSchema = z.object({
   rows: z.array(z.object({ description: z.string(), type: z.string() })),
   note: z.string().nullable(),
   kindAttn: z.string().nullable(),
   discussionDate: z.string().nullable(),
   basicOnly: z.boolean(),
+  machine: z.enum(MACHINES).optional(),
 });
 
 const versionRow = z.object({
@@ -145,7 +151,7 @@ const duplicateRow = z.object({
   customer_id: column.text().nullable(),
   customer_name: column.text().nullable(),
   trashed: column.integer(),
-  spiral: column.integer(),
+  layout: z.enum(["STANDARD", ...MACHINES]),
 });
 const filedRow = z.object({ filed_at: z.string() });
 
@@ -166,7 +172,7 @@ const listRow = z.object({
   customer_gstin: column.text().nullable(),
   grand_total_paise: nullableTotal,
   trashed_at: column.text().nullable(),
-  spiral: column.boolean(),
+  layout: z.enum(["STANDARD", ...MACHINES]),
 });
 
 const seriesRow = z.object({
@@ -877,7 +883,7 @@ export function createDocumentRepository(db: SqlExecutor): DocumentRepository {
         db,
         listRow,
         `SELECT d.id, d.document_type, d.status, d.display_number, v.document_date, v.customer_name, v.customer_gstin,
-                v.grand_total_paise, t.trashed_at, v.spiral IS NOT NULL AS spiral
+                v.grand_total_paise, t.trashed_at, ${LAYOUT_SQL} AS layout
          FROM documents d
          JOIN document_versions v ON v.id = d.current_version_id
          LEFT JOIN document_trash t ON t.document_id = d.id
@@ -892,7 +898,7 @@ export function createDocumentRepository(db: SqlExecutor): DocumentRepository {
            AND (?4 IS NULL OR v.document_date >= ?4)
            AND (?5 IS NULL OR v.document_date <= ?5)
            AND (?7 IS NULL OR d.customer_id = ?7)
-           AND (?8 IS NULL OR (v.spiral IS NOT NULL) = ?8)
+           AND (?8 IS NULL OR ${LAYOUT_SQL} = ?8)
          ORDER BY v.document_date DESC, d.created_at DESC, d.id DESC
          LIMIT ${SEARCH_LIMIT}`,
         [
@@ -903,7 +909,7 @@ export function createDocumentRepository(db: SqlExecutor): DocumentRepository {
           filters.dateTo.trim() === "" ? null : filters.dateTo.trim(),
           filters.trashed ? 1 : 0,
           filters.customerId ?? null,
-          filters.spiral === undefined || filters.spiral === null ? null : filters.spiral ? 1 : 0,
+          filters.layout ?? (filters.spiral === undefined || filters.spiral === null ? null : filters.spiral ? "SPIRAL" : "STANDARD"),
         ],
       );
       return rows.map(
@@ -917,7 +923,8 @@ export function createDocumentRepository(db: SqlExecutor): DocumentRepository {
           customerGstin: row.customer_gstin,
           grandTotalPaise: row.grand_total_paise,
           trashedAt: row.trashed_at,
-          spiral: row.spiral,
+          spiral: row.layout === "SPIRAL",
+          slicer: row.layout === "SLICER",
         }),
       );
     },
@@ -936,7 +943,7 @@ export function createDocumentRepository(db: SqlExecutor): DocumentRepository {
         duplicateRow,
         `SELECT d.id, d.document_type, d.status, d.display_number, v.document_date, d.customer_id, v.customer_name,
                 EXISTS (SELECT 1 FROM document_trash t WHERE t.document_id = d.id) AS trashed,
-                v.spiral IS NOT NULL AS spiral
+                ${LAYOUT_SQL} AS layout
          FROM documents d JOIN document_versions v ON v.id = d.current_version_id
          WHERE d.display_number IS NOT NULL AND upper(d.display_number) = upper(?1) AND (?2 IS NULL OR d.id <> ?2)
          ORDER BY d.id`,
@@ -952,7 +959,8 @@ export function createDocumentRepository(db: SqlExecutor): DocumentRepository {
           customerId: row.customer_id,
           customerName: row.customer_name,
           trashed: row.trashed === 1,
-          spiral: row.spiral === 1,
+          spiral: row.layout === "SPIRAL",
+          slicer: row.layout === "SLICER",
         }),
       );
     },

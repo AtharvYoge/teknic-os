@@ -3,8 +3,10 @@
 //! <root>/Customers/<Customer name> - <customer id>/
 //!   Quotations/  Proforma Invoices/  Tax Invoices/
 //!   Spiral Machinery/  Quotations/  Proforma Invoices/  Tax Invoices/
+//!   Slicer Machinery/  Quotations/  Proforma Invoices/  Tax Invoices/
 //!
-//! Documents in the Spiral Machinery layout go to their own type folders under `Spiral Machinery/`.
+//! Documents in the Spiral Machinery layout go to their own type folders under `Spiral Machinery/`,
+//! and documents in the Slicer layout, which mirrors it, under `Slicer Machinery/`.
 //!
 //! The customer id (the database ULID) is the folder's identity; the name is only a label, taken
 //! when the folder is first created. A renamed customer keeps its folder, so earlier PDFs stay
@@ -26,9 +28,15 @@ use crate::filesystem::trash_files::remove_moved_copies;
 pub const CUSTOMERS_FOLDER: &str = "Customers";
 /// Holds the type folders of documents in the Spiral Machinery layout.
 pub const SPIRAL_FOLDER: &str = "Spiral Machinery";
-/// SQL: 1 when the current version of document `d` uses the Spiral Machinery layout.
-pub const SPIRAL_SQL: &str = "EXISTS (SELECT 1 FROM document_versions v
-    WHERE v.id = d.current_version_id AND v.spiral IS NOT NULL)";
+/// Holds the type folders of documents in the Slicer layout (a mirror of Spiral Machinery).
+pub const SLICER_FOLDER: &str = "Slicer Machinery";
+/// Every machine-layout folder inside a customer folder.
+pub const MACHINE_FOLDERS: [&str; 2] = [SPIRAL_FOLDER, SLICER_FOLDER];
+/// SQL: the layout of the current version of document `d`: STANDARD, SPIRAL or SLICER.
+/// The Slicer layout is the Spiral details with `"machine":"SLICER"`.
+pub const LAYOUT_SQL: &str = "ifnull((SELECT CASE WHEN v.spiral IS NULL THEN 'STANDARD'
+    WHEN json_extract(v.spiral, '$.machine') = 'SLICER' THEN 'SLICER' ELSE 'SPIRAL' END
+    FROM document_versions v WHERE v.id = d.current_version_id), 'STANDARD')";
 pub const TYPE_FOLDERS: [(&str, &str); 3] = [
     ("QUOTATION", "Quotations"),
     ("PROFORMA_INVOICE", "Proforma Invoices"),
@@ -68,12 +76,13 @@ pub fn type_folder(document_type: &str) -> HostResult<&'static str> {
         .ok_or_else(|| refuse(format!("unknown document type {document_type}")))
 }
 
-/// The folder of a document type in a customer folder; Spiral documents have their own.
-pub fn document_dir(folder: &Path, document_type: &str, spiral: bool) -> HostResult<PathBuf> {
-    let base = if spiral {
-        folder.join(SPIRAL_FOLDER)
-    } else {
-        folder.to_path_buf()
+/// The folder of a document type in a customer folder; Spiral and Slicer documents have their own.
+pub fn document_dir(folder: &Path, document_type: &str, layout: &str) -> HostResult<PathBuf> {
+    let base = match layout {
+        "STANDARD" => folder.to_path_buf(),
+        "SPIRAL" => folder.join(SPIRAL_FOLDER),
+        "SLICER" => folder.join(SLICER_FOLDER),
+        other => return Err(refuse(format!("unknown layout {other}"))),
     };
     Ok(base.join(type_folder(document_type)?))
 }
@@ -230,11 +239,11 @@ pub fn export_document(
     file_name: &str,
 ) -> HostResult<PathBuf> {
     let sql = format!(
-        "SELECT d.document_type, d.status, d.display_number, d.customer_id, c.name, {SPIRAL_SQL},
+        "SELECT d.document_type, d.status, d.display_number, d.customer_id, c.name, {LAYOUT_SQL},
          (SELECT v.version_no > 1 FROM document_versions v WHERE v.id = d.current_version_id)
          FROM documents d LEFT JOIN customers c ON c.id = d.customer_id WHERE d.id = ?1"
     );
-    let row: Option<(DocumentRow, bool, Option<bool>)> = connection
+    let row: Option<(DocumentRow, String, Option<bool>)> = connection
         .query_row(&sql, [document_id], |row| {
             Ok((
                 (
@@ -249,7 +258,7 @@ pub fn export_document(
             ))
         })
         .optional()?;
-    let ((document_type, status, display_number, customer_id, customer_name), spiral, revised) =
+    let ((document_type, status, display_number, customer_id, customer_name), layout, revised) =
         row.ok_or_else(|| refuse("no such document"))?;
     if status == "DRAFT" || display_number.as_deref() != Some(number) {
         return Err(refuse(
@@ -260,11 +269,11 @@ pub fn export_document(
         return Err(refuse("the document has no customer"));
     };
     let folder = customer_folder(customers_root, &customer_id, &customer_name)?;
-    let dir = document_dir(&folder, &document_type, spiral)?;
+    let dir = document_dir(&folder, &document_type, &layout)?;
     if revised == Some(true) && status == "FINALIZED" {
         // A revision may have moved the document to another customer or layout: its old copy goes.
         let current = (document_id, document_type.as_str(), number);
-        remove_moved_copies(connection, customers_root, current, &customer_id, spiral)?;
+        remove_moved_copies(connection, customers_root, current, &customer_id, &layout)?;
         replace_copy(generated_pdf, &dir, file_name)
     } else {
         export_copy(generated_pdf, &dir, file_name)
@@ -279,17 +288,22 @@ mod tests {
     const ID_B: &str = "01TESTCUSTOMER000000000002";
 
     #[test]
-    fn spiral_documents_have_their_own_type_folders() {
+    fn spiral_and_slicer_documents_have_their_own_type_folders() {
         let folder = Path::new("Customers").join("Sample - X");
         assert_eq!(
-            document_dir(&folder, "QUOTATION", false).unwrap(),
+            document_dir(&folder, "QUOTATION", "STANDARD").unwrap(),
             folder.join("Quotations")
         );
         assert_eq!(
-            document_dir(&folder, "TAX_INVOICE", true).unwrap(),
+            document_dir(&folder, "TAX_INVOICE", "SPIRAL").unwrap(),
             folder.join("Spiral Machinery").join("Tax Invoices")
         );
-        assert!(document_dir(&folder, "OTHER", true).is_err());
+        assert_eq!(
+            document_dir(&folder, "PROFORMA_INVOICE", "SLICER").unwrap(),
+            folder.join("Slicer Machinery").join("Proforma Invoices")
+        );
+        assert!(document_dir(&folder, "OTHER", "SPIRAL").is_err());
+        assert!(document_dir(&folder, "QUOTATION", "CUTTER").is_err());
     }
 
     #[test]

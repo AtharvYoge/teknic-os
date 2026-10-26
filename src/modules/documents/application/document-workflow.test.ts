@@ -671,8 +671,8 @@ describe("complete document workflow", () => {
         "SELECT old_value, new_value FROM audit_logs WHERE action = 'document.revised' AND entity_id = ?",
         [issued.id],
       );
-      expect(JSON.parse(revisedAudit[0]?.old_value ?? "{}")).toMatchObject({ customerId: customer.id, spiral: false });
-      expect(JSON.parse(revisedAudit[0]?.new_value ?? "{}")).toMatchObject({ customerId: other.id, spiral: false });
+      expect(JSON.parse(revisedAudit[0]?.old_value ?? "{}")).toMatchObject({ customerId: customer.id, spiral: false, layout: "STANDARD" });
+      expect(JSON.parse(revisedAudit[0]?.new_value ?? "{}")).toMatchObject({ customerId: other.id, spiral: false, layout: "STANDARD" });
       expect(revised.displayNumber).toBe("INV/2030-31/001");
       expect(revised.version.versionNo).toBe(2);
       expect(revised.version.lines[0]?.quantityMilli).toBe(2000);

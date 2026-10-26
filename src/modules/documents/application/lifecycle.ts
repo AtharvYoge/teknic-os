@@ -12,7 +12,7 @@ import {
   documentNotRevisable,
   documentNotTrashable,
 } from "../domain/errors";
-import type { CommercialDocument } from "../domain/model";
+import { layoutOf, type CommercialDocument } from "../domain/model";
 import { MAX_SEQUENCE, formatDisplayNumber, formatNumberWithPart, sequenceOfPart } from "../domain/numbering";
 import { isTermsUrl, termsSha256 } from "../domain/terms-qr";
 import { versionToInput } from "../domain/text";
@@ -159,11 +159,17 @@ export async function finalizeWithin(deps: DocumentDeps, tx: SqlExecutor, id: st
         "document.revised",
         id,
         "Revised finalized document",
-        { versionId: document.version.id, customerId: document.customerId, spiral: document.version.spiral !== null },
+        {
+          versionId: document.version.id,
+          customerId: document.customerId,
+          spiral: document.version.spiral !== null,
+          layout: layoutOf(document.version.spiral),
+        },
         {
           versionId: version.id,
           customerId: customer.id,
           spiral: version.spiral !== null,
+          layout: layoutOf(version.spiral),
           displayNumber,
           grandTotalPaise: result.grandTotalPaise,
         },

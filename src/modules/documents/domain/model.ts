@@ -57,8 +57,17 @@ export interface SpiralRow {
 }
 
 export const MAX_SPIRAL_ROWS = 100;
-/** Product name of the priced line a Spiral document starts with. */
-export const SPIRAL_MACHINE_NAME = "Spiral Machine";
+/**
+ * The machine a specification-table document is for. Slicer mirrors Spiral in every respect except
+ * the PDF heading and the machine's name. Absent in stored JSON means SPIRAL (every older document).
+ */
+export const MACHINES = ["SPIRAL", "SLICER"] as const;
+export type MachineKind = (typeof MACHINES)[number];
+/** STANDARD, or one of the machine layouts. */
+export type DocumentLayout = "STANDARD" | MachineKind;
+/** Product name of the priced line a Spiral or Slicer document starts with. */
+export const MACHINE_NAMES: Readonly<Record<MachineKind, string>> = { SPIRAL: "Spiral Machine", SLICER: "Slicer Machine" };
+export const SPIRAL_MACHINE_NAME = MACHINE_NAMES.SPIRAL;
 
 export interface SpiralInput {
   rows: readonly SpiralRow[];
@@ -68,6 +77,8 @@ export interface SpiralInput {
   discussionDate: string;
   /** Quotation and Proforma Invoice only: the PDF shows just the basic cost, without HSN/GST and totals. */
   basicOnly: boolean;
+  /** Absent: SPIRAL. */
+  machine?: MachineKind;
 }
 
 export interface SpiralDetails {
@@ -76,6 +87,14 @@ export interface SpiralDetails {
   kindAttn: string | null;
   discussionDate: string | null;
   basicOnly: boolean;
+  /** Absent: SPIRAL (stored only for SLICER, so Spiral documents keep their exact JSON). */
+  machine?: MachineKind;
+}
+
+/** The layout of a version from its specification details. */
+export function layoutOf(spiral: { machine?: MachineKind } | null | undefined): DocumentLayout {
+  if (!spiral) return "STANDARD";
+  return spiral.machine ?? "SPIRAL";
 }
 
 /** A tax invoice always shows HSN/SAC, GST and the tax summary. */
@@ -307,7 +326,10 @@ export interface DuplicateNumber {
   customerId: string | null;
   customerName: string | null;
   trashed: boolean;
+  /** The Spiral Machinery layout. */
   spiral: boolean;
+  /** The Slicer layout. */
+  slicer: boolean;
 }
 
 export interface DocumentListItem {
@@ -320,7 +342,10 @@ export interface DocumentListItem {
   customerGstin: string | null;
   grandTotalPaise: number | null;
   trashedAt: string | null;
+  /** The Spiral Machinery layout. */
   spiral: boolean;
+  /** The Slicer layout. */
+  slicer: boolean;
 }
 
 export interface DocumentSearch {
@@ -336,6 +361,8 @@ export interface DocumentSearch {
   customerId?: string | null;
   /** true: only Spiral Machinery documents; false: only standard ones; null/absent: both. */
   spiral?: boolean | null;
+  /** Only documents in this layout; takes precedence over `spiral`. Null/absent: no layout filter. */
+  layout?: DocumentLayout | null;
 }
 
 /** A finalized source line and how much of it is still available to convert. */
@@ -379,8 +406,15 @@ export function emptyDraftInput(documentDate: string): DocumentDraftInput {
   };
 }
 
-export function emptySpiralInput(): SpiralInput {
-  return { rows: [{ description: "", type: "" }], note: "", kindAttn: "", discussionDate: "", basicOnly: false };
+export function emptySpiralInput(machine: MachineKind = "SPIRAL"): SpiralInput {
+  return {
+    rows: [{ description: "", type: "" }],
+    note: "",
+    kindAttn: "",
+    discussionDate: "",
+    basicOnly: false,
+    ...(machine === "SLICER" ? { machine } : {}),
+  };
 }
 
 export function spiralToInput(spiral: SpiralDetails | null): SpiralInput | null {
@@ -391,5 +425,6 @@ export function spiralToInput(spiral: SpiralDetails | null): SpiralInput | null 
     kindAttn: spiral.kindAttn ?? "",
     discussionDate: spiral.discussionDate ?? "",
     basicOnly: spiral.basicOnly,
+    ...(spiral.machine === "SLICER" ? { machine: spiral.machine } : {}),
   };
 }

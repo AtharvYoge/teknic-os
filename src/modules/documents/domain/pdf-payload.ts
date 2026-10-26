@@ -330,17 +330,19 @@ export function buildPdfPayload(
 
   const bank = showsBankDetails(issuer) ? issuer.bankAccount : null;
   const spiralLabels = labels.spiral;
+  // Slicer mirrors Spiral; only the heading and the machine's name differ.
+  const slicer = version.spiral?.machine === "SLICER";
   const spiral: PdfPayload["spiral"] = version.spiral
     ? {
         kindAttn: version.spiral.kindAttn ? { label: spiralLabels.kindAttn, value: version.spiral.kindAttn } : null,
         intro: (version.spiral.discussionDate ? spiralLabels.intro : spiralLabels.introNoDate)
           .replace("{{title}}", sentenceCase(labels.titles[document.type]))
           .replace("{{date}}", version.spiral.discussionDate ? date(version.spiral.discussionDate) : ""),
-        heading: spiralLabels.heading,
+        heading: slicer ? spiralLabels.slicerHeading : spiralLabels.heading,
         columns: { no: spiralLabels.no, description: spiralLabels.description, type: spiralLabels.type },
         rows: version.spiral.rows.map((row, index) => ({ no: `${String(index + 1)}.`, description: row.description, type: row.type })),
         // The stored subtotal of the priced machine line(s); nothing is calculated here.
-        basicCost: { label: spiralLabels.basicCost, value: money(totals.subtotalPaise) },
+        basicCost: { label: slicer ? spiralLabels.slicerBasicCost : spiralLabels.basicCost, value: money(totals.subtotalPaise) },
         note: version.spiral.note ? { label: spiralLabels.note, text: version.spiral.note } : null,
         basicOnly: version.spiral.basicOnly && basicOnlyAllowed(document.type),
       }

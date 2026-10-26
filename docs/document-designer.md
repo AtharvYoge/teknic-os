@@ -141,3 +141,21 @@ Status: **Phase 7 done** (preview path, parity, performance, accessibility). Pha
 30. **The sample gallery is the showcase.** It draws the four built-in templates with sample company data. Comparing one real draft under three designs is still the draft preview, opened after applying each design. A side-by-side of three live drafts is not a separate screen.
 31. **Photo cutout is not installed.** u2netp via tract was the chosen model, but the model file is not in the repo and the button does not pretend to cut a photograph out. Flat logos use the OKLab flood fill, which is the path logos need. Adding the model is a later change with its SHA-256 recorded.
 32. **The 60 fps figure is the editor, not the paint.** The test updates 50 elements 60 times and expects that to finish within a second. It does not sample a display.
+
+## Slicer layout (2026-10-26)
+
+Slicer is a second machine layout that mirrors Spiral Machinery in every respect: the same layout dropdown (Standard / Spiral Machinery / Slicer Machinery), the same specification table, Kind Attn., discussion date, note and "show only basic cost" option, the same conversions and the same Typst templates (`document.typ` and `designed.typ` print whatever heading the payload carries). Only these differ:
+
+- **PDF heading:** "Machine Details" (Marathi: "यंत्राचा तपशील", literally "the machine's details") instead of "Only Spiral Machinery Details".
+- **Machine name:** "Slicer Machine" for the starting priced line and in "Total Basic cost of Slicer Machine" (Marathi: "स्लायसर मशीनची एकूण मूळ किंमत").
+- **Labels:** "Slicer Machinery" in the dropdown (Marathi "स्लायसर मशिनरी"), the "Slicer" badge in the documents list ("स्लायसर") and the "Slicer Machinery only" filter ("फक्त स्लायसर मशिनरी").
+- **Folder:** a customer's Slicer PDFs go to `Slicer Machinery/<type folder>`, next to `Spiral Machinery/`.
+
+Storage needs no migration: a Slicer version is the Spiral JSON in `document_versions.spiral` with `"machine":"SLICER"`. Spiral documents keep their JSON exactly as before, without a `machine` key, so they are unaffected.
+
+Decisions:
+
+- **Design:** Slicer documents use the Spiral Machinery design in the designer (`document_designs` layout `SPIRAL`), so a design change to the Spiral layout also changes Slicer. A separate `SLICER` design would need migration 0026 to widen the `layout` CHECK; it was left out because the request is for the same format.
+- **Letterhead, company and numbering:** Spiral uses the ordinary company letterhead and number series, so Slicer does too. There is no separate letterhead or prefix.
+- **Revisions:** the `document.revised` audit row now also records `layout` (STANDARD, SPIRAL or SLICER). Switching a revision between any two of the three layouts moves the customer-folder copy, just as a customer change does. Older audit rows, which only have `spiral`, are still read correctly.
+

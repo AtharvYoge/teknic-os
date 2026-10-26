@@ -58,4 +58,17 @@ describe("Spiral Machinery panel", () => {
     expect(screen.getByRole("checkbox", { name: /Show only basic cost/ })).toBeDisabled();
     expect(screen.getByText(/GST law requires HSN\/SAC/)).toBeTruthy();
   });
+
+  it("offers Slicer with the same fields and switches between Spiral and Slicer keeping what was typed", async () => {
+    const latest = await mount("QUOTATION");
+    fireEvent.change(screen.getByLabelText("Description, row 1"), { target: { value: "Main unit" } });
+    fireEvent.change(screen.getByLabelText("Layout"), { target: { value: "SLICER" } });
+    expect(latest()?.spiral).toMatchObject({ machine: "SLICER", rows: [{ description: "Main unit", type: "" }] });
+    expect(latest()?.lines.map((line) => line.productName)).toEqual(["Slicer Machine"]);
+    expect(screen.getByRole("option", { name: "Slicer Machinery" })).toBeTruthy();
+    expect(screen.getByRole("checkbox", { name: /Show only basic cost/ })).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Layout"), { target: { value: "SPIRAL" } });
+    expect(latest()?.spiral).not.toHaveProperty("machine");
+    expect(latest()?.lines.map((line) => line.productName)).toEqual(["Spiral Machine"]);
+  });
 });

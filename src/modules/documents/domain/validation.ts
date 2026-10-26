@@ -192,6 +192,7 @@ function spiralOf(input: SpiralInput | null | undefined, fields: FieldError[]): 
     kindAttn: optional(input.kindAttn, "spiral.kindAttn", 200, fields),
     discussionDate: optionalDate(input.discussionDate, "spiral.discussionDate", fields),
     basicOnly: input.basicOnly,
+    ...(input.machine === "SLICER" ? { machine: "SLICER" as const } : {}),
   };
 }
 

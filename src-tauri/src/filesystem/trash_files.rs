@@ -15,7 +15,8 @@ use serde::Serialize;
 
 use crate::error::{HostError, HostResult};
 use crate::filesystem::customers::{
-    checked_customer_id, document_dir, export_copy, folder_for_customer, SPIRAL_FOLDER, SPIRAL_SQL,
+    checked_customer_id, document_dir, export_copy, folder_for_customer, LAYOUT_SQL,
+    MACHINE_FOLDERS,
 };
 use crate::filesystem::AppPaths;
 
@@ -152,7 +153,8 @@ struct IssuedDocument {
     display_number: String,
     customer_id: Option<String>,
     trashed: bool,
-    spiral: bool,
+    /// STANDARD, SPIRAL or SLICER.
+    layout: String,
 }
 
 fn issued_documents(
@@ -162,7 +164,7 @@ fn issued_documents(
 ) -> HostResult<Vec<IssuedDocument>> {
     let sql = format!(
         "SELECT d.id, d.document_type, d.display_number, d.customer_id,
-                EXISTS (SELECT 1 FROM document_trash t WHERE t.document_id = d.id), {SPIRAL_SQL}
+                EXISTS (SELECT 1 FROM document_trash t WHERE t.document_id = d.id), {LAYOUT_SQL}
          FROM documents d WHERE d.display_number IS NOT NULL AND {filter}"
     );
     let mut statement = connection.prepare(&sql)?;
@@ -173,13 +175,13 @@ fn issued_documents(
             display_number: row.get(2)?,
             customer_id: row.get(3)?,
             trashed: row.get(4)?,
-            spiral: row.get(5)?,
+            layout: row.get(5)?,
         })
     })?;
     Ok(rows.collect::<Result<_, _>>()?)
 }
 
-/// After a revision that changed the customer or the standard/spiral layout (schema 25): removes
+/// After a revision that changed the customer or the standard/Spiral/Slicer layout: removes
 /// this document's copies from the type folder it was in before, read from the latest
 /// `document.revised` audit row. Only TEKNIC OS PDFs of this number under this document's own
 /// file names are removed; the new copy is written by the caller. Returns what was removed.
@@ -188,29 +190,36 @@ pub fn remove_moved_copies(
     customers_root: &Path,
     current: (&str, &str, &str),
     customer_id: &str,
-    spiral: bool,
+    layout: &str,
 ) -> HostResult<Vec<PathBuf>> {
     let (document_id, document_type, display_number) = current;
-    let before: Option<(Option<String>, Option<bool>)> = connection
+    // `layout` is recorded since Slicer; older rows only say whether it was Spiral.
+    let before: Option<(Option<String>, Option<String>, Option<bool>)> = connection
         .query_row(
-            "SELECT json_extract(old_value, '$.customerId'), json_extract(old_value, '$.spiral')
+            "SELECT json_extract(old_value, '$.customerId'), json_extract(old_value, '$.layout'),
+                    json_extract(old_value, '$.spiral')
              FROM audit_logs WHERE action = 'document.revised' AND entity_type = 'document'
                AND entity_id = ?1 ORDER BY rowid DESC LIMIT 1",
             [document_id],
-            |row| Ok((row.get(0)?, row.get(1)?)),
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )
         .optional()?;
-    let Some((Some(old_customer), old_spiral)) = before else {
+    let Some((Some(old_customer), old_layout, old_spiral)) = before else {
         return Ok(Vec::new());
     };
-    let old_spiral = old_spiral.unwrap_or(spiral);
-    if old_customer == customer_id && old_spiral == spiral {
+    let old_layout = match (old_layout, old_spiral) {
+        (Some(old), _) => old,
+        (None, Some(true)) => "SPIRAL".to_owned(),
+        (None, Some(false)) => "STANDARD".to_owned(),
+        (None, None) => layout.to_owned(),
+    };
+    if old_customer == customer_id && old_layout == layout {
         return Ok(Vec::new());
     }
     let Some(folder) = find_customer_folder(customers_root, &old_customer)? else {
         return Ok(Vec::new());
     };
-    let dir = document_dir(&folder, document_type, old_spiral)?;
+    let dir = document_dir(&folder, document_type, &old_layout)?;
     let base = document_file_base(connection, document_id, document_type, display_number)?;
     let files = matching_files(&dir, &base, display_number)?;
     for file in &files {
@@ -300,11 +309,11 @@ pub fn document_files_numbered(
     let shares_folder = others.iter().any(|other| {
         other.document_type == document.document_type
             && other.customer_id == document.customer_id
-            && other.spiral == document.spiral
+            && other.layout == document.layout
     });
     if let (Some(customer_id), false) = (&document.customer_id, shares_folder) {
         if let Some(folder) = find_customer_folder(&paths.customers, customer_id)? {
-            let dir = document_dir(&folder, &document.document_type, document.spiral)?;
+            let dir = document_dir(&folder, &document.document_type, &document.layout)?;
             files.extend(matching_files(&dir, &base, &document.display_number)?);
         }
     }
@@ -401,7 +410,7 @@ pub fn remove_customer_files(
     let mut result = CustomerFiles::default();
     let mut owned = Vec::new();
     for document in &documents {
-        let dir = document_dir(&folder, &document.document_type, document.spiral)?;
+        let dir = document_dir(&folder, &document.document_type, &document.layout)?;
         let base = document_file_base(
             connection,
             &document.id,
@@ -412,7 +421,8 @@ pub fn remove_customer_files(
     }
     result.removed = remove_all(paths, &owned)?;
 
-    for base in [folder.join(SPIRAL_FOLDER), folder.clone()] {
+    let machines = MACHINE_FOLDERS.map(|name| folder.join(name));
+    for base in machines.iter().chain([&folder]) {
         for (_, sub) in TYPE_FOLDERS {
             let dir = base.join(sub);
             if is_real_dir(&dir) && fs::read_dir(&dir)?.next().is_none() {
@@ -420,9 +430,10 @@ pub fn remove_customer_files(
             }
         }
     }
-    let spiral = folder.join(SPIRAL_FOLDER);
-    if is_real_dir(&spiral) && fs::read_dir(&spiral)?.next().is_none() {
-        fs::remove_dir(&spiral)?;
+    for machine in &machines {
+        if is_real_dir(machine) && fs::read_dir(machine)?.next().is_none() {
+            fs::remove_dir(machine)?;
+        }
     }
     let mut leftovers = Vec::new();
     collect_files(&folder, &mut leftovers)?;
@@ -491,7 +502,7 @@ pub fn restore_customer_files(
         if shared {
             continue;
         }
-        let dir = document_dir(&folder, &document.document_type, document.spiral)?;
+        let dir = document_dir(&folder, &document.document_type, &document.layout)?;
         for stem in stems(&base) {
             let name = format!("{stem}.pdf");
             let source = paths.generated.join(&name);

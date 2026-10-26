@@ -4,9 +4,11 @@ import { ArrowDown, ArrowUp, Plus, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Panel } from "@/components/ui/Panel";
 import {
-  SPIRAL_MACHINE_NAME,
+  MACHINE_NAMES,
   basicOnlyAllowed,
   emptySpiralInput,
+  layoutOf,
+  type MachineKind,
   type DocumentDraftInput,
   type DocumentType,
   type DraftLineInput,
@@ -14,12 +16,12 @@ import {
 } from "../domain/model";
 import { Field, controlClass, textareaClass } from "./shared";
 
-/** The one priced line a new Spiral document starts with; the items panel edits its price, HSN and GST. */
-export function spiralMachineLine(): DraftLineInput {
+/** The one priced line a new Spiral or Slicer document starts with; the items panel edits its price, HSN and GST. */
+export function spiralMachineLine(machine: MachineKind = "SPIRAL"): DraftLineInput {
   return {
     productId: null,
     sourceLineId: null,
-    productName: SPIRAL_MACHINE_NAME,
+    productName: MACHINE_NAMES[machine],
     description: null,
     hsnSac: null,
     unit: null,
@@ -33,7 +35,7 @@ export function spiralMachineLine(): DraftLineInput {
 }
 
 /**
- * Document layout choice and, in the Spiral Machinery layout, its specification rows (Description |
+ * Document layout choice and, in the Spiral Machinery or Slicer layout, its specification rows (Description |
  * Type, no prices), Kind Attn., discussion date, note and the "show only basic cost" choice.
  * Prices, HSN/SAC and GST stay on the ordinary item line, so the calculation engine is unchanged.
  */
@@ -73,18 +75,33 @@ export function SpiralPanel({
       <Field id={`${id}-layout`} label={t("documents.spiral.layout")}>
         <select
           id={`${id}-layout`}
-          value={spiral ? "SPIRAL" : "STANDARD"}
+          value={layoutOf(spiral)}
           onChange={(event) => {
-            if (event.target.value === "SPIRAL") {
-              patch({ spiral: emptySpiralInput(), ...(input.lines.length === 0 ? { lines: [spiralMachineLine()] } : {}) });
-            } else {
+            const value = event.target.value;
+            if (value !== "SPIRAL" && value !== "SLICER") {
               patch({ spiral: null });
+              return;
             }
+            if (spiral) {
+              // Spiral <-> Slicer keeps everything typed; an untouched machine line takes the new name.
+              const [only] = input.lines;
+              const renamed =
+                input.lines.length === 1 && only && only.productId === null && only.productName === MACHINE_NAMES[layoutOf(spiral) === "SLICER" ? "SLICER" : "SPIRAL"]
+                  ? { lines: [{ ...only, productName: MACHINE_NAMES[value] }] }
+                  : {};
+              const next: SpiralInput = { ...spiral };
+              delete next.machine;
+              if (value === "SLICER") next.machine = value;
+              patch({ spiral: next, ...renamed });
+              return;
+            }
+            patch({ spiral: emptySpiralInput(value), ...(input.lines.length === 0 ? { lines: [spiralMachineLine(value)] } : {}) });
           }}
           className={`${controlClass(false)} max-w-xs`}
         >
           <option value="STANDARD">{t("documents.spiral.standard")}</option>
           <option value="SPIRAL">{t("documents.spiral.spiral")}</option>
+          <option value="SLICER">{t("documents.spiral.slicer")}</option>
         </select>
       </Field>
       {spiral && (

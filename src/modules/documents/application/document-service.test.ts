@@ -11,6 +11,7 @@ import { createProductService, emptyProductInput } from "@/modules/products";
 import { createMigratedDatabase } from "@/test/database";
 import { createDocumentRepository } from "../data/document-repository";
 import { emptySearch, type DocumentDraftInput, type DraftLineInput } from "../domain/model";
+import { versionToInput } from "../domain/text";
 import { DocumentValidationError } from "../domain/validation";
 import { createDocumentService } from "./document-service";
 import type { PdfRenderRequest, PdfRenderer } from "./pdf";
@@ -806,3 +807,80 @@ describe("Spiral Machinery layout", () => {
     await expect(s.documents.createDraft("QUOTATION", input)).rejects.toBeInstanceOf(DocumentValidationError);
   });
 });
+
+describe("Slicer layout (mirrors Spiral Machinery)", () => {
+  const slicer = {
+    rows: [{ description: "Slitting unit", type: "Servo drive" }],
+    note: "Blades in your scope.",
+    kindAttn: "Mr. Sir",
+    discussionDate: "2030-03-15",
+    basicOnly: true,
+    machine: "SLICER" as const,
+  };
+
+  it("stores the machine, prints Machine Details, files and filters apart from Spiral, and converts like Spiral", async () => {
+    const s = await setup();
+    const line = await cutterLine(s, { productName: "Slicer Machine", unitPrice: "12,00,000" });
+    const draft = await s.documents.createDraft("QUOTATION", await draftFor(s, s.interCustomerId, [line], { spiral: slicer }));
+    expect(draft.version.spiral).toEqual({ ...slicer });
+    const spiralDraft = await s.documents.createDraft(
+      "QUOTATION",
+      await draftFor(s, s.interCustomerId, [await cutterLine(s, { unitPrice: "12,00,000" })], { spiral: { ...slicer, machine: undefined } }),
+    );
+    // A Spiral document keeps its JSON exactly as before: no machine key.
+    expect(spiralDraft.version.spiral).not.toHaveProperty("machine");
+    expect(draft.version.totals).toEqual(spiralDraft.version.totals);
+
+    const finalized = await s.documents.finalize(draft.id);
+    expect(finalized.version.spiral?.machine).toBe("SLICER");
+    const en = await s.documents.pdfPayload(draft.id, "en");
+    expect(en.spiral).toMatchObject({
+      heading: "Machine Details",
+      basicCost: { label: "Total Basic cost of Slicer Machine" },
+      rows: [{ no: "1.", description: "Slitting unit", type: "Servo drive" }],
+      basicOnly: true,
+    });
+    const mr = await s.documents.pdfPayload(draft.id, "mr");
+    expect(mr.spiral?.heading).toBe("यंत्राचा तपशील");
+    expect(mr.spiral?.basicCost.label).toBe("स्लायसर मशीनची एकूण मूळ किंमत");
+    await s.documents.finalize(spiralDraft.id);
+    expect((await s.documents.pdfPayload(spiralDraft.id, "en")).spiral?.heading).toBe("Only Spiral Machinery Details");
+
+    const slicers = await s.documents.search({ ...emptySearch(), layout: "SLICER" });
+    expect(slicers.map((row) => [row.id, row.slicer, row.spiral])).toEqual([[draft.id, true, false]]);
+    expect((await s.documents.search({ ...emptySearch(), spiral: true })).map((row) => row.id)).toEqual([spiralDraft.id]);
+    expect((await s.documents.search({ ...emptySearch(), layout: "STANDARD" })).map((row) => row.id)).toEqual([]);
+    const duplicates = await s.documents.checkNumber({ type: "QUOTATION", documentId: null, documentDate: finalized.version.documentDate, number: String(finalized.sequenceNumber) });
+    expect(duplicates.duplicates.find((item) => item.id === draft.id)).toMatchObject({ slicer: true, spiral: false });
+
+    const source = finalized.version.lines[0];
+    if (!source) throw new Error("missing line");
+    const invoice = await s.documents.convert(finalized.id, [{ sourceLineId: source.id, quantityMilli: 1000 }]);
+    expect(invoice.version.spiral?.machine).toBe("SLICER");
+  });
+
+  it("records the layout when a revision switches between standard, Spiral and Slicer", async () => {
+    const s = await setup();
+    const base = await draftFor(s, s.interCustomerId, [await cutterLine(s)], { spiral: { ...slicer, machine: undefined } });
+    const issued = await s.documents.finalize((await s.documents.createDraft("QUOTATION", base)).id);
+    const layouts: [string, typeof slicer | null][] = [["SLICER", slicer], ["STANDARD", null], ["SPIRAL", { ...slicer, machine: undefined } as never]];
+    let previous = "SPIRAL";
+    for (const [layout, details] of layouts) {
+      const opened = await s.documents.startRevision(issued.id);
+      const input = versionToInput(opened.customerId, opened.revision ?? opened.version);
+      await s.documents.updateDraft(issued.id, { ...input, spiral: details });
+      const revised = await s.documents.finalize(issued.id);
+      expect(revised.version.spiral?.machine ?? (revised.version.spiral ? "SPIRAL" : "STANDARD")).toBe(layout);
+      const audits = await selectRows(
+        s.db,
+        z.object({ old_value: column.text(), new_value: column.text() }),
+        "SELECT old_value, new_value FROM audit_logs WHERE action = 'document.revised' AND entity_id = ? ORDER BY rowid DESC LIMIT 1",
+        [issued.id],
+      );
+      expect(JSON.parse(audits[0]?.old_value ?? "{}")).toMatchObject({ layout: previous });
+      expect(JSON.parse(audits[0]?.new_value ?? "{}")).toMatchObject({ layout });
+      previous = layout;
+    }
+  });
+});
+

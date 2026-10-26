@@ -14,7 +14,7 @@ const TYPE_FOLDERS: Readonly<Record<DocumentType, string>> = {
 };
 
 function folderOf(item: DuplicateNumber): string {
-  return [item.customerName ?? "—", ...(item.spiral ? ["Spiral Machinery"] : []), TYPE_FOLDERS[item.type]].join(" / ");
+  return [item.customerName ?? "—", ...(item.spiral ? ["Spiral Machinery"] : item.slicer ? ["Slicer Machinery"] : []), TYPE_FOLDERS[item.type]].join(" / ");
 }
 
 /**
