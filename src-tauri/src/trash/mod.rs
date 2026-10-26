@@ -133,7 +133,11 @@ fn everything_in_trash(connection: &Connection) -> HostResult<Vec<Target>> {
             id: id?,
         });
     }
-    let mut customers = connection.prepare("SELECT customer_id FROM customer_trash")?;
+    let mut customers = connection.prepare(
+        "SELECT t.customer_id FROM customer_trash t
+         WHERE NOT EXISTS (SELECT 1 FROM trash_purged p
+                           WHERE p.entity_type = 'customer' AND p.entity_id = t.customer_id)",
+    )?;
     for id in customers.query_map([], |row| row.get::<_, String>(0))? {
         targets.push(Target {
             kind: Kind::Customer,
@@ -163,6 +167,16 @@ fn issued_number(
             .flatten()),
         other => Ok(other),
     }
+}
+
+/// Documents that name the customer, as the buyer or as a revision's customer.
+const REFERS_TO_CUSTOMER: &str = "(d.customer_id = ?1 OR EXISTS (SELECT 1 FROM document_versions v
+     WHERE v.document_id = d.id AND v.revision_customer_id = ?1))";
+
+/// Any document at all, tombstones included, still holds a foreign key to the customer.
+fn still_referenced(connection: &Connection, id: &str) -> HostResult<bool> {
+    let sql = format!("SELECT EXISTS (SELECT 1 FROM documents d WHERE {REFERS_TO_CUSTOMER})");
+    Ok(connection.query_row(&sql, [id], |row| row.get::<_, bool>(0))?)
 }
 
 struct Planned {
@@ -218,7 +232,9 @@ fn plan(connection: &Connection, paths: &AppPaths, target: &Target) -> HostResul
             let name: Option<String> = connection
                 .query_row(
                     "SELECT c.name FROM customers c
-                     JOIN customer_trash t ON t.customer_id = c.id WHERE c.id = ?1",
+                     JOIN customer_trash t ON t.customer_id = c.id WHERE c.id = ?1
+                     AND NOT EXISTS (SELECT 1 FROM trash_purged p
+                                     WHERE p.entity_type = 'customer' AND p.entity_id = c.id)",
                     [&target.id],
                     |row| row.get(0),
                 )
@@ -226,10 +242,13 @@ fn plan(connection: &Connection, paths: &AppPaths, target: &Target) -> HostResul
             if let Some(name) = name {
                 report.name = name.clone();
                 report.customer = Some(name);
-                let mut statement = connection.prepare(
-                    "SELECT COALESCE(display_number, document_type || ' (draft)') FROM documents
-                     WHERE customer_id = ?1 ORDER BY display_number, id",
-                )?;
+                let mut statement = connection.prepare(&format!(
+                    "SELECT COALESCE(d.display_number, d.document_type || ' (draft)')
+                     FROM documents d WHERE {REFERS_TO_CUSTOMER}
+                     AND NOT EXISTS (SELECT 1 FROM trash_purged p
+                                     WHERE p.entity_type = 'document' AND p.entity_id = d.id)
+                     ORDER BY d.display_number, d.id"
+                ))?;
                 for number in statement.query_map([&target.id], |row| row.get::<_, String>(0))? {
                     report.referenced_by.push(number?);
                 }
@@ -406,7 +425,15 @@ pub fn purge(
                  VALUES (?1, ?2, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), ?3)",
                 params![report.kind.as_str(), report.id, user],
             )?;
-            if report.kind == Kind::Customer {
+            if report.kind == Kind::Customer && still_referenced(&transaction, &report.id)? {
+                // Only documents already deleted permanently refer to it. Those stay (issued
+                // records are immutable), so the customer row stays too, as a tombstone: hidden
+                // for good, and its GSTIN/PAN freed so the customer can be added again.
+                transaction.execute(
+                    "UPDATE customers SET gstin = NULL, pan = NULL WHERE id = ?1",
+                    [&report.id],
+                )?;
+            } else if report.kind == Kind::Customer {
                 let changed =
                     transaction.execute("DELETE FROM customers WHERE id = ?1", [&report.id])?;
                 if changed != 1 {

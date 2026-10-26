@@ -210,8 +210,67 @@ fn in_use_customers_are_kept_with_what_refers_to_them_and_live_records_are_untou
             []
         )
         .is_err());
+    // Once its only document is deleted permanently, the customer can be deleted too. The
+    // row stays as a tombstone because the immutable document still points at it.
+    fx.connection
+        .execute(
+            &format!("UPDATE customers SET gstin = '27AAAAA0000A1Z5' WHERE id = '{USED}'"),
+            [],
+        )
+        .unwrap();
     let again = purge(&fx.connection, &fx.paths, None, &request(None, false)).unwrap();
-    assert!(again.items.iter().all(|i| i.outcome != Outcome::Purged));
+    let used = again.items.iter().find(|i| i.id == USED).unwrap();
+    assert_eq!(used.outcome, Outcome::Purged);
+    assert!(used.referenced_by.is_empty());
+    assert_eq!(
+        count(
+            &fx.connection,
+            &format!("SELECT count(*) FROM customers WHERE id = '{USED}' AND gstin IS NULL")
+        ),
+        1
+    );
+    let third = purge(&fx.connection, &fx.paths, None, &request(None, false)).unwrap();
+    assert!(third.items.is_empty());
+    let named = purge(
+        &fx.connection,
+        &fx.paths,
+        None,
+        &request(Some(vec![target(Kind::Customer, USED)]), false),
+    )
+    .unwrap();
+    assert_eq!(named.items[0].outcome, Outcome::NotInTrash);
+}
+
+#[test]
+fn a_revision_customer_reference_blocks_and_is_named() {
+    let fx = fixture();
+    fx.connection
+        .execute_batch(&format!(
+            "INSERT INTO documents (id, document_type, customer_id)
+               VALUES ('01ARZ3NDEKTSV4RRFFQ69G5DC0', 'QUOTATION', '{LIVE_CUSTOMER}');
+             INSERT INTO document_versions (id, document_id, version_no, document_date,
+               revision_customer_id)
+               VALUES ('01ARZ3NDEKTSV4RRFFQ69G5DCV', '01ARZ3NDEKTSV4RRFFQ69G5DC0', 1,
+               '2030-04-01', '{UNUSED}');"
+        ))
+        .unwrap();
+    let refs: i64 = count(
+        &fx.connection,
+        &format!("SELECT count(*) FROM document_versions WHERE revision_customer_id = '{UNUSED}'"),
+    );
+    let report = purge(
+        &fx.connection,
+        &fx.paths,
+        None,
+        &request(Some(vec![target(Kind::Customer, UNUSED)]), true),
+    )
+    .unwrap();
+    assert_eq!(refs, 1);
+    assert_eq!(report.items[0].outcome, Outcome::InUse);
+    assert_eq!(
+        report.items[0].referenced_by,
+        vec!["QUOTATION (draft)".to_owned()]
+    );
 }
 
 #[test]
@@ -307,19 +366,13 @@ fn every_purge_is_audited_with_ids_counts_and_the_user() {
 #[test]
 fn emptying_an_empty_trash_changes_nothing() {
     let fx = fixture();
+    // First run: the document goes; the customer it named waits for the next run.
+    purge(&fx.connection, &fx.paths, None, &request(None, false)).unwrap();
     purge(&fx.connection, &fx.paths, None, &request(None, false)).unwrap();
     let audits = audit_count(&fx.connection);
-    let report = purge(&fx.connection, &fx.paths, None, &request(None, false)).unwrap();
-    // Only the in-use customer is still in Trash, and it stays.
-    assert!(report.items.iter().all(|i| i.outcome == Outcome::InUse));
-    assert_eq!(audit_count(&fx.connection), audits);
-    fx.connection
-        .execute_batch(&format!(
-            "DELETE FROM customer_trash WHERE customer_id = '{USED}'"
-        ))
-        .unwrap();
     let empty = purge(&fx.connection, &fx.paths, None, &request(None, false)).unwrap();
     assert!(empty.items.is_empty());
+    assert_eq!(audit_count(&fx.connection), audits);
     assert_eq!(audit_count(&fx.connection), audits);
 }
 

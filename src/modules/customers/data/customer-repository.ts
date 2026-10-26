@@ -403,7 +403,13 @@ export function createCustomerRepository(db: SqlExecutor): CustomerRepository {
     },
 
     async dependencies(id) {
-      const documents = await selectOptional(db, countRow, "SELECT count(*) AS n FROM documents WHERE customer_id = ?", [id]);
+      // Documents already deleted permanently (tombstones) no longer block; see docs/trash.md.
+      const documents = await selectOptional(
+        db,
+        countRow,
+        "SELECT count(*) AS n FROM documents d WHERE (d.customer_id = ? OR EXISTS (SELECT 1 FROM document_versions v WHERE v.document_id = d.id AND v.revision_customer_id = ?)) AND NOT EXISTS (SELECT 1 FROM trash_purged p WHERE p.entity_type = 'document' AND p.entity_id = d.id)",
+        [id, id],
+      );
       const evidence = await selectOptional(
         db,
         countRow,
@@ -418,10 +424,23 @@ export function createCustomerRepository(db: SqlExecutor): CustomerRepository {
     },
 
     async restore(id) {
-      await db.execute("DELETE FROM customer_trash WHERE customer_id = ?", [id]);
+      await db.execute(
+        "DELETE FROM customer_trash WHERE customer_id = ? AND NOT EXISTS (SELECT 1 FROM trash_purged p WHERE p.entity_type = 'customer' AND p.entity_id = customer_id)",
+        [id],
+      );
     },
 
     async delete(id) {
+      const kept = await selectOptional(db, countRow, "SELECT count(*) AS n FROM documents d WHERE (d.customer_id = ? OR EXISTS (SELECT 1 FROM document_versions v WHERE v.document_id = d.id AND v.revision_customer_id = ?))", [id, id]);
+      if ((kept?.n ?? 0) > 0) {
+        // Only tombstoned documents point here; they are immutable, so the row stays hidden for good.
+        await db.execute(
+          "INSERT OR IGNORE INTO trash_purged (entity_type, entity_id, purged_at, user_id) VALUES ('customer', ?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), NULL)",
+          [id],
+        );
+        await db.execute("UPDATE customers SET gstin = NULL, pan = NULL WHERE id = ?", [id]);
+        return;
+      }
       const result = await db.execute("DELETE FROM customers WHERE id = ?", [id]);
       if (result.changes !== 1) throw badRow(`customers ${id} was not deleted.`);
     },
@@ -431,6 +450,7 @@ export function createCustomerRepository(db: SqlExecutor): CustomerRepository {
         db,
         trashRow,
         `SELECT c.id, c.name, c.gstin, t.trashed_at FROM customer_trash t JOIN customers c ON c.id = t.customer_id
+         WHERE NOT EXISTS (SELECT 1 FROM trash_purged p WHERE p.entity_type = 'customer' AND p.entity_id = c.id)
          ORDER BY t.trashed_at DESC, c.id`,
       );
       return rows.map((row) => ({ id: row.id, name: row.name, gstin: row.gstin, trashedAt: row.trashed_at }));

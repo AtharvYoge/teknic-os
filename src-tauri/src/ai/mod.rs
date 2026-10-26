@@ -304,17 +304,10 @@ pub fn complete(
     {
         return Err(HostError::invalid_argument("too large"));
     }
-    let payload = serde_json::json!({
-        "model": request.model,
-        "messages": message_payload(&request.system, &request.messages),
-        "tools": request.tools.iter().map(|tool| serde_json::json!({
-            "type": "function",
-            "function": { "name": tool.name, "description": tool.description, "parameters": tool.parameters }
-        })).collect::<Vec<_>>(),
-    });
+    let payload = request_body(request);
     let agent = ureq::AgentBuilder::new()
         .timeout_connect(Duration::from_secs(30))
-        .timeout_read(Duration::from_secs(30))
+        .timeout_read(Duration::from_secs(90))
         .build();
     match agent
         .post(&completions_url(&request.base_url))
@@ -330,6 +323,34 @@ pub fn complete(
         }
         Err(error) => Err(provider_failure(&error, &secret)),
     }
+}
+
+/// The chat completions body. `tools` is left out when empty: OpenAI and Gemini's
+/// OpenAI-compatible endpoint both reject `"tools": []` with HTTP 400, which made the
+/// settings "Test connection" (sent with no tools) fail for every provider.
+fn request_body(request: &CompletionRequest) -> Value {
+    let mut payload = serde_json::json!({
+        "model": request.model,
+        "messages": message_payload(&request.system, &request.messages),
+    });
+    if !request.tools.is_empty() {
+        payload["tools"] = request
+            .tools
+            .iter()
+            .map(|tool| {
+                serde_json::json!({
+                    "type": "function",
+                    "function": {
+                        "name": tool.name,
+                        "description": tool.description,
+                        "parameters": tool.parameters,
+                    }
+                })
+            })
+            .collect::<Vec<_>>()
+            .into();
+    }
+    payload
 }
 
 fn message_payload(system: &str, messages: &[ChatMessage]) -> Vec<Value> {
@@ -413,6 +434,31 @@ mod tests {
         };
         let error = complete(&store, &request).expect_err("missing key");
         assert_eq!(error, HostError::unavailable("not_configured"));
+    }
+
+    #[test]
+    fn an_empty_tool_list_is_left_out_of_the_request_body() {
+        let mut request = CompletionRequest {
+            base_url: "https://generativelanguage.googleapis.com/v1beta/openai".into(),
+            model: "gemini-2.5-flash".into(),
+            system: "Reply with OK.".into(),
+            messages: Vec::new(),
+            tools: Vec::new(),
+        };
+        let body = request_body(&request);
+        assert!(body.get("tools").is_none());
+        assert_eq!(body["messages"][0]["role"], "system");
+        request.tools.push(ToolSpec {
+            name: "search".into(),
+            description: "Find".into(),
+            parameters: serde_json::json!({ "type": "object" }),
+        });
+        let body = request_body(&request);
+        assert_eq!(body["tools"][0]["function"]["name"], "search");
+        assert_eq!(
+            completions_url(&request.base_url),
+            "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
+        );
     }
 
     #[test]

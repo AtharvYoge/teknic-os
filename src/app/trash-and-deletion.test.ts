@@ -128,6 +128,28 @@ describe("customer deletion and Trash", () => {
     expect(await auditActions(db)).toEqual(expect.arrayContaining(["customer.trashed", "customer.restored"]));
   });
 
+  it("deletes a customer once its only documents were deleted permanently from Trash", async () => {
+    const { db, services, customer, draftFor } = await seed();
+    const draft = await services.documents.finalize(
+      (await services.documents.createDraft("QUOTATION", await draftFor(customer.id))).id,
+    );
+    await services.documents.moveToTrash(draft.id);
+    await services.customers.moveToTrash(customer.id);
+    expect(await services.customers.dependencies(customer.id)).toEqual({ documents: 1, evidence: 0 });
+    await db.execute(
+      "INSERT INTO trash_purged (entity_type, entity_id, purged_at) VALUES ('document', ?, '2030-01-02T00:00:00Z')",
+      [draft.id],
+    );
+    expect(await services.customers.dependencies(customer.id)).toEqual({ documents: 0, evidence: 0 });
+
+    await services.customers.deletePermanently(customer.id);
+
+    expect(await services.customers.trash()).toEqual([]);
+    expect(await count(db, "SELECT count(*) AS n FROM customers WHERE id = ? AND gstin IS NULL", [customer.id])).toBe(1);
+    expect(await count(db, "SELECT count(*) AS n FROM documents WHERE id = ?", [draft.id])).toBe(1);
+    expect(await auditActions(db)).toContain("customer.deleted");
+  });
+
   it("keeps the customer when the deletion audit fails", async () => {
     const { db, customer } = await seed();
     const failing = createCustomerService(db, undefined, (tx, record) =>
