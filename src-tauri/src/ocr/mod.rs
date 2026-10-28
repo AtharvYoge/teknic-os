@@ -1,16 +1,21 @@
-//! Local OCR. The Windows build calls the operating system's OCR. Every other build reports
-//! that the engine is unavailable. Document text is never logged and never executed.
+//! Local OCR. Windows builds call Windows.Media.Ocr and macOS builds call Apple's Vision
+//! framework; both ship with the operating system. Other builds report that the engine is
+//! unavailable. Document text is never logged and never executed.
 
 use serde::{Deserialize, Serialize};
 
 pub mod isolated;
+#[cfg(target_os = "macos")]
+mod macos;
 pub mod pdf_text;
 
 use crate::error::{HostError, HostResult};
 
 #[cfg(windows)]
 pub const ENGINE_WINDOWS: &str = "windows-media-ocr";
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+pub const ENGINE_MACOS: &str = "macos-vision";
+#[cfg(not(any(windows, target_os = "macos")))]
 pub const ENGINE_NONE: &str = "none";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -41,7 +46,17 @@ pub fn probe() -> OcrStatus {
             available,
         }
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    {
+        let available = std::thread::spawn(macos::engine_available)
+            .join()
+            .unwrap_or(false);
+        OcrStatus {
+            engine: ENGINE_MACOS,
+            available,
+        }
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
     OcrStatus {
         engine: ENGINE_NONE,
         available: false,
@@ -63,7 +78,18 @@ pub fn recognize_bytes(bytes: &[u8]) -> HostResult<Vec<OcrPageDto>> {
             Err(_) => Err(HostError::unavailable("ocr_unavailable")),
         }
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    {
+        if !macos::supported_input(bytes) {
+            return Err(HostError::invalid_argument("ocr_failed"));
+        }
+        let owned = bytes.to_vec();
+        match std::thread::spawn(move || macos::recognize_owned(&owned)).join() {
+            Ok(result) => result,
+            Err(_) => Err(HostError::unavailable("ocr_unavailable")),
+        }
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         let _ = bytes;
         Err(HostError::unavailable("ocr_unavailable"))
@@ -273,11 +299,13 @@ mod tests {
     fn probe_returns_a_status_without_panicking() {
         let status = probe();
         assert!(!status.engine.is_empty());
-        #[cfg(not(windows))]
+        #[cfg(not(any(windows, target_os = "macos")))]
         {
             assert_eq!(status.engine, ENGINE_NONE);
             assert!(!status.available);
         }
+        #[cfg(target_os = "macos")]
+        assert_eq!(status.engine, ENGINE_MACOS);
         #[cfg(windows)]
         assert_eq!(status.engine, ENGINE_WINDOWS);
     }
@@ -285,12 +313,14 @@ mod tests {
     #[test]
     fn recognize_does_not_panic_on_empty_input() {
         let result = recognize_bytes(b"");
-        #[cfg(not(windows))]
+        #[cfg(not(any(windows, target_os = "macos")))]
         {
             assert!(
                 matches!(result, Err(HostError::Unavailable { message }) if message == "ocr_unavailable")
             );
         }
+        #[cfg(target_os = "macos")]
+        assert!(result.is_err());
         #[cfg(windows)]
         {
             let _ = result;

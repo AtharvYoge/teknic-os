@@ -32,3 +32,19 @@ SOFTWARE.
 ```
 
 It is built with default features off. Its dependency tree (checked with `cargo metadata`) is licensed under MIT, Apache-2.0, Zlib, BSD-3-Clause or Unicode-3.0. Where a crate offers a choice (for example `r-efi`: MIT, Apache-2.0 or LGPL), TEKNIC OS uses it under MIT or Apache-2.0. All of these allow commercial use.
+
+## objc2 family (macOS only: Vision OCR)
+
+Linked only into the macOS build, to call Apple's built-in Vision text recognition and
+CoreGraphics PDF rendering. No model or data is downloaded; everything runs on the Mac.
+
+| Crate | Version | Licence (from its `Cargo.toml`) |
+|---|---|---|
+| objc2 | 0.6 | MIT |
+| objc2-foundation | 0.3.2 | MIT |
+| objc2-core-foundation | 0.3.2 | Zlib OR Apache-2.0 OR MIT (used under MIT) |
+| objc2-core-graphics | 0.3.2 | Zlib OR Apache-2.0 OR MIT (used under MIT) |
+| objc2-vision | 0.3.2 | Zlib OR Apache-2.0 OR MIT (used under MIT) |
+
+- Source: https://github.com/madsmtm/objc2
+- The Vision and CoreGraphics frameworks themselves are part of macOS and are not redistributed.

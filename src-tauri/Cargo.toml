@@ -58,6 +58,25 @@ windows = { version = "0.62", features = [
   "Win32_System_Com",
 ] }
 
+[target.'cfg(target_os = "macos")'.dependencies]
+# Vision (OCR), Core Graphics (drawing scanned PDF pages) and Foundation ship with macOS.
+# The objc2 crates are bindings only. Licence: Zlib OR Apache-2.0 OR MIT (docs/THIRD_PARTY.md).
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = [
+  "std", "NSArray", "NSData", "NSDictionary", "NSError", "NSString", "NSObject",
+] }
+objc2-core-foundation = { version = "0.3", default-features = false, features = [
+  "std", "CFData", "CFCGTypes",
+] }
+objc2-core-graphics = { version = "0.3", default-features = false, features = [
+  "std", "objc2", "CGBitmapContext", "CGColorSpace", "CGContext", "CGDataProvider", "CGImage",
+  "CGPDFDocument", "CGPDFPage",
+] }
+objc2-vision = { version = "0.3", default-features = false, features = [
+  "std", "objc2-core-foundation", "objc2-core-graphics", "VNRequestHandler",
+  "VNRecognizeTextRequest", "VNRequest", "VNObservation", "VNTypes",
+] }
+
 [dev-dependencies]
 tempfile = "3.27.0"
 # Scan tests: decode the printed QR code from the rasterized page.

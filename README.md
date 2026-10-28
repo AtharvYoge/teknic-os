@@ -24,7 +24,7 @@ Runs on an ordinary Windows PC, offline-first.
 |---|---|
 | `pnpm install` | Install frontend dependencies |
 | `pnpm app:dev` | Run the desktop app with hot reload |
-| `pnpm app:build` | Build the Windows installer (run on Windows) → `src-tauri/target/release/bundle/nsis/`. On macOS use `pnpm tauri build --bundles app` to verify a release build. |
+| `pnpm app:build` | Build the Windows installer (run on Windows) → `src-tauri/target/release/bundle/nsis/`. On macOS `pnpm tauri build` produces `TEKNIC OS.app` and an unsigned `.dmg` in `src-tauri/target/release/bundle/dmg/` (CI uploads it as `TEKNIC-OS-macOS-dmg`). |
 | `pnpm test` | TypeScript tests (Vitest; database tests use real SQLite via `node:sqlite`) |
 | `pnpm test:rust` | Rust host tests |
 | `pnpm lint:rust` / `pnpm fmt:rust` | Clippy (warnings are errors) / rustfmt check |
@@ -54,7 +54,7 @@ application" screen because there is no database outside the desktop host.
 
 Company data is shared by every Windows user of the PC (see ARCHITECTURE.md §7).
 
-- Default data root: `%ProgramData%\TEKNIC OS\` on Windows (`/Users/Shared/TEKNIC OS/` on macOS for development).
+- Default data root: `%ProgramData%\TEKNIC OS\` on Windows (`~/Library/Application Support/com.teknic.os/` on macOS; older data in `/Users/Shared/TEKNIC OS/` is adopted automatically).
   Folders: `data/` (SQLite), `documents/`, `originals/`, `generated/`, `backups/` (incl. `backups/pre-migration/`).
 - The per-machine installer creates that folder and gives the local Users group modify rights.
 - Logs are per Windows user: `%LOCALAPPDATA%\com.teknic.os\logs\`.
@@ -127,6 +127,7 @@ Every dependency must earn its place.
 | `ureq` | One blocking HTTPS call from the Rust host to the configured AI provider. The API key stays in this process |
 | `keyring` | OS credential store for the AI provider key (`com.teknic.os` / `ai-provider`). The webview never receives it |
 | `windows` 0.62 (Windows target only) | Local OCR through `Windows.Media.Ocr` and `Windows.Data.Pdf`. Offline, no Python, no cloud. Not linked on macOS |
+| `objc2-vision` 0.3 and objc2 family (macOS target only) | Local OCR through Apple Vision and CoreGraphics PDF rendering, in the same isolated OCR worker. See `docs/THIRD_PARTY.md` |
 | dev: `tempfile` | Isolated folders in Rust tests |
 
 Tauri npm packages and Rust crates must share the same major.minor version (`tauri` 2.11 ↔ `@tauri-apps/api`

@@ -27,7 +27,9 @@ const DATABASE_FILE: &str = "teknic.db";
 /// The machine-wide folder that holds `bootstrap.json` and, unless relocated, the company data.
 ///
 /// Windows: `%ProgramData%\TEKNIC OS` (the installer grants the local Users group modify rights).
-/// macOS (development): `/Users/Shared/TEKNIC OS`. Other platforms: the per-user fallback.
+/// macOS: the app data folder (`~/Library/Application Support/com.teknic.os`); data left in the
+/// old development folder `/Users/Shared/TEKNIC OS` is moved there once (see
+/// [`adopt_legacy_root`]). Other platforms: the per-user fallback.
 pub fn machine_root(per_user_fallback: PathBuf) -> PathBuf {
     #[cfg(windows)]
     {
@@ -39,13 +41,72 @@ pub fn machine_root(per_user_fallback: PathBuf) -> PathBuf {
     }
     #[cfg(target_os = "macos")]
     {
-        let _ = per_user_fallback;
-        PathBuf::from("/Users/Shared").join(COMPANY_FOLDER)
+        let legacy = PathBuf::from("/Users/Shared").join(COMPANY_FOLDER);
+        adopt_legacy_root(&legacy, &per_user_fallback)
     }
     #[cfg(not(any(windows, target_os = "macos")))]
     {
         per_user_fallback
     }
+}
+
+fn holds_company_data(root: &Path) -> bool {
+    root.join("data").join(DATABASE_FILE).exists() || root.join(BOOTSTRAP_FILE).exists()
+}
+
+/// Moves company data from `legacy` into `target` when `legacy` holds data and `target` does
+/// not, and returns the root to use. Nothing is ever deleted or overwritten: if the move cannot
+/// be completed, entries already moved are put back and `legacy` stays the root.
+pub fn adopt_legacy_root(legacy: &Path, target: &Path) -> PathBuf {
+    if !holds_company_data(legacy) || holds_company_data(target) {
+        return target.to_path_buf();
+    }
+    let target_is_empty = fs::read_dir(target)
+        .map(|mut d| d.next().is_none())
+        .unwrap_or(true);
+    if target_is_empty {
+        if let Some(parent) = target.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        let _ = fs::remove_dir(target);
+        if fs::rename(legacy, target).is_ok() {
+            return target.to_path_buf();
+        }
+    }
+    if move_entries(legacy, target).is_ok() {
+        target.to_path_buf()
+    } else {
+        legacy.to_path_buf()
+    }
+}
+
+fn move_entries(from: &Path, to: &Path) -> std::io::Result<()> {
+    fs::create_dir_all(to)?;
+    let mut moved: Vec<(PathBuf, PathBuf)> = Vec::new();
+    let result = (|| {
+        for entry in fs::read_dir(from)? {
+            let source = entry?.path();
+            let Some(name) = source.file_name() else {
+                continue;
+            };
+            let dest = to.join(name);
+            if dest.exists() {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::AlreadyExists,
+                    "exists",
+                ));
+            }
+            fs::rename(&source, &dest)?;
+            moved.push((source, dest));
+        }
+        Ok(())
+    })();
+    if result.is_err() {
+        for (source, dest) in moved.into_iter().rev() {
+            let _ = fs::rename(dest, source);
+        }
+    }
+    result
 }
 
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
@@ -175,10 +236,73 @@ mod tests {
             assert_eq!(root, program_data.join("TEKNIC OS"));
         }
         #[cfg(target_os = "macos")]
-        assert_eq!(root, PathBuf::from("/Users/Shared/TEKNIC OS"));
+        assert!(root == per_user || root == Path::new("/Users/Shared/TEKNIC OS"));
         #[cfg(not(any(windows, target_os = "macos")))]
         assert_eq!(root, per_user);
         let _ = per_user;
+    }
+
+    #[test]
+    fn legacy_data_moves_into_an_empty_target() {
+        let t = tempfile::tempdir().unwrap();
+        let legacy = t.path().join("legacy");
+        let target = t.path().join("app").join("com.example.fake");
+        fs::create_dir_all(legacy.join("data")).unwrap();
+        fs::write(legacy.join("data").join(DATABASE_FILE), b"fake").unwrap();
+        fs::create_dir_all(&target).unwrap();
+        assert_eq!(adopt_legacy_root(&legacy, &target), target);
+        assert_eq!(
+            fs::read(target.join("data").join(DATABASE_FILE)).unwrap(),
+            b"fake"
+        );
+        assert!(!legacy.join("data").exists());
+    }
+
+    #[test]
+    fn legacy_data_moves_entry_by_entry_into_a_non_empty_target() {
+        let t = tempfile::tempdir().unwrap();
+        let legacy = t.path().join("legacy");
+        let target = t.path().join("target");
+        fs::create_dir_all(legacy.join("data")).unwrap();
+        fs::write(legacy.join("data").join(DATABASE_FILE), b"fake").unwrap();
+        fs::create_dir_all(legacy.join("generated")).unwrap();
+        fs::create_dir_all(target.join("logs")).unwrap();
+        assert_eq!(adopt_legacy_root(&legacy, &target), target);
+        assert!(target.join("data").join(DATABASE_FILE).exists());
+        assert!(target.join("generated").exists() && target.join("logs").exists());
+    }
+
+    #[test]
+    fn a_clash_rolls_back_and_keeps_the_legacy_root() {
+        let t = tempfile::tempdir().unwrap();
+        let legacy = t.path().join("legacy");
+        let target = t.path().join("target");
+        fs::create_dir_all(legacy.join("a")).unwrap();
+        fs::write(legacy.join(BOOTSTRAP_FILE), b"{}").unwrap();
+        fs::create_dir_all(legacy.join("z")).unwrap();
+        fs::create_dir_all(target.join("z")).unwrap();
+        assert_eq!(adopt_legacy_root(&legacy, &target), legacy);
+        assert!(legacy.join(BOOTSTRAP_FILE).exists() && legacy.join("a").exists());
+        assert!(!target.join("a").exists() && !target.join(BOOTSTRAP_FILE).exists());
+    }
+
+    #[test]
+    fn existing_target_data_is_never_replaced() {
+        let t = tempfile::tempdir().unwrap();
+        let legacy = t.path().join("legacy");
+        let target = t.path().join("target");
+        fs::create_dir_all(legacy.join("data")).unwrap();
+        fs::write(legacy.join("data").join(DATABASE_FILE), b"old").unwrap();
+        fs::create_dir_all(target.join("data")).unwrap();
+        fs::write(target.join("data").join(DATABASE_FILE), b"new").unwrap();
+        assert_eq!(adopt_legacy_root(&legacy, &target), target);
+        assert_eq!(
+            fs::read(target.join("data").join(DATABASE_FILE)).unwrap(),
+            b"new"
+        );
+        assert!(legacy.join("data").join(DATABASE_FILE).exists());
+        let missing = t.path().join("missing");
+        assert_eq!(adopt_legacy_root(&missing, &target), target);
     }
 
     #[test]

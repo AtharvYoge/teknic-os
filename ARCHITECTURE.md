@@ -260,7 +260,7 @@ Company data belongs to the company, not to a Windows user: every user of the PC
 | Data root (default) | `%ProgramData%\TEKNIC OS\` (`C:\ProgramData\TEKNIC OS\`) | all users |
 | Bootstrap file | `%ProgramData%\TEKNIC OS\bootstrap.json` `{ "dataRoot": "D:\\TEKNIC OS" }` | all users |
 | Logs | `%LOCALAPPDATA%\com.teknic.os\logs\` | per user |
-| macOS development | `/Users/Shared/TEKNIC OS/` | — |
+| macOS | `~/Library/Application Support/com.teknic.os/` (data in the old `/Users/Shared/TEKNIC OS/` is moved here once, only when the new folder holds no data; on failure the old folder stays in use) | — |
 
 Resolution order: env `TEKNIC_OS_DATA_ROOT` → `bootstrap.json` in the machine root → default. The path is **not
 irreversible**: the owner moves it from Settings → *Move company data* (`storage_move`,

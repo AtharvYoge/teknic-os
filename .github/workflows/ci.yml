@@ -293,3 +293,92 @@ jobs:
           | Code signing | Unsigned (development build: Windows SmartScreen will warn) |
           "@
           Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value $summary
+
+  macos:
+    # Apple Silicon .dmg. Runs the Rust tests on macOS too (Vision OCR, data folder adoption).
+    # Unsigned unless the optional Apple secrets below are configured in the repository; with
+    # them, Tauri signs with the Developer ID certificate and notarizes the app.
+    name: macOS — test and build dmg
+    runs-on: macos-latest
+    timeout-minutes: 60
+    env:
+      CARGO_TERM_COLOR: always
+      MAC_ARTIFACT_NAME: TEKNIC-OS-macOS-dmg
+    steps:
+      - name: Check out
+        uses: actions/checkout@v7
+
+      - name: Set up pnpm (version from package.json "packageManager")
+        uses: pnpm/action-setup@v6
+
+      - name: Set up Node.js (version from package.json "engines.node")
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: package.json
+          cache: pnpm
+
+      - name: Set up Rust (stable)
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+
+      - name: Install dependencies (frozen lockfile)
+        run: pnpm install --frozen-lockfile
+
+      - name: Rust tests on macOS
+        run: cargo test --manifest-path src-tauri/Cargo.toml --locked
+
+      - name: Enable optional signing and notarization
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          if [ -n "$APPLE_CERTIFICATE" ] && [ -n "$APPLE_SIGNING_IDENTITY" ]; then
+            for name in APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY \
+                        APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID; do
+              value="${!name}"
+              if [ -n "$value" ]; then
+                echo "::add-mask::$value"
+                delim="EOF_$(uuidgen)"
+                printf '%s<<%s\n%s\n%s\n' "$name" "$delim" "$value" "$delim" >> "$GITHUB_ENV"
+              fi
+            done
+            echo "Signing: Developer ID"
+          else
+            echo "Signing: none (unsigned development dmg)"
+          fi
+
+      - name: Build dmg
+        run: |
+          rm -rf src-tauri/target/release/bundle
+          pnpm tauri build --bundles dmg
+
+      - name: Locate dmg
+        id: dmg
+        run: |
+          shopt -s nullglob
+          files=(src-tauri/target/release/bundle/dmg/*.dmg)
+          if [ "${#files[@]}" -ne 1 ]; then echo "Expected one dmg, found ${#files[@]}"; exit 1; fi
+          file="${files[0]}"
+          plist="src-tauri/target/release/bundle/macos/TEKNIC OS.app/Contents/Info.plist"
+          /usr/libexec/PlistBuddy -c 'Print :NSLocalNetworkUsageDescription' "$plist"
+          /usr/libexec/PlistBuddy -c 'Print :NSBonjourServices:0' "$plist" | grep -qx '_teknicos._tcp'
+          hdiutil verify "$file"
+          echo "path=$file" >> "$GITHUB_OUTPUT"
+          echo "$(basename "$file")  $(du -h "$file" | cut -f1)  sha256=$(shasum -a 256 "$file" | cut -d' ' -f1)"
+
+      - name: Upload dmg artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ env.MAC_ARTIFACT_NAME }}
+          path: ${{ steps.dmg.outputs.path }}
+          if-no-files-found: error
+          retention-days: 30
+          compression-level: 0
