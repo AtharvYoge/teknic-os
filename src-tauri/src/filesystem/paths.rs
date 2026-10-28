@@ -50,10 +50,12 @@ pub fn machine_root(per_user_fallback: PathBuf) -> PathBuf {
     }
 }
 
+#[cfg(any(target_os = "macos", test))]
 fn holds_company_data(root: &Path) -> bool {
     root.join("data").join(DATABASE_FILE).exists() || root.join(BOOTSTRAP_FILE).exists()
 }
 
+#[cfg(any(target_os = "macos", test))]
 /// Moves company data from `legacy` into `target` when `legacy` holds data and `target` does
 /// not, and returns the root to use. Nothing is ever deleted or overwritten: if the move cannot
 /// be completed, entries already moved are put back and `legacy` stays the root.
@@ -80,6 +82,7 @@ pub fn adopt_legacy_root(legacy: &Path, target: &Path) -> PathBuf {
     }
 }
 
+#[cfg(any(target_os = "macos", test))]
 fn move_entries(from: &Path, to: &Path) -> std::io::Result<()> {
     fs::create_dir_all(to)?;
     let mut moved: Vec<(PathBuf, PathBuf)> = Vec::new();

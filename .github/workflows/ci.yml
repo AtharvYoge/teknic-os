@@ -358,7 +358,7 @@ jobs:
       - name: Build dmg
         run: |
           rm -rf src-tauri/target/release/bundle
-          pnpm tauri build --bundles dmg
+          pnpm tauri build --bundles app,dmg
 
       - name: Locate dmg
         id: dmg
