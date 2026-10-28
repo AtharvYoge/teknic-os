@@ -1118,6 +1118,7 @@ export const en = {
     loading: "Starting TEKNIC OS…",
     failedTitle: "TEKNIC OS could not start",
     logsHint: "Technical details have been written to the log file. Share it with support if the problem continues.",
+    pathsLabel: "Location",
   },
 
   errors: {
@@ -1136,6 +1137,7 @@ export const en = {
     migrationInvalid: "This version of TEKNIC OS has an internal setup problem. Please contact support.",
     migrationChecksum: "The database structure does not match this version of TEKNIC OS. Please contact support before continuing.",
     migrationNewerSchema: "This database was created by a newer version of TEKNIC OS. Please update the application.",
+    dataFolderConflict: "TEKNIC OS found company data in two folders and will not choose one by itself. Close TEKNIC OS, move one of the folders below somewhere safe (do not delete it), then open TEKNIC OS again.",
     migrationFailed: "The database could not be updated. No changes were made. Please contact support.",
     databaseLockTimeout: "The database did not respond in time. No changes were saved. Please try again; if it happens again, contact support.",
     transactionTimeout: "The action took too long and was cancelled. No changes were saved. Please try again.",

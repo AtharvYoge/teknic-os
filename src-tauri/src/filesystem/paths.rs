@@ -17,6 +17,8 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+#[cfg(any(target_os = "macos", test))]
+use crate::error::StartupStage;
 use crate::error::{HostError, HostResult};
 
 pub const DATA_ROOT_ENV: &str = "TEKNIC_OS_DATA_ROOT";
@@ -31,24 +33,49 @@ const DATABASE_FILE: &str = "teknic.db";
 /// macOS: the app data folder (`~/Library/Application Support/com.teknic.os`); data left in the
 /// old development folder `/Users/Shared/TEKNIC OS` is moved there once (see
 /// [`adopt_legacy_root`]). Other platforms: the per-user fallback.
-pub fn machine_root(per_user_fallback: PathBuf) -> PathBuf {
+/// If both folders hold company data, startup stops with
+/// [`StartupStage::DataFolderConflict`] instead of picking one (see [`data_in_both`]).
+pub fn machine_root(per_user_fallback: PathBuf) -> HostResult<PathBuf> {
     #[cfg(windows)]
     {
         let _ = per_user_fallback;
-        std::env::var_os("ProgramData")
+        Ok(std::env::var_os("ProgramData")
             .map(PathBuf::from)
             .unwrap_or_else(|| PathBuf::from(r"C:\ProgramData"))
-            .join(COMPANY_FOLDER)
+            .join(COMPANY_FOLDER))
     }
     #[cfg(target_os = "macos")]
     {
         let legacy = PathBuf::from("/Users/Shared").join(COMPANY_FOLDER);
-        adopt_legacy_root(&legacy, &per_user_fallback)
+        if let Some(conflict) = data_in_both(&legacy, &per_user_fallback) {
+            return Err(conflict);
+        }
+        Ok(adopt_legacy_root(&legacy, &per_user_fallback))
     }
     #[cfg(not(any(windows, target_os = "macos")))]
     {
-        per_user_fallback
+        Ok(per_user_fallback)
     }
+}
+
+#[cfg(any(target_os = "macos", test))]
+/// Company data in both the old and the new folder: refuse to choose, and name both folders so
+/// the owner can move one aside. Nothing is moved, opened or deleted.
+fn data_in_both(legacy: &Path, target: &Path) -> Option<HostError> {
+    if !(holds_company_data(legacy) && holds_company_data(target)) {
+        return None;
+    }
+    let message = format!(
+        "company data found in both {} and {}; move one aside and restart",
+        target.display(),
+        legacy.display()
+    );
+    Some(
+        HostError::startup(StartupStage::DataFolderConflict, message).with_paths(vec![
+            target.display().to_string(),
+            legacy.display().to_string(),
+        ]),
+    )
 }
 
 #[cfg(any(target_os = "macos", test))]
@@ -231,7 +258,7 @@ mod tests {
     #[test]
     fn the_machine_root_is_shared_not_per_user() {
         let per_user = PathBuf::from("per-user-fallback");
-        let root = machine_root(per_user.clone());
+        let root = machine_root(per_user.clone()).unwrap();
         #[cfg(windows)]
         {
             let program_data = std::env::var_os("ProgramData")
@@ -288,6 +315,37 @@ mod tests {
         assert_eq!(adopt_legacy_root(&legacy, &target), legacy);
         assert!(legacy.join(BOOTSTRAP_FILE).exists() && legacy.join("a").exists());
         assert!(!target.join("a").exists() && !target.join(BOOTSTRAP_FILE).exists());
+    }
+
+    #[test]
+    fn data_in_both_folders_is_refused_with_both_paths_and_nothing_moves() {
+        let t = tempfile::tempdir().unwrap();
+        let legacy = t.path().join("legacy");
+        let target = t.path().join("target");
+        assert!(data_in_both(&legacy, &target).is_none());
+        fs::create_dir_all(legacy.join("data")).unwrap();
+        fs::write(legacy.join("data").join(DATABASE_FILE), b"old").unwrap();
+        assert!(data_in_both(&legacy, &target).is_none());
+        fs::create_dir_all(&target).unwrap();
+        fs::write(target.join(BOOTSTRAP_FILE), b"{}").unwrap();
+        let error = data_in_both(&legacy, &target).unwrap();
+        let HostError::Startup {
+            stage,
+            message,
+            paths,
+        } = error
+        else {
+            panic!("expected a startup error");
+        };
+        assert_eq!(stage, StartupStage::DataFolderConflict);
+        let expected = vec![target.display().to_string(), legacy.display().to_string()];
+        assert_eq!(paths, expected);
+        assert!(message.contains(&expected[0]) && message.contains(&expected[1]));
+        assert_eq!(
+            fs::read(legacy.join("data").join(DATABASE_FILE)).unwrap(),
+            b"old"
+        );
+        assert!(!target.join("data").exists());
     }
 
     #[test]

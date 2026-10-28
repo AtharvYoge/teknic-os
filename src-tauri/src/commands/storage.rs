@@ -28,7 +28,7 @@ pub async fn storage_move(
         .map_err(|error| HostError::Io {
             message: error.to_string(),
         })?;
-    let config_dir = machine_root(per_user);
+    let config_dir = machine_root(per_user)?;
     let environment = std::env::var(DATA_ROOT_ENV).is_ok_and(|value| !value.trim().is_empty());
     relocate::relocate(
         &database,

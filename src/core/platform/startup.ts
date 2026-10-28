@@ -37,13 +37,19 @@ const STAGE_ERRORS: Record<StartupStage, readonly [ErrorCode, ErrorMessageKey]> 
   migrationChecksum: ["MIGRATION_CHECKSUM_MISMATCH", "errors.migrationChecksum"],
   schemaNewer: ["MIGRATION_SCHEMA_NEWER", "errors.migrationNewerSchema"],
   migrationFailed: ["MIGRATION_FAILED", "errors.migrationFailed"],
+  dataFolderConflict: ["DATA_FOLDER_CONFLICT", "errors.dataFolderConflict"],
 };
 
 export function startupErrorFromHost(raw: unknown): AppError {
   const parsed = hostErrorSchema.safeParse(raw);
   if (parsed.success && parsed.data.kind === "startup") {
     const [code, messageKey] = STAGE_ERRORS[parsed.data.stage];
-    return new AppError(code, messageKey, { detail: parsed.data.message, cause: raw });
+    const paths = parsed.data.paths ?? [];
+    return new AppError(code, messageKey, {
+      detail: parsed.data.message,
+      cause: raw,
+      ...(paths.length > 0 ? { params: { paths: paths.join("\n") } } : {}),
+    });
   }
   return new AppError("DB_UNAVAILABLE", "errors.databaseUnavailable", {
     detail: `Unexpected startup failure: ${JSON.stringify(raw)}`,

@@ -17,6 +17,8 @@ export function SplashScreen() {
 
 export function StartupErrorScreen({ error, onRetry }: { error: AppError; onRetry: () => void }) {
   const { t } = useTranslation();
+  const raw = error.params.paths;
+  const paths = typeof raw === "string" && raw.length > 0 ? raw.split("\n") : [];
   return (
     <div className="grid h-full place-items-center p-6">
       <div role="alert" className="w-full max-w-lg rounded-md border border-zinc-200 bg-white p-6">
@@ -25,6 +27,18 @@ export function StartupErrorScreen({ error, onRetry }: { error: AppError; onRetr
           <div className="min-w-0">
             <h1 className="text-base font-semibold text-zinc-900">{t("startup.failedTitle")}</h1>
             <p className="mt-2 text-zinc-700">{t(error.messageKey, error.params)}</p>
+            {paths.length > 0 && (
+              <div className="mt-3">
+                <p className="text-xs font-medium text-zinc-600">{t("startup.pathsLabel")}</p>
+                <ul className="mt-1 space-y-0.5">
+                  {paths.map((path) => (
+                    <li key={path} className="font-mono text-xs break-all text-zinc-700">
+                      {path}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
             <p className="mt-3 text-xs text-zinc-500">{t("startup.logsHint")}</p>
             <p className="mt-1 font-mono text-[11px] text-zinc-400">{error.code}</p>
             <Button variant="primary" className="mt-4" onClick={onRetry}>

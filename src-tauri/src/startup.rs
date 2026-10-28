@@ -8,7 +8,7 @@ use serde::Serialize;
 
 use crate::database::migrations::{self, Migration};
 use crate::database::{maintenance, open_connection, Database};
-use crate::error::{HostResult, StartupStage};
+use crate::error::{HostError, HostResult, StartupStage};
 use crate::filesystem::AppPaths;
 use crate::time::UtcTimestamp;
 
@@ -33,6 +33,27 @@ pub struct MigrationOutcome {
 /// When an existing database has pending migrations, it is integrity-checked and copied to
 /// `backups/pre-migration/` first; if either step fails, nothing is migrated.
 pub fn migrate_database(
+    paths: &AppPaths,
+    migrations: &[Migration],
+    now: impl Fn() -> UtcTimestamp,
+) -> HostResult<MigrationOutcome> {
+    migrate_at(paths, migrations, now).map_err(|error| with_database_file(error, paths))
+}
+
+/// Names the database file in a startup failure, in the log line and on the error screen.
+fn with_database_file(error: HostError, paths: &AppPaths) -> HostError {
+    let file = paths.database_file.display().to_string();
+    match error {
+        HostError::Startup { stage, message, .. } => HostError::Startup {
+            stage,
+            message: format!("{message} (database: {file})"),
+            paths: vec![file],
+        },
+        other => other,
+    }
+}
+
+fn migrate_at(
     paths: &AppPaths,
     migrations: &[Migration],
     now: impl Fn() -> UtcTimestamp,
@@ -109,7 +130,6 @@ pub fn start(storage: HostResult<AppPaths>) -> (HostResult<StartupReport>, Datab
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::error::HostError;
     use crate::filesystem::{ensure_directories, layout};
     use std::fs;
 
@@ -236,6 +256,28 @@ mod tests {
         assert_eq!(report.schema_version, migrations::MIGRATIONS.len() as u32);
         assert!(database.select("SELECT key FROM app_settings", &[]).is_ok());
         assert!(database.execute("DROP TABLE app_settings", &[]).is_err());
+    }
+
+    #[test]
+    fn an_edited_applied_migration_names_the_database_file() {
+        let (_dir, paths) = paths();
+        migrate_database(&paths, &[V1], at(0)).unwrap();
+        let edited = Migration {
+            sql: "CREATE TABLE a (id INTEGER PRIMARY KEY);",
+            ..V1
+        };
+        let file = paths.database_file.display().to_string();
+        let HostError::Startup {
+            stage,
+            message,
+            paths: shown,
+        } = migrate_database(&paths, &[edited], at(1)).err().unwrap()
+        else {
+            panic!("expected a startup error");
+        };
+        assert_eq!(stage, StartupStage::MigrationChecksum);
+        assert_eq!(shown, vec![file.clone()]);
+        assert!(message.ends_with(&format!("(database: {file})")));
     }
 
     #[test]

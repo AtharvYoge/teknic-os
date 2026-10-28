@@ -38,9 +38,23 @@ describe("getStartupStatus", () => {
     ["migrationChecksum", "MIGRATION_CHECKSUM_MISMATCH", "errors.migrationChecksum"],
     ["schemaNewer", "MIGRATION_SCHEMA_NEWER", "errors.migrationNewerSchema"],
     ["migrationFailed", "MIGRATION_FAILED", "errors.migrationFailed"],
+    ["dataFolderConflict", "DATA_FOLDER_CONFLICT", "errors.dataFolderConflict"],
   ])("maps a %s failure to %s", async (stage, code, messageKey) => {
     invokeCommand.mockRejectedValue({ kind: "startup", stage, message: "technical detail" });
     await expect(getStartupStatus()).rejects.toMatchObject({ code, messageKey, detail: "technical detail" });
+  });
+
+  it("passes the paths the host names on to the error screen", async () => {
+    invokeCommand.mockRejectedValue({
+      kind: "startup",
+      stage: "migrationChecksum",
+      message: "migration 1 was modified (database: /Volumes/Example/data/teknic.db)",
+      paths: ["/Volumes/Example/data/teknic.db"],
+    });
+    await expect(getStartupStatus()).rejects.toMatchObject({
+      code: "MIGRATION_CHECKSUM_MISMATCH",
+      params: { paths: "/Volumes/Example/data/teknic.db" },
+    });
   });
 
   it("treats an unrecognized failure as database unavailable", async () => {

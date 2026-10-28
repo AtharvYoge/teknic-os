@@ -22,6 +22,9 @@ pub enum HostError {
     Startup {
         stage: StartupStage,
         message: String,
+        /// Files or folders the UI shows next to the message (e.g. the database file).
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        paths: Vec<String>,
     },
 }
 
@@ -37,6 +40,8 @@ pub enum StartupStage {
     MigrationChecksum,
     SchemaNewer,
     MigrationFailed,
+    /// Company data exists in more than one candidate folder; startup will not pick one.
+    DataFolderConflict,
 }
 
 impl HostError {
@@ -56,6 +61,19 @@ impl HostError {
         Self::Startup {
             stage,
             message: message.into(),
+            paths: Vec::new(),
+        }
+    }
+
+    /// Attaches paths to a startup error so the UI can show them. Other errors are unchanged.
+    pub fn with_paths(self, paths: Vec<String>) -> Self {
+        match self {
+            Self::Startup { stage, message, .. } => Self::Startup {
+                stage,
+                message,
+                paths,
+            },
+            other => other,
         }
     }
 

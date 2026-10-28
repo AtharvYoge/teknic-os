@@ -54,7 +54,7 @@ application" screen because there is no database outside the desktop host.
 
 Company data is shared by every Windows user of the PC (see ARCHITECTURE.md §7).
 
-- Default data root: `%ProgramData%\TEKNIC OS\` on Windows (`~/Library/Application Support/com.teknic.os/` on macOS; older data in `/Users/Shared/TEKNIC OS/` is adopted automatically).
+- Default data root: `%ProgramData%\TEKNIC OS\` on Windows (`~/Library/Application Support/com.teknic.os/` on macOS; older data in `/Users/Shared/TEKNIC OS/` is adopted automatically; if both folders hold data, TEKNIC OS lists both and asks you to move one aside). Startup errors about the database show the database file's path on screen and in the log.
   Folders: `data/` (SQLite), `documents/`, `originals/`, `generated/`, `backups/` (incl. `backups/pre-migration/`).
 - The per-machine installer creates that folder and gives the local Users group modify rights.
 - Logs are per Windows user: `%LOCALAPPDATA%\com.teknic.os\logs\`.

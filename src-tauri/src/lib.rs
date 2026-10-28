@@ -34,7 +34,7 @@ fn prepare_storage(app: &tauri::App) -> HostResult<AppPaths> {
         message: error.to_string(),
     };
 
-    let machine_root = filesystem::machine_root(resolver.app_local_data_dir().map_err(io)?);
+    let machine_root = filesystem::machine_root(resolver.app_local_data_dir().map_err(io)?)?;
     let (root, source) = filesystem::resolve_root(
         machine_root.clone(),
         &machine_root,
