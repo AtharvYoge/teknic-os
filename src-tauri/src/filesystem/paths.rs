@@ -21,6 +21,7 @@ use crate::error::{HostError, HostResult};
 
 pub const DATA_ROOT_ENV: &str = "TEKNIC_OS_DATA_ROOT";
 pub const BOOTSTRAP_FILE: &str = "bootstrap.json";
+#[cfg(any(windows, target_os = "macos"))]
 const COMPANY_FOLDER: &str = "TEKNIC OS";
 const DATABASE_FILE: &str = "teknic.db";
 

@@ -91,6 +91,13 @@ What is included: the database (company, customers, machines, prices, documents,
 
 To restore: open the backup folder on the Backup screen, check it, confirm that it replaces the company data on this computer, then replace. TEKNIC OS first saves the current data under `backups/pre-restore/`. A newer backup is refused. A damaged backup is refused. If the restore fails, the safety copy is put back. After a successful restore the window reloads and work continues, including the next document number.
 
+## LAN sync
+
+Paired TEKNIC OS computers on the same network (Windows and Mac) keep each other up to date in the
+background: documents and their PDFs, customers, machines, settings, users and roles. Pair them on
+**System → Sync** with a 6-digit code shown on one computer and typed on the other. Sessions and AI
+keys stay on each computer. Conflicts are never merged silently. See `docs/sync.md`.
+
 ## Project layout
 
 ```
@@ -128,6 +135,10 @@ Every dependency must earn its place.
 | `keyring` | OS credential store for the AI provider key (`com.teknic.os` / `ai-provider`). The webview never receives it |
 | `windows` 0.62 (Windows target only) | Local OCR through `Windows.Media.Ocr` and `Windows.Data.Pdf`. Offline, no Python, no cloud. Not linked on macOS |
 | `objc2-vision` 0.3 and objc2 family (macOS target only) | Local OCR through Apple Vision and CoreGraphics PDF rendering, in the same isolated OCR worker. See `docs/THIRD_PARTY.md` |
+| `mdns-sd` 0.21 | Find other TEKNIC OS computers on the local network (mDNS), pure Rust |
+| `snow` 0.10 | Noise protocol encryption between paired computers |
+| `spake2` 0.4 | Turn the 6-digit pairing code into a strong key (PAKE) |
+| `blake3` 1.8 | Content hashes of synced files |
 | dev: `tempfile` | Isolated folders in Rust tests |
 
 Tauri npm packages and Rust crates must share the same major.minor version (`tauri` 2.11 ↔ `@tauri-apps/api`

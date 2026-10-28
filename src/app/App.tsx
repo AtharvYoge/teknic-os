@@ -13,6 +13,7 @@ import { DocumentsPage } from "@/modules/documents/ui/DocumentsPage";
 import { ProductFormPage } from "@/modules/products/ui/ProductFormPage";
 import { ProductsPage } from "@/modules/products/ui/ProductsPage";
 import { BackupPage } from "@/modules/backup/ui/BackupPage";
+import { SyncPage } from "@/modules/sync/ui/SyncPage";
 import { SettingsPage } from "@/modules/settings/ui/SettingsPage";
 import { isTauri, authLogout, type SignedInUser } from "@/core/platform";
 import { SignInScreen } from "@/modules/identity/ui/SignInScreen";
@@ -96,6 +97,7 @@ function SignedInApp({ user, onSignedOut }: { user: SignedInUser; onSignedOut: (
             <Route path="company" element={<CompanyPage />} />
             <Route path="settings" element={<SettingsPage />} />
             <Route path="backup" element={<BackupPage />} />
+            <Route path="sync" element={<SyncPage />} />
             <Route path="users" element={<UsersPage />} />
             <Route path="customers" element={<CustomersPage />} />
             <Route path="customers/new" element={<CustomerFormPage />} />

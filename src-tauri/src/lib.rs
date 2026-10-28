@@ -12,6 +12,7 @@ mod filesystem;
 mod ocr;
 mod pdf;
 mod startup;
+mod sync;
 mod time;
 mod trash;
 
@@ -61,6 +62,34 @@ fn create_main_window(app: &tauri::App) -> tauri::Result<()> {
     Ok(())
 }
 
+/// Starts LAN sync once the database is migrated. A failure (no keyring, no network) is logged
+/// and shown on the Sync screen; the rest of the app runs normally.
+fn start_sync(
+    app: &tauri::App,
+    report: &HostResult<StartupReport>,
+) -> Result<std::sync::Arc<sync::Engine>, String> {
+    use tauri::Emitter;
+    let report = report.as_ref().map_err(|e| e.to_string())?;
+    let handle = app.handle().clone();
+    let config = sync::Config {
+        db_path: report.paths.database_file.clone(),
+        data_root: report.paths.root.clone(),
+        paths: Some(report.paths.clone()),
+        port: sync::DEFAULT_PORT,
+        discovery: true,
+    };
+    let on_change = Box::new(move || {
+        let _ = handle.emit("sync://changed", ());
+    });
+    let engine = sync::Engine::new(config, &sync::KeyringStore, on_change)
+        .and_then(|engine| engine.start().map(|()| engine))
+        .map_err(|e| {
+            log::warn!("Sync is not running: {e}");
+            e.to_string()
+        })?;
+    Ok(engine)
+}
+
 /// The OCR and PDF-text child processes (see `ocr::isolated`). Returns the exit code when this
 /// process was started as one, so `main` exits before any window is created.
 pub fn ocr_worker() -> Option<i32> {
@@ -102,6 +131,7 @@ pub fn run() {
                 ocr_status.engine,
                 ocr_status.available
             );
+            app.manage(commands::sync::SyncState(start_sync(app, &report)));
             app.manage(StartupState(report));
             app.manage(database);
             create_main_window(app)?;
@@ -151,7 +181,21 @@ pub fn run() {
             commands::backup::backup_create,
             commands::backup::backup_inspect,
             commands::backup::backup_restore,
+            commands::sync::sync_status,
+            commands::sync::sync_now,
+            commands::sync::sync_pair_start,
+            commands::sync::sync_pair_cancel,
+            commands::sync::sync_pair_join,
+            commands::sync::sync_unpair,
+            commands::sync::sync_resolve,
         ])
-        .run(tauri::generate_context!())
-        .expect("failed to start TEKNIC OS");
+        .build(tauri::generate_context!())
+        .expect("failed to start TEKNIC OS")
+        .run(|app, event| {
+            if let tauri::RunEvent::Exit = event {
+                if let Ok(engine) = &app.state::<commands::sync::SyncState>().0 {
+                    engine.stop();
+                }
+            }
+        });
 }

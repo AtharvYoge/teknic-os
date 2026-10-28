@@ -42,6 +42,10 @@ lopdf = { version = "0.42", default-features = false }
 ureq = "2.12"
 # Without a platform feature keyring 3 uses an in-memory mock and forgets the key at once.
 keyring = { version = "3", features = ["windows-native", "apple-native"] }
+mdns-sd = "0.21"
+snow = "0.10"
+spake2 = "0.4"
+blake3 = "1.8"
 
 [target.'cfg(windows)'.dependencies]
 # Windows.Media.Ocr and Windows.Data.Pdf ship with Windows 10/11. No Python, no cloud call,

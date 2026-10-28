@@ -112,6 +112,17 @@ impl Database {
         Ok(self.lock()?.access.clone())
     }
 
+    /// Any active signed-in user. An unrestricted connection (tests) is allowed through.
+    pub fn require_signed_in(&self) -> HostResult<Option<SignedInUser>> {
+        match &self.lock()?.access {
+            AccessMode::Unrestricted => Ok(None),
+            AccessMode::SignedIn(user) if user.active => Ok(Some(user.clone())),
+            _ => Err(HostError::invalid_argument(
+                "auth.forbidden: sign in required",
+            )),
+        }
+    }
+
     /// Owner session required. An unrestricted connection (tests) is allowed through with no actor.
     pub fn require_owner(&self) -> HostResult<Option<SignedInUser>> {
         match &self.lock()?.access {

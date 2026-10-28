@@ -741,6 +741,21 @@ and text inside a field cannot become a tool call.
 
 ---
 
+### 9.12 LAN sync — implemented (`src-tauri/src/sync`)
+
+Rust-only subsystem; the webview sees status DTOs and owner-gated commands (`sync_status`, `sync_now`,
+`sync_pair_start`/`_cancel`/`_join`, `sync_unpair`, `sync_resolve`) plus a `sync://changed` event.
+Migration 0026 adds AFTER triggers that write `sync_rows` (one row per record: op, time, origin
+device, local sequence) unless the engine is applying a peer's batch (`sync_apply_guard`). The
+webview connection may not write `sync_*` tables directly; only those triggers can (authorizer
+checks the trigger accessor). Modules: `rows` (collect/apply, last-write-wins by (time, device),
+concurrent losers to `sync_conflicts`, refused rows to `sync_problems`, duplicate-number flags),
+`files` (BLAKE3 manifest for `generated/` and `Customers/`), `transport` (Noise IK over TCP,
+length-prefixed frames), `pairing` (SPAKE2 → Noise NNpsk0), `discovery` (mDNS), `session` (pull,
+then serve), `mod` (engine, keyring-held device key, background loop, backup before first sync).
+Batches apply in one transaction together with the cursor, so a dropped connection is safe. The
+immutability triggers are never disabled during apply. Details and limits: `docs/sync.md`.
+
 ## 10. Testing and CI
 
 | Level | Tool | What |

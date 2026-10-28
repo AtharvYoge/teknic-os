@@ -70,6 +70,7 @@ describe("App shell", () => {
       "Company",
       "Audit Log",
       "Backup",
+      "Sync",
       "Users",
       "Settings",
     ]);

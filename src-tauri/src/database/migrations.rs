@@ -69,6 +69,7 @@ pub static MIGRATIONS: &[Migration] = &[
         "0024_manual_document_numbers.sql"
     ),
     migration!(25, "revision_customer", "0025_revision_customer.sql"),
+    migration!(26, "sync", "0026_sync.sql"),
 ];
 
 const CREATE_MIGRATIONS_TABLE: &str = "
@@ -1002,9 +1003,9 @@ mod tests {
 
         assert_eq!(
             migrate(&mut connection, MIGRATIONS).unwrap(),
-            vec![13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25]
+            vec![13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26]
         );
-        assert_eq!(schema_version(&connection).unwrap(), 25);
+        assert_eq!(schema_version(&connection).unwrap(), 26);
         let (terms, presentation, qr, total): (String, Option<String>, Option<String>, i64) = connection
             .query_row(
                 "SELECT terms, terms_presentation, terms_qr, grand_total_paise FROM document_versions",
@@ -1080,9 +1081,9 @@ mod tests {
         ).unwrap();
         assert_eq!(
             migrate(&mut connection, MIGRATIONS).unwrap(),
-            vec![15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25]
+            vec![15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26]
         );
-        assert_eq!(schema_version(&connection).unwrap(), 25);
+        assert_eq!(schema_version(&connection).unwrap(), 26);
         let count: i64 = connection
             .query_row("SELECT count(*) FROM documents", [], |r| r.get(0))
             .unwrap();
@@ -1274,7 +1275,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             migrate(&mut connection, MIGRATIONS).unwrap(),
-            vec![16, 17, 18, 19, 20, 21, 22, 23, 24, 25]
+            vec![16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26]
         );
         let (seq, shown): (i64, String) = connection
             .query_row("SELECT sequence_number, display_number FROM documents WHERE id = '01ARZ3NDEKTSV4RRFFQ69G5FE1'", [], |r| Ok((r.get(0)?, r.get(1)?)))
