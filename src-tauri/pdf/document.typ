@@ -125,12 +125,18 @@
 
 // Spiral Machinery layout: a specification table without prices, then the basic cost and the
 // note. The machine is one priced line, shown through the totals and the tax summary below.
+// Marked text (Spiral/Slicer): a plain string, or runs checked by the host (pdf/marks.rs).
+#let runs(v) = if type(v) == str { v } else {
+  v.map(r => if r.mark == "highlight" { highlight(fill: rgb("#ffd702"), r.text) }
+    else if r.mark == "bold" { text(weight: "bold", r.text) } else { r.text }).join()
+}
 #let spiral = d.at("spiral", default: none)
 // "Show only basic cost" (never on a tax invoice): no totals or tax summary.
 #let full = spiral == none or not spiral.basicOnly
 
 #if spiral != none [
-  #if spiral.kindAttn != none [#label(spiral.kindAttn.label) #text(weight: "bold", spiral.kindAttn.value) \ ]
+  #if spiral.at("machine", default: none) != none [#box(stroke: 0.6pt, inset: (x: 5pt, y: 3pt))[#label(spiral.machine.label) #text(weight: "bold", runs(spiral.machine.value))] \ ]
+  #if spiral.kindAttn != none [#label(spiral.kindAttn.label) #text(weight: "bold", runs(spiral.kindAttn.value)) \ ]
   #if spiral.intro != none [#spiral.intro]
   #v(2pt)
   #align(center, text(size: fs(10), weight: "bold", spiral.heading))
@@ -138,9 +144,9 @@
     columns: (auto, 1fr, 1fr),
     align: left,
     table.header(..(spiral.columns.no, spiral.columns.description, spiral.columns.type).map(h => text(weight: "bold", h))),
-    ..spiral.rows.map(r => (r.no, r.description, r.type)).flatten(),
+    ..spiral.rows.map(r => (r.no, runs(r.description), runs(r.type))).flatten(),
     table.cell(colspan: 3, text(weight: "bold", spiral.basicCost.label + " : " + spiral.basicCost.value)),
-    ..if spiral.note != none { (table.cell(colspan: 3, [#text(weight: "bold", spiral.note.label) \ #spiral.note.text]),) },
+    ..if spiral.note != none { (table.cell(colspan: 3, [#text(weight: "bold", spiral.note.label) \ #runs(spiral.note.text)]),) },
   )
 ]
 

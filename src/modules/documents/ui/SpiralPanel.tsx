@@ -13,6 +13,7 @@ import {
   type DocumentType,
   type DraftLineInput,
   type SpiralInput,
+  type SpiralHighlight,
 } from "../domain/model";
 import { Field, controlClass, textareaClass } from "./shared";
 
@@ -68,6 +69,10 @@ export function SpiralPanel({
     if (row) next.splice(target, 0, row);
     set({ rows: next });
   };
+  const highlights = spiral?.highlights ?? [];
+  const setHighlight = (index: number, partial: Partial<SpiralHighlight>) => {
+    set({ highlights: highlights.map((item, i) => (i === index ? { ...item, ...partial } : item)) });
+  };
   const allowed = basicOnlyAllowed(type);
 
   return (
@@ -107,6 +112,16 @@ export function SpiralPanel({
       {spiral && (
         <div className="mt-3 flex flex-col gap-3">
           <p className="text-zinc-500">{t("documents.spiral.priceHint")}</p>
+          <Field id={`${id}-machine`} label={t("documents.spiral.machineName")} error={errorAt("spiral.machineName")}>
+            <input
+              id={`${id}-machine`}
+              value={spiral.machineName ?? ""}
+              onChange={(event) => {
+                set({ machineName: event.target.value });
+              }}
+              className={controlClass(false)}
+            />
+          </Field>
           <div className="grid grid-cols-2 gap-3">
             <Field id={`${id}-attn`} label={t("documents.spiral.kindAttn")} error={errorAt("spiral.kindAttn")}>
               <input
@@ -195,6 +210,41 @@ export function SpiralPanel({
               className={textareaClass}
             />
           </Field>
+          <div className="flex flex-col gap-2">
+            <span className="font-medium">{t("documents.spiral.highlights")}</span>
+            <span className="text-zinc-500">{t("documents.spiral.highlightsHint")}</span>
+            {highlights.map((item, index) => (
+              <div key={index} className="flex gap-2">
+                <input
+                  aria-label={t("documents.spiral.highlightText", { no: index + 1 })}
+                  value={item.text}
+                  onChange={(event) => {
+                    setHighlight(index, { text: event.target.value });
+                  }}
+                  className={controlClass(Boolean(errorAt(`spiral.highlights.${String(index)}`)))}
+                />
+                <select
+                  aria-label={t("documents.spiral.highlightStyle", { no: index + 1 })}
+                  value={item.style}
+                  onChange={(event) => {
+                    setHighlight(index, { style: event.target.value === "BOLD" ? "BOLD" : "HIGHLIGHT" });
+                  }}
+                  className={`${controlClass(false)} max-w-48`}
+                >
+                  <option value="HIGHLIGHT">{t("documents.spiral.styleHighlight")}</option>
+                  <option value="BOLD">{t("documents.spiral.styleBold")}</option>
+                </select>
+                <Button aria-label={t("documents.spiral.removeHighlight", { no: index + 1 })} onClick={() => { set({ highlights: highlights.filter((_, i) => i !== index) }); }}>
+                  <Trash2 size={14} />
+                </Button>
+              </div>
+            ))}
+            <div>
+              <Button onClick={() => { set({ highlights: [...highlights, { text: "", style: "HIGHLIGHT" }] }); }}>
+                <Plus size={14} /> {t("documents.spiral.addHighlight")}
+              </Button>
+            </div>
+          </div>
           <label className="flex items-start gap-2">
             <input
               type="checkbox"

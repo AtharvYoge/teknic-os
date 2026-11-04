@@ -70,6 +70,7 @@ pub static MIGRATIONS: &[Migration] = &[
     ),
     migration!(25, "revision_customer", "0025_revision_customer.sql"),
     migration!(26, "sync", "0026_sync.sql"),
+    migration!(27, "foreign_customers", "0027_foreign_customers.sql"),
 ];
 
 const CREATE_MIGRATIONS_TABLE: &str = "
@@ -343,12 +344,55 @@ mod tests {
             "pincode = '12'",
             "city = '  '",
             "line1 = ''",
-            "state_code = NULL",
+            "state_code = '7'",
         ];
         for change in bad {
             let sql = format!("UPDATE customer_addresses SET {change}");
             assert!(connection.execute(&sql, []).is_err(), "{change}");
         }
+    }
+
+    #[test]
+    fn state_codes_are_optional_and_foreign_customers_fit_from_schema_27() {
+        let (_dir, mut connection) = connection();
+        migrate(&mut connection, MIGRATIONS).unwrap();
+        connection
+            .execute_batch(
+                "INSERT INTO customers (id, name, name_normalized, foreign_tax_label,
+                   foreign_tax_number, export_destination, export_currency_note)
+                 VALUES ('01ARZ3NDEKTSV4RRFFQ69G5FC0', 'Sample Buyer', 'sample buyer', 'TRN',
+                         '000000000000000', 'Sample Port', 'Sample currency note');
+                 INSERT INTO customer_addresses (id, customer_id, kind, state, country, pincode)
+                 VALUES ('01ARZ3NDEKTSV4RRFFQ69G5FC1', '01ARZ3NDEKTSV4RRFFQ69G5FC0',
+                         'BILLING', 'Sample Emirate', 'United Arab Emirates', '00000');",
+            )
+            .unwrap();
+        let bad = ["state_code = '7'", "country = 'India'", "pincode = ''"];
+        for change in bad {
+            let sql = format!("UPDATE customer_addresses SET {change}");
+            assert!(connection.execute(&sql, []).is_err(), "{change}");
+        }
+        let too_long = "UPDATE customers SET foreign_tax_label = '000000000000000000000'";
+        assert!(connection.execute(too_long, []).is_err());
+        // The rebuilt tables keep their LAN sync triggers.
+        let triggers: i64 = connection
+            .query_row(
+                "SELECT count(*) FROM sqlite_master WHERE type = 'trigger'
+                 AND tbl_name IN ('customer_addresses', 'company_addresses')
+                 AND name LIKE 'sync_%'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(triggers, 6);
+        let logged: i64 = connection
+            .query_row(
+                "SELECT count(*) FROM sync_rows WHERE tbl = 'customer_addresses'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(logged, 1);
     }
 
     const REVISION_SEAL: &str = "issuer_snapshot = '{}', customer_snapshot = '{}', \
@@ -1003,9 +1047,9 @@ mod tests {
 
         assert_eq!(
             migrate(&mut connection, MIGRATIONS).unwrap(),
-            vec![13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26]
+            vec![13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27]
         );
-        assert_eq!(schema_version(&connection).unwrap(), 26);
+        assert_eq!(schema_version(&connection).unwrap(), 27);
         let (terms, presentation, qr, total): (String, Option<String>, Option<String>, i64) = connection
             .query_row(
                 "SELECT terms, terms_presentation, terms_qr, grand_total_paise FROM document_versions",
@@ -1081,9 +1125,9 @@ mod tests {
         ).unwrap();
         assert_eq!(
             migrate(&mut connection, MIGRATIONS).unwrap(),
-            vec![15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26]
+            vec![15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27]
         );
-        assert_eq!(schema_version(&connection).unwrap(), 26);
+        assert_eq!(schema_version(&connection).unwrap(), 27);
         let count: i64 = connection
             .query_row("SELECT count(*) FROM documents", [], |r| r.get(0))
             .unwrap();
@@ -1275,7 +1319,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             migrate(&mut connection, MIGRATIONS).unwrap(),
-            vec![16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26]
+            vec![16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27]
         );
         let (seq, shown): (i64, String) = connection
             .query_row("SELECT sequence_number, display_number FROM documents WHERE id = '01ARZ3NDEKTSV4RRFFQ69G5FE1'", [], |r| Ok((r.get(0)?, r.get(1)?)))

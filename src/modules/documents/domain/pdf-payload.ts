@@ -2,7 +2,7 @@ import { amountInWords, formatDate, formatMoney, formatPercent, formatQuantity }
 import { summarizeByHsn } from "@/core/money";
 import type { en } from "@/i18n/locales/en";
 import type { Language } from "@/i18n/languages";
-import { basicOnlyAllowed, type CommercialDocument } from "./model";
+import { basicOnlyAllowed, type CommercialDocument, type SpiralHighlight } from "./model";
 import {
   DEFAULT_PRESENTATION,
   documentLayout,
@@ -23,6 +23,38 @@ import { TERMS_QR_LABELS, isTermsUrl } from "./terms-qr";
  * This module formats them and never adds or multiplies money (the HSN summary sums stored line
  * amounts through core/money). It never reads companies, customers or products.
  */
+
+/** Text split into runs; `mark` null is plain. The PDF host validates these before Typst sees them. */
+export type PdfRuns = { text: string; mark: "highlight" | "bold" | null }[];
+
+/**
+ * Splits `text` at every occurrence of a highlight phrase (longest phrase first, no overlaps).
+ * Matching is case-insensitive; the printed text keeps its own case.
+ */
+export function markRuns(text: string, highlights: readonly SpiralHighlight[]): PdfRuns {
+  const phrases = highlights
+    .filter((item) => item.text !== "")
+    .map((item) => ({ needle: item.text.toLowerCase(), mark: item.style === "BOLD" ? ("bold" as const) : ("highlight" as const) }))
+    .sort((a, b) => b.needle.length - a.needle.length);
+  const lower = text.toLowerCase();
+  const runs: PdfRuns = [];
+  let plain = "";
+  let i = 0;
+  while (i < text.length) {
+    const hit = phrases.find((p) => lower.startsWith(p.needle, i));
+    if (hit) {
+      if (plain !== "") runs.push({ text: plain, mark: null });
+      plain = "";
+      runs.push({ text: text.slice(i, i + hit.needle.length), mark: hit.mark });
+      i += hit.needle.length;
+    } else {
+      plain += text.charAt(i);
+      i += 1;
+    }
+  }
+  if (plain !== "" || runs.length === 0) runs.push({ text: plain, mark: null });
+  return runs;
+}
 
 export type PdfLabels = (typeof en)["documents"]["pdf"];
 export type UnitLabels = (typeof en)["products"]["units"];
@@ -91,13 +123,15 @@ export interface PdfPayload {
    * the note. `basicOnly` hides the totals and the tax summary (never on a tax invoice).
    */
   spiral?: {
-    kindAttn: PdfRow | null;
+    /** The "Machine" box; null when no machine name was typed. */
+    machine: { label: string; value: PdfRuns } | null;
+    kindAttn: { label: string; value: PdfRuns } | null;
     intro: string;
     heading: string;
     columns: { no: string; description: string; type: string };
-    rows: { no: string; description: string; type: string }[];
+    rows: { no: string; description: PdfRuns; type: PdfRuns }[];
     basicCost: PdfRow;
-    note: { label: string; text: string } | null;
+    note: { label: string; text: PdfRuns } | null;
     basicOnly: boolean;
   };
   signatory: { forCompany: string; name: string | null; designation: string | null; label: string };
@@ -122,7 +156,7 @@ interface AddressLike {
   line3: string | null;
   city: string | null;
   state: string;
-  stateCode: string;
+  stateCode: string | null;
   pincode: string | null;
   country?: string;
 }
@@ -137,7 +171,7 @@ function addressLines(address: AddressLike | null): string[] {
   const lines = [address.line1, address.line2, address.line3].filter((line): line is string => Boolean(line?.trim()));
   const place = cityPincode(address.city, address.pincode);
   if (place !== "") lines.push(place);
-  lines.push(`${address.state} (${address.stateCode})${address.country && address.country !== "India" ? `, ${address.country}` : ""}`);
+  lines.push(`${address.state}${address.stateCode ? ` (${address.stateCode})` : ""}${address.country && address.country !== "India" ? `, ${address.country}` : ""}`);
   return lines;
 }
 
@@ -219,6 +253,9 @@ export function buildPdfPayload(
   const buyerLines = [
     ...addressLines(buyer.billingAddress),
     ...(buyer.gstin ? [`${labels.gstin}: ${buyer.gstin}`] : []),
+    ...(buyer.foreign?.taxNumber ? [`${buyer.foreign.taxLabel ?? labels.foreignTaxId}: ${buyer.foreign.taxNumber}`] : []),
+    ...(buyer.foreign?.destination ? [`${labels.exportDestination}: ${buyer.foreign.destination}`] : []),
+    ...(buyer.foreign?.currencyNote ? [`${labels.exportCurrency}: ${buyer.foreign.currencyNote}`] : []),
     ...(buyer.contactName ? [`${labels.contact}: ${buyer.contactName}`] : []),
     ...[buyer.phone ? `${labels.phone}: ${buyer.phone}` : null, buyer.email ? `${labels.email}: ${buyer.email}` : null].filter(
       (line): line is string => line !== null,
@@ -332,18 +369,21 @@ export function buildPdfPayload(
   const spiralLabels = labels.spiral;
   // Slicer mirrors Spiral; only the heading and the machine's name differ.
   const slicer = version.spiral?.machine === "SLICER";
+  const highlights = version.spiral?.highlights ?? [];
+  const marked = (text: string): PdfRuns => markRuns(text, highlights);
   const spiral: PdfPayload["spiral"] = version.spiral
     ? {
-        kindAttn: version.spiral.kindAttn ? { label: spiralLabels.kindAttn, value: version.spiral.kindAttn } : null,
+        machine: version.spiral.machineName ? { label: spiralLabels.machine, value: marked(version.spiral.machineName) } : null,
+        kindAttn: version.spiral.kindAttn ? { label: spiralLabels.kindAttn, value: marked(version.spiral.kindAttn) } : null,
         intro: (version.spiral.discussionDate ? spiralLabels.intro : spiralLabels.introNoDate)
           .replace("{{title}}", sentenceCase(labels.titles[document.type]))
           .replace("{{date}}", version.spiral.discussionDate ? date(version.spiral.discussionDate) : ""),
         heading: slicer ? spiralLabels.slicerHeading : spiralLabels.heading,
         columns: { no: spiralLabels.no, description: spiralLabels.description, type: spiralLabels.type },
-        rows: version.spiral.rows.map((row, index) => ({ no: `${String(index + 1)}.`, description: row.description, type: row.type })),
+        rows: version.spiral.rows.map((row, index) => ({ no: `${String(index + 1)}.`, description: marked(row.description), type: marked(row.type) })),
         // The stored subtotal of the priced machine line(s); nothing is calculated here.
         basicCost: { label: slicer ? spiralLabels.slicerBasicCost : spiralLabels.basicCost, value: money(totals.subtotalPaise) },
-        note: version.spiral.note ? { label: spiralLabels.note, text: version.spiral.note } : null,
+        note: version.spiral.note ? { label: spiralLabels.note, text: marked(version.spiral.note) } : null,
         basicOnly: version.spiral.basicOnly && basicOnlyAllowed(document.type),
       }
     : undefined;

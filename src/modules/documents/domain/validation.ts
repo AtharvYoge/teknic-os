@@ -15,6 +15,9 @@ import {
   type SpiralDetails,
   type SpiralInput,
   type SpiralRow,
+  type SpiralHighlight,
+  HIGHLIGHT_STYLES,
+  MAX_SPIRAL_HIGHLIGHTS,
   type DraftLineInput,
   type NormalizedAdvance,
   type NormalizedDraft,
@@ -186,6 +189,16 @@ function spiralOf(input: SpiralInput | null | undefined, fields: FieldError[]): 
     rows.push({ description, type });
   });
   if (rows.length > MAX_SPIRAL_ROWS) fields.push({ path: "spiral.rows", code: "tooLong" });
+  const machineName = optional(input.machineName ?? "", "spiral.machineName", 200, fields);
+  const highlights: SpiralHighlight[] = [];
+  (input.highlights ?? []).forEach((item, index) => {
+    const text = item.text.trim();
+    if (text === "") return;
+    if (text.length > 200) fields.push({ path: `spiral.highlights.${String(index)}`, code: "tooLong" });
+    if (!HIGHLIGHT_STYLES.includes(item.style)) fields.push({ path: `spiral.highlights.${String(index)}`, code: "required" });
+    highlights.push({ text, style: item.style });
+  });
+  if (highlights.length > MAX_SPIRAL_HIGHLIGHTS) fields.push({ path: "spiral.highlights", code: "tooLong" });
   return {
     rows,
     note: optional(input.note, "spiral.note", 8000, fields),
@@ -193,6 +206,8 @@ function spiralOf(input: SpiralInput | null | undefined, fields: FieldError[]): 
     discussionDate: optionalDate(input.discussionDate, "spiral.discussionDate", fields),
     basicOnly: input.basicOnly,
     ...(input.machine === "SLICER" ? { machine: "SLICER" as const } : {}),
+    ...(machineName ? { machineName } : {}),
+    ...(highlights.length > 0 ? { highlights } : {}),
   };
 }
 

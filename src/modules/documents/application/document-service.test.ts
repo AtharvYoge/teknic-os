@@ -759,13 +759,13 @@ describe("Spiral Machinery layout", () => {
     expect(finalized.version.spiral).toEqual(draft.version.spiral);
     const payload = await s.documents.pdfPayload(draft.id, "en");
     expect(payload.spiral).toMatchObject({
-      kindAttn: { value: "Mr. Sir" },
+      kindAttn: { value: [{ text: "Mr. Sir", mark: null }] },
       rows: [
-        { no: "1.", description: "Main Spiral\nMin. Dia. 75 mm", type: "10 HP x 2 Nos AC Motor" },
-        { no: "2.", description: "Cascade glue tank", type: "304SS x 1.5 thick" },
+        { no: "1.", description: [{ text: "Main Spiral\nMin. Dia. 75 mm", mark: null }], type: [{ text: "10 HP x 2 Nos AC Motor", mark: null }] },
+        { no: "2.", description: [{ text: "Cascade glue tank", mark: null }], type: [{ text: "304SS x 1.5 thick", mark: null }] },
       ],
       basicCost: { label: "Total Basic cost of Spiral Machine" },
-      note: { text: "Raw material in your scope." },
+      note: { text: [{ text: "Raw material in your scope.", mark: null }] },
       basicOnly: true,
     });
     expect(payload.spiral?.intro).toContain("Quotation");
@@ -837,7 +837,7 @@ describe("Slicer layout (mirrors Spiral Machinery)", () => {
     expect(en.spiral).toMatchObject({
       heading: "Machine Details",
       basicCost: { label: "Total Basic cost of Slicer Machine" },
-      rows: [{ no: "1.", description: "Slitting unit", type: "Servo drive" }],
+      rows: [{ no: "1.", description: [{ text: "Slitting unit", mark: null }], type: [{ text: "Servo drive", mark: null }] }],
       basicOnly: true,
     });
     const mr = await s.documents.pdfPayload(draft.id, "mr");

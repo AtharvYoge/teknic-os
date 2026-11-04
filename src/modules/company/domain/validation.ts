@@ -124,11 +124,11 @@ export function parseCompanyInput(input: CompanyInput): NormalizedCompany {
     const state = clipped(value.state, 100, `${prefix}.state`, true);
     const code = blank(value.stateCode);
     let addressState: GstStateCode | null = null;
-    if (!isGstStateCode(code)) add(`${prefix}.stateCode`, code === "" ? "required" : "stateCode");
-    else addressState = code;
+    if (code !== "" && !isGstStateCode(code)) add(`${prefix}.stateCode`, "stateCode");
+    else if (code !== "" && isGstStateCode(code)) addressState = code;
     const pincode = blank(value.pincode);
     if (!isPincode(pincode)) add(`${prefix}.pincode`, pincode === "" ? "required" : "pincode");
-    if (fields.length > before || !line1 || !city || !state || !addressState) return null;
+    if (fields.length > before || !line1 || !city || !state) return null;
     return { line1, line2, line3, city, state, stateCode: addressState, pincode };
   };
 

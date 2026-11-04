@@ -156,6 +156,7 @@ describe("customer snapshot", () => {
     gstin: SAMPLE_GSTIN,
     pan: SAMPLE_PAN,
     udyamNumber: null,
+    foreign: null,
     stateCode: "27",
     billingAddress: {
       line1: "Plot 1",
@@ -210,9 +211,34 @@ describe("optional address parts", () => {
       name: "Sample Customer",
       billingAddress: { ...emptyCustomerInput().billingAddress, city: "Pune", pincode: "12" },
     });
-    expect(problems).toContain("billingAddress.stateCode:required");
+    // The state code is optional from schema 27; the state name is still required.
+    expect(problems).toContain("billingAddress.state:required");
+    expect(problems).not.toContain("billingAddress.stateCode:required");
     expect(problems).toContain("billingAddress.pincode:pincode");
     expect(problems).not.toContain("billingAddress.line1:required");
     expect(problems).not.toContain("billingAddress.city:required");
+  });
+});
+
+describe("foreign customers (UAE)", () => {
+  const uae = {
+    ...emptyCustomerInput(),
+    name: "Sample Gulf Buyer",
+    billingAddress: { ...emptyCustomerInput().billingAddress, city: "Sample City", state: "Sample Emirate", country: "UAE", pincode: "00000" },
+  };
+
+  it("needs no state code or GSTIN and keeps an optional 15-digit TRN and export notes", () => {
+    const parsed = parseCustomerInput({ ...uae, foreignTaxNumber: "000000000000000", exportDestination: "Sample Port" });
+    expect(parsed.billingAddress).toMatchObject({ stateCode: null, pincode: "00000", country: "UAE" });
+    expect(parsed.gstin).toBeNull();
+    expect(parsed.stateCode).toBeNull();
+    expect(parsed.foreign).toEqual({ taxLabel: "TRN", taxNumber: "000000000000000", destination: "Sample Port", currencyNote: null });
+    expect(parseCustomerInput(uae).foreign).toBeNull();
+  });
+
+  it("checks the TRN only for the UAE", () => {
+    expect(codes({ ...uae, foreignTaxNumber: "0000" })).toContain("foreignTaxNumber:trn");
+    const elsewhere = { ...uae, billingAddress: { ...uae.billingAddress, country: "Oman" }, foreignTaxLabel: "VAT", foreignTaxNumber: "0000" };
+    expect(codes(elsewhere)).not.toContain("foreignTaxNumber:trn");
   });
 });

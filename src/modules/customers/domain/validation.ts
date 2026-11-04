@@ -18,6 +18,12 @@ import { normalizeLabel } from "./normalize";
 
 export const MAX_ALIASES = 20;
 
+/** True for the United Arab Emirates however it is typed. */
+export function isUaeCountry(country: string): boolean {
+  const c = country.trim().toLowerCase().replace(/\./g, "");
+  return c === "uae" || c === "united arab emirates" || c === "ae";
+}
+
 export const CUSTOMER_VALIDATION_CODES = [
   "required",
   "tooLong",
@@ -34,6 +40,7 @@ export const CUSTOMER_VALIDATION_CODES = [
   "duplicateAlias",
   "aliasIsName",
   "unknownAlias",
+  "trn",
 ] as const;
 
 export type CustomerValidationCode = (typeof CUSTOMER_VALIDATION_CODES)[number];
@@ -126,8 +133,9 @@ export function parseCustomerInput(input: CustomerInput): NormalizedCustomer {
     let code = blank(value.stateCode);
     if (code === "" && fillFromGstin && gstState) code = gstState;
     let addressState: GstStateCode | null = null;
-    if (!isGstStateCode(code)) add(`${prefix}.stateCode`, code === "" ? "required" : "stateCode");
-    else addressState = code;
+    // Optional since schema 27: a foreign address has none. A supplied code must be valid.
+    if (code !== "" && !isGstStateCode(code)) add(`${prefix}.stateCode`, "stateCode");
+    else if (code !== "" && isGstStateCode(code)) addressState = code;
     if (fillFromGstin && gstState && addressState && addressState !== gstState) add(`${prefix}.stateCode`, "gstinState");
 
     let state = blank(value.state);
@@ -137,12 +145,14 @@ export function parseCustomerInput(input: CustomerInput): NormalizedCustomer {
 
     const pincodeText = blank(value.pincode);
     const pincode = pincodeText === "" ? null : pincodeText;
-    if (pincode !== null && !isPincode(pincode)) add(`${prefix}.pincode`, "pincode");
-
     const country = countryText === "" ? "India" : countryText;
+    const indian = country.toLowerCase() === "india";
+    if (pincode !== null && indian && !isPincode(pincode)) add(`${prefix}.pincode`, "pincode");
+    else if (pincode !== null && !indian && pincode.length > 20) add(`${prefix}.pincode`, "tooLong");
+
     if (country.length > 100) add(`${prefix}.country`, "tooLong");
 
-    if (fields.length > before || state === "" || !addressState) return null;
+    if (fields.length > before || state === "") return null;
     return { line1, line2, line3, city, state, stateCode: addressState, pincode, country };
   };
 
@@ -184,6 +194,19 @@ export function parseCustomerInput(input: CustomerInput): NormalizedCustomer {
   }
 
   const notes = clipped(input.notes, 8000, "notes");
+
+  // Foreign customers: printed details only. A UAE TRN is 15 digits.
+  const taxLabel = clipped(input.foreignTaxLabel, 20, "foreignTaxLabel");
+  const taxNumber = clipped(input.foreignTaxNumber.replace(/\s+/g, ""), 30, "foreignTaxNumber");
+  const billingCountry = blank(input.billingAddress.country).toLowerCase();
+  const uae = isUaeCountry(billingCountry) || taxLabel?.toUpperCase() === "TRN";
+  if (taxNumber !== null && uae && !/^\d{15}$/.test(taxNumber)) add("foreignTaxNumber", "trn");
+  const destination = clipped(input.exportDestination, 200, "exportDestination");
+  const currencyNote = clipped(input.exportCurrencyNote, 200, "exportCurrencyNote");
+  const foreign =
+    taxLabel === null && taxNumber === null && destination === null && currencyNote === null
+      ? null
+      : { taxLabel: taxLabel ?? (taxNumber !== null && uae ? "TRN" : null), taxNumber, destination, currencyNote };
   const stateCode: GstStateCode | null = gstState ?? billingAddress?.stateCode ?? null;
 
   if (fields.length > 0 || name === "") throw new CustomerValidationError(fields);
@@ -194,6 +217,7 @@ export function parseCustomerInput(input: CustomerInput): NormalizedCustomer {
     gstin: gstinOk && gstinRaw ? gstinRaw : null,
     pan: panOk && panRaw ? panRaw : null,
     udyamNumber: udyam !== null && isUdyam(udyam) ? udyam : null,
+    foreign,
     stateCode,
     billingAddress,
     shippingSameAsBilling,

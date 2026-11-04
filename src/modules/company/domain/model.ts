@@ -161,7 +161,8 @@ export interface PostalAddress {
   line3: string | null;
   city: string;
   state: string;
-  stateCode: GstStateCode;
+  /** Optional since schema 27. */
+  stateCode: GstStateCode | null;
   pincode: string;
 }
 
@@ -233,7 +234,7 @@ const addressSchema = z.object({
   line3: z.string().nullable(),
   city: z.string(),
   state: z.string(),
-  stateCode: z.string(),
+  stateCode: z.string().nullable(),
   pincode: z.string(),
 });
 
@@ -377,7 +378,7 @@ function addressToInput(address: PostalAddress | null): AddressInput {
     line3: address.line3 ?? "",
     city: address.city,
     state: address.state,
-    stateCode: address.stateCode,
+    stateCode: address.stateCode ?? "",
     pincode: address.pincode,
   };
 }

@@ -7,6 +7,7 @@ import { customerSnapshotSchema } from "@/modules/customers";
 import {
   DOCUMENT_STATUSES,
   MACHINES,
+  HIGHLIGHT_STYLES,
   type CommercialDocument,
   type DocumentAdvance,
   type DocumentLine,
@@ -62,6 +63,8 @@ const spiralSchema = z.object({
   discussionDate: z.string().nullable(),
   basicOnly: z.boolean(),
   machine: z.enum(MACHINES).optional(),
+  machineName: z.string().optional(),
+  highlights: z.array(z.object({ text: z.string(), style: z.enum(HIGHLIGHT_STYLES) })).optional(),
 });
 
 const versionRow = z.object({

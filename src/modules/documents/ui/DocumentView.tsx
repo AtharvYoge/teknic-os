@@ -28,7 +28,7 @@ interface AddressView {
   line3: string | null;
   city: string | null;
   state: string;
-  stateCode: string;
+  stateCode: string | null;
   pincode: string | null;
 }
 
@@ -43,7 +43,7 @@ function Address({ address }: { address: AddressView | null }) {
           <br />
         </>
       )}
-      {[cityPincode(address.city, address.pincode), `${address.state} (${address.stateCode})`].filter((part) => part !== "").join(", ")}
+      {[cityPincode(address.city, address.pincode), `${address.state}${address.stateCode ? ` (${address.stateCode})` : ""}`].filter((part) => part !== "").join(", ")}
     </p>
   );
 }

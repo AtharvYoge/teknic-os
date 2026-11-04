@@ -57,6 +57,20 @@ export interface SpiralRow {
 }
 
 export const MAX_SPIRAL_ROWS = 100;
+export const MAX_SPIRAL_HIGHLIGHTS = 20;
+
+/** How a highlighted word or number prints: brand-yellow background, or bold. */
+export const HIGHLIGHT_STYLES = ["HIGHLIGHT", "BOLD"] as const;
+export type HighlightStyle = (typeof HIGHLIGHT_STYLES)[number];
+
+/**
+ * A word, number or phrase to showcase. Every occurrence in the specification text (machine name,
+ * Kind Attn., rows and note) prints marked. Stored as data, never as HTML.
+ */
+export interface SpiralHighlight {
+  text: string;
+  style: HighlightStyle;
+}
 /**
  * The machine a specification-table document is for. Slicer mirrors Spiral in every respect except
  * the PDF heading and the machine's name. Absent in stored JSON means SPIRAL (every older document).
@@ -79,6 +93,9 @@ export interface SpiralInput {
   basicOnly: boolean;
   /** Absent: SPIRAL. */
   machine?: MachineKind;
+  /** Printed in a "Machine" box above the table. */
+  machineName?: string;
+  highlights?: readonly SpiralHighlight[];
 }
 
 export interface SpiralDetails {
@@ -89,6 +106,10 @@ export interface SpiralDetails {
   basicOnly: boolean;
   /** Absent: SPIRAL (stored only for SLICER, so Spiral documents keep their exact JSON). */
   machine?: MachineKind;
+  /** Absent when blank, so older documents keep their exact JSON. */
+  machineName?: string;
+  /** Absent when none. */
+  highlights?: readonly SpiralHighlight[];
 }
 
 /** The layout of a version from its specification details. */
@@ -426,5 +447,7 @@ export function spiralToInput(spiral: SpiralDetails | null): SpiralInput | null 
     discussionDate: spiral.discussionDate ?? "",
     basicOnly: spiral.basicOnly,
     ...(spiral.machine === "SLICER" ? { machine: spiral.machine } : {}),
+    machineName: spiral.machineName ?? "",
+    highlights: (spiral.highlights ?? []).map((item) => ({ ...item })),
   };
 }
