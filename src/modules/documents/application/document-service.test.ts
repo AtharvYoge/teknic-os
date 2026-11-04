@@ -836,13 +836,13 @@ describe("Slicer layout (mirrors Spiral Machinery)", () => {
     const en = await s.documents.pdfPayload(draft.id, "en");
     expect(en.spiral).toMatchObject({
       heading: "Machine Details",
-      basicCost: { label: "Total Basic cost of Slicer Machine" },
+      basicCost: { label: "Total Basic Cost of the Machine" },
       rows: [{ no: "1.", description: [{ text: "Slitting unit", mark: null }], type: [{ text: "Servo drive", mark: null }] }],
       basicOnly: true,
     });
     const mr = await s.documents.pdfPayload(draft.id, "mr");
     expect(mr.spiral?.heading).toBe("यंत्राचा तपशील");
-    expect(mr.spiral?.basicCost.label).toBe("स्लायसर मशीनची एकूण मूळ किंमत");
+    expect(mr.spiral?.basicCost.label).toBe("मशीनची एकूण मूळ किंमत");
     await s.documents.finalize(spiralDraft.id);
     expect((await s.documents.pdfPayload(spiralDraft.id, "en")).spiral?.heading).toBe("Only Spiral Machinery Details");
 

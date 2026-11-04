@@ -1023,7 +1023,7 @@ export const en = {
         basicCost: "Total Basic cost of Spiral Machine",
         slicerHeading: "Machine Details",
         machine: "Machine:",
-        slicerBasicCost: "Total Basic cost of Slicer Machine",
+        slicerBasicCost: "Total Basic Cost of the Machine",
         note: "Note:",
       },
     },

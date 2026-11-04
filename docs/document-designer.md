@@ -147,7 +147,7 @@ Status: **Phase 7 done** (preview path, parity, performance, accessibility). Pha
 Slicer is a second machine layout that mirrors Spiral Machinery in every respect: the same layout dropdown (Standard / Spiral Machinery / Slicer Machinery), the same specification table, Kind Attn., discussion date, note and "show only basic cost" option, the same conversions and the same Typst templates (`document.typ` and `designed.typ` print whatever heading the payload carries). Only these differ:
 
 - **PDF heading:** "Machine Details" (Marathi: "यंत्राचा तपशील", literally "the machine's details") instead of "Only Spiral Machinery Details".
-- **Machine name:** "Slicer Machine" for the starting priced line and in "Total Basic cost of Slicer Machine" (Marathi: "स्लायसर मशीनची एकूण मूळ किंमत").
+- **Machine name:** "Slicer Machine" for the starting priced line and in "Total Basic Cost of the Machine" (Marathi: "मशीनची एकूण मूळ किंमत").
 - **Labels:** "Slicer Machinery" in the dropdown (Marathi "स्लायसर मशिनरी"), the "Slicer" badge in the documents list ("स्लायसर") and the "Slicer Machinery only" filter ("फक्त स्लायसर मशिनरी").
 - **Folder:** a customer's Slicer PDFs go to `Slicer Machinery/<type folder>`, next to `Spiral Machinery/`.
 

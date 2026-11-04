@@ -1021,7 +1021,7 @@ export const mr: TranslationResources = {
         basicCost: "स्पायरल मशीनची एकूण मूळ किंमत",
         slicerHeading: "यंत्राचा तपशील",
         machine: "मशीन:",
-        slicerBasicCost: "स्लायसर मशीनची एकूण मूळ किंमत",
+        slicerBasicCost: "मशीनची एकूण मूळ किंमत",
         note: "टीप:",
       },
     },
