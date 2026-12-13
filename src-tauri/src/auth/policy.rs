@@ -47,6 +47,32 @@ const BUSINESS_TABLES: &[&str] = &[
     "design_templates",
     "design_assets",
     "brand_kit",
+    "inventory_categories",
+    "inventory_units",
+    "inventory_locations",
+    "suppliers",
+    "inventory_items",
+    "item_suppliers",
+    "inventory_balances",
+    "inventory_counters",
+    "bom_revisions",
+    "bom_lines",
+    "manufacturing_orders",
+    "mo_requirements",
+    "stock_movements",
+    "reservation_entries",
+    "mo_completions",
+    "finished_serials",
+    "purchase_requirements",
+    "purchase_requirement_lines",
+    "purchase_orders",
+    "purchase_order_lines",
+    "goods_receipts",
+    "goods_receipt_lines",
+    "supplier_returns",
+    "dispatches",
+    "inventory_operations",
+    "alert_acknowledgements",
 ];
 
 const OWNER_ONLY_TABLES: &[&str] = &[
@@ -73,6 +99,17 @@ const OWNER_ONLY_TABLES: &[&str] = &[
     "design_templates",
     "design_assets",
     "brand_kit",
+    "inventory_categories",
+    "inventory_units",
+    "inventory_locations",
+    "suppliers",
+    "inventory_items",
+    "item_suppliers",
+    "mo_requirements",
+    "mo_completions",
+    "finished_serials",
+    "supplier_returns",
+    "dispatches",
 ];
 
 const DOCUMENT_OWNER_COLUMNS: &[&str] = &[
@@ -146,24 +183,73 @@ pub fn decide_params(mode: &AccessMode, sql: &str, params: &[serde_json::Value])
         return Ok(());
     }
     let lower = sql.to_ascii_lowercase();
-    if !mentions(&lower, "app_settings") {
-        return Ok(());
-    }
-    let protected = params.iter().any(|param| {
-        param.as_str().is_some_and(|text| {
-            OWNER_SETTING_PREFIXES
+    if mentions(&lower, "app_settings") {
+        let protected = params.iter().any(|param| {
+            param.as_str().is_some_and(|text| {
+                OWNER_SETTING_PREFIXES
+                    .iter()
+                    .any(|prefix| text.starts_with(prefix))
+            })
+        });
+        if protected
+            || OWNER_SETTING_PREFIXES
                 .iter()
-                .any(|prefix| text.starts_with(prefix))
-        })
-    });
-    if protected
-        || OWNER_SETTING_PREFIXES
-            .iter()
-            .any(|prefix| lower.contains(&format!("'{prefix}")))
-    {
-        return Err(forbidden("this setting is limited to the owner"));
+                .any(|prefix| lower.contains(&format!("'{prefix}")))
+        {
+            return Err(forbidden("this setting is limited to the owner"));
+        }
+    }
+    if staff_inventory_forbidden(&lower, params) {
+        return Err(forbidden("this inventory action is limited to the owner"));
     }
     Ok(())
+}
+
+/// Status and movement values staff may not post. The service binds them as parameters.
+fn staff_inventory_forbidden(lower: &str, params: &[serde_json::Value]) -> bool {
+    let hit = |needle: &str| {
+        let token = needle.to_ascii_lowercase();
+        params.iter().any(|param| {
+            param
+                .as_str()
+                .is_some_and(|text| text.eq_ignore_ascii_case(needle))
+        }) || lower.contains(&format!("'{token}'"))
+    };
+    if mentions(lower, "stock_movements") {
+        for kind in [
+            "OPENING_BALANCE",
+            "ADJUSTMENT_IN",
+            "ADJUSTMENT_OUT",
+            "REVERSAL",
+            "SALES_DISPATCH",
+        ] {
+            if hit(kind) {
+                return true;
+            }
+        }
+    }
+    if mentions(lower, "manufacturing_orders") {
+        for status in ["RELEASED", "COMPLETED", "CANCELLED"] {
+            if hit(status) {
+                return true;
+            }
+        }
+    }
+    if mentions(lower, "purchase_orders") {
+        for status in ["ISSUED", "CANCELLED"] {
+            if hit(status) {
+                return true;
+            }
+        }
+    }
+    if mentions(lower, "bom_revisions") {
+        for status in ["ACTIVE", "SUPERSEDED", "ARCHIVED"] {
+            if hit(status) {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 /// `writing` is false for a select. Unrestricted connections are not gated.

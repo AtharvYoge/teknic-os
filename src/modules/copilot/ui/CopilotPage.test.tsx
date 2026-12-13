@@ -14,6 +14,7 @@ import { createCustomerService, emptyCustomerInput } from "@/modules/customers";
 import { createDesignerService } from "@/modules/designer";
 import { createDocumentService } from "@/modules/documents";
 import { createHistoricalService } from "@/modules/historical/services/historical-service";
+import { createInventoryService } from "@/modules/inventory";
 import { createProductService, emptyProductInput } from "@/modules/products";
 import { createSettingsService } from "@/modules/settings";
 import { createMigratedDatabase } from "@/test/database";
@@ -60,6 +61,7 @@ describe("CopilotPage", () => {
       company: createCompanyService(db),
       customers: createCustomerService(db),
       products: createProductService(db),
+      inventory: createInventoryService(db),
       documents: createDocumentService(db, { clock: { ulid: createUlid, now: () => "2030-06-15T04:30:00.000Z" } }),
       historical: createHistoricalService(db),
       designer: createDesignerService(db),

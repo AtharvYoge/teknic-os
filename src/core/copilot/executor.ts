@@ -231,6 +231,17 @@ async function run(name: ToolName, args: Record<string, unknown>, state: TurnSta
       const parsed = parseToolArguments(name, args);
       return { kind: "result", tool: name, value: await gateway.findProductHistory(parsed.query, parsed.includeRejected ?? false), preview: null };
     }
+    case "search_inventory": {
+      const parsed = parseToolArguments(name, args);
+      return { kind: "result", tool: name, value: await gateway.searchInventory(parsed.query), preview: null };
+    }
+    case "inventory_alerts": {
+      return { kind: "result", tool: name, value: await gateway.inventoryAlerts(), preview: null };
+    }
+    case "manufacturing_requirements": {
+      const parsed = parseToolArguments(name, args);
+      return { kind: "result", tool: name, value: await gateway.manufacturingRequirements(parsed.itemId, parsed.quantityMilli), preview: null };
+    }
   }
 }
 

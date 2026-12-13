@@ -98,6 +98,11 @@ export const historicalQuerySchema = z
   .strict();
 
 export const getCompanyProfileSchema = z.object({}).strict();
+export const searchInventorySchema = z.object({ query: z.string().trim().min(1).max(200) }).strict();
+export const inventoryAlertsSchema = z.object({}).strict();
+export const manufacturingRequirementsSchema = z
+  .object({ itemId: id, quantityMilli: quantity })
+  .strict();
 
 export const TOOL_SCHEMAS = {
   search_customers: searchCustomersSchema,
@@ -125,6 +130,9 @@ export const TOOL_SCHEMAS = {
   find_historical_prices: historicalQuerySchema,
   find_customer_history: historicalQuerySchema,
   find_product_history: historicalQuerySchema,
+  search_inventory: searchInventorySchema,
+  inventory_alerts: inventoryAlertsSchema,
+  manufacturing_requirements: manufacturingRequirementsSchema,
 } as const;
 
 export type ToolName = keyof typeof TOOL_SCHEMAS;

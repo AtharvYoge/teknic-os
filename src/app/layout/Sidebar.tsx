@@ -1,6 +1,33 @@
+import { useEffect, useState } from "react";
 import { NavLink } from "react-router";
 import { useTranslation } from "react-i18next";
+import { useServices } from "@/app/app-context";
 import { NAVIGATION } from "@/app/navigation";
+
+function InventoryAlertCount() {
+  const { inventory } = useServices();
+  const [count, setCount] = useState(0);
+  useEffect(() => {
+    let live = true;
+    void inventory.overview().then(
+      (overview) => {
+        if (live) setCount(overview.alertCount);
+      },
+      () => {
+        if (live) setCount(0);
+      },
+    );
+    return () => {
+      live = false;
+    };
+  }, [inventory]);
+  if (count <= 0) return null;
+  return (
+    <span className="ml-auto min-w-5 rounded bg-white/15 px-1 text-center text-[10px] text-white" aria-label={`${count}`}>
+      {count}
+    </span>
+  );
+}
 
 export function Sidebar() {
   const { t } = useTranslation();
@@ -35,6 +62,7 @@ export function Sidebar() {
                   >
                     <Icon className="size-4 shrink-0" aria-hidden />
                     <span className="truncate">{t(`nav.${id}`)}</span>
+                    {id === "inventory" && <InventoryAlertCount />}
                     {planned && <span className="ml-auto size-1.5 rounded-full bg-zinc-700" aria-hidden />}
                   </NavLink>
                 </li>

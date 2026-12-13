@@ -78,5 +78,8 @@ export interface CopilotGateway {
   findHistoricalPrices(query: string, includeRejected?: boolean): Promise<readonly HistoricalHit[]>;
   findCustomerHistory(query: string, includeRejected?: boolean): Promise<readonly HistoricalHit[]>;
   findProductHistory(query: string, includeRejected?: boolean): Promise<readonly HistoricalHit[]>;
+  searchInventory(query: string): Promise<unknown>;
+  inventoryAlerts(): Promise<unknown>;
+  manufacturingRequirements(itemId: string, quantityMilli: number): Promise<unknown>;
   note(tool: string, entityType: string, entityId: string): Promise<void>;
 }

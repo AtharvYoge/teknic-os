@@ -5,6 +5,7 @@ import { createCustomerService, type CustomerService } from "@/modules/customers
 import { createDesignerService, type DesignerHost, type DesignerService } from "@/modules/designer";
 import { createDocumentService, type DocumentService, type PdfRenderer } from "@/modules/documents";
 import { createHistoricalService, type HistoricalService } from "@/modules/historical/services/historical-service";
+import { createInventoryService, type InventoryService } from "@/modules/inventory";
 import { createProductService, type ProductService } from "@/modules/products";
 import { createSettingsService, type SettingsService } from "@/modules/settings";
 import { openAccess, type Access } from "@/modules/identity/access";
@@ -16,6 +17,7 @@ export interface AppServices {
   company: CompanyService;
   customers: CustomerService;
   products: ProductService;
+  inventory: InventoryService;
   documents: DocumentService;
   historical: HistoricalService;
   /** Document Designer: designs, their images and the brand kit. */
@@ -45,6 +47,7 @@ export function createServices(
     company: createCompanyService(db, undefined, undefined, undefined, access),
     customers: createCustomerService(db, undefined, undefined, undefined, access),
     products: createProductService(db, undefined, undefined, undefined, access),
+    inventory: createInventoryService(db, access),
     documents: createDocumentService(db, { access }, pdfRenderer),
     historical: createHistoricalService(db, access),
     designer: createDesignerService(db, access, designerHost),

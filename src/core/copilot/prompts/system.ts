@@ -30,6 +30,12 @@ const TOOL_GUIDE: Record<ToolName, string> = {
   find_customer_history: "Find historical evidence mentioning a customer. These are observations, not the customer master. If GSTIN or address differs from currentCustomer, state both.",
   find_product_history:
     "Find historical evidence mentioning a machine. These are observations, not the product master. If description, tax or price differs from currentProduct, state both.",
+  search_inventory:
+    "Search stock items by name or code. Quote only the returned on-hand, reserved, available and incoming quantities. Do not invent stock or suppliers.",
+  inventory_alerts:
+    "Read current stock alerts. Quote only the returned rows. Do not calculate shortages yourself.",
+  manufacturing_requirements:
+    "Read the material requirement for one finished item and a quantity in milli-units. Quote only the returned required, available and shortage figures.",
 };
 
 export function toolGuide(): string {

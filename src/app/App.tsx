@@ -10,6 +10,7 @@ import { DashboardPage } from "@/modules/dashboard/ui/DashboardPage";
 import { HistoricalDocumentPage, HistoricalImportPage } from "@/modules/historical/ui/HistoricalPages";
 import { DocumentPage } from "@/modules/documents/ui/DocumentPage";
 import { DocumentsPage } from "@/modules/documents/ui/DocumentsPage";
+import { InventoryPage } from "@/modules/inventory/ui/InventoryPage";
 import { ProductFormPage } from "@/modules/products/ui/ProductFormPage";
 import { ProductsPage } from "@/modules/products/ui/ProductsPage";
 import { BackupPage } from "@/modules/backup/ui/BackupPage";
@@ -105,6 +106,7 @@ function SignedInApp({ user, onSignedOut }: { user: SignedInUser; onSignedOut: (
             <Route path="products" element={<ProductsPage />} />
             <Route path="products/new" element={<ProductFormPage />} />
             <Route path="products/:productId" element={<ProductFormPage />} />
+            <Route path="inventory/*" element={<InventoryPage />} />
             <Route path="documents" element={<DocumentsPage />} />
             <Route path="documents/new/:documentType" element={<DocumentPage />} />
             <Route path="documents/:documentId" element={<DocumentPage />} />

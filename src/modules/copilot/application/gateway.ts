@@ -15,6 +15,7 @@ import { lineToInput, paiseToInput, versionToInput } from "@/modules/documents/d
 import type { EvidenceDocument, HistoricalFieldKey } from "@/modules/historical/domain/model";
 import { observedPaise } from "@/modules/historical/extraction/fields";
 import type { HistoricalService } from "@/modules/historical/services/historical-service";
+import type { InventoryService } from "@/modules/inventory";
 import type { ProductService } from "@/modules/products";
 
 export interface CopilotServices {
@@ -24,6 +25,7 @@ export interface CopilotServices {
   products: ProductService;
   documents: DocumentService;
   historical: HistoricalService;
+  inventory?: InventoryService;
 }
 
 function failure(error: unknown): never {
@@ -524,6 +526,56 @@ export function createCopilotGateway(services: CopilotServices): CopilotGateway 
         const hits: HistoricalHit[] = [];
         for (const row of visible) hits.push(await decorate(row, "customer_name", null, null));
         return hits;
+      });
+    },
+
+    searchInventory(query: string) {
+      return guard(async () => {
+        if (!services.inventory) throw new CopilotError("NOT_CONFIGURED", "copilot.inventoryUnavailable");
+        const rows = await services.inventory.listItems({ search: query, limit: 20 });
+        return rows.map((row) => ({
+          id: row.id,
+          sku: row.sku,
+          name: row.name,
+          unit: row.unitCode,
+          onHandMilli: row.onHandMilli,
+          reservedMilli: row.reservedMilli,
+          availableMilli: row.availableMilli,
+          incomingMilli: row.incomingMilli,
+          supplierName: row.supplierName,
+        }));
+      });
+    },
+
+    inventoryAlerts() {
+      return guard(async () => {
+        if (!services.inventory) throw new CopilotError("NOT_CONFIGURED", "copilot.inventoryUnavailable");
+        const rows = await services.inventory.alerts();
+        return rows.map((row) => ({
+          kind: row.kind,
+          severity: row.severity,
+          sku: row.sku,
+          name: row.name,
+          detail: row.detail,
+          acknowledged: row.acknowledged,
+        }));
+      });
+    },
+
+    manufacturingRequirements(itemId: string, quantityMilli: number) {
+      return guard(async () => {
+        if (!services.inventory) throw new CopilotError("NOT_CONFIGURED", "copilot.inventoryUnavailable");
+        const lines = await services.inventory.requirements(itemId, quantityMilli);
+        return lines.map((line) => ({
+          sku: line.sku,
+          name: line.name,
+          unit: line.unitCode,
+          requiredMilli: line.requiredMilli,
+          availableMilli: line.availableMilli,
+          incomingMilli: line.incomingMilli,
+          shortageMilli: line.shortageMilli,
+          supplierName: line.supplierName,
+        }));
       });
     },
 

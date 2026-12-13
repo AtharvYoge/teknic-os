@@ -49,7 +49,9 @@ export type ErrorCode =
   | "FOLDER_FAILED"
   | "TRASH_FILES_FAILED"
   | "DESIGN_REFUSED"
-  | "NOT_AUTHORIZED";
+  | "NOT_AUTHORIZED"
+  | "INVENTORY_NOT_FOUND"
+  | "INVENTORY_REJECTED";
 
 export type ErrorMessageKey = `errors.${keyof typeof en.errors}`;
 

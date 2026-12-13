@@ -28,6 +28,9 @@ const REQUIRED: Record<ToolName, readonly string[]> = {
   find_historical_prices: ["query"],
   find_customer_history: ["query"],
   find_product_history: ["query"],
+  search_inventory: ["query"],
+  inventory_alerts: [],
+  manufacturing_requirements: ["itemId", "quantityMilli"],
 };
 
 function propertiesOf(name: ToolName): Record<string, unknown> {

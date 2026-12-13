@@ -24,9 +24,18 @@ export type Permission =
   | "backup"
   | "settings.ai"
   | "storage.move"
-  | "users.manage";
+  | "users.manage"
+  | "inventory.view"
+  | "inventory.operate"
+  | "inventory.master"
+  | "inventory.approve";
 
-const STAFF_PERMISSIONS = new Set<Permission>(["document.draft", "historical.review"]);
+const STAFF_PERMISSIONS = new Set<Permission>([
+  "document.draft",
+  "historical.review",
+  "inventory.view",
+  "inventory.operate",
+]);
 
 export function allows(role: Role, permission: Permission): boolean {
   return role === "OWNER" || STAFF_PERMISSIONS.has(permission);

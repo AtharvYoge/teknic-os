@@ -6,6 +6,7 @@ import {
   LayoutDashboard,
   MessageSquareText,
   Package,
+  Boxes,
   RefreshCw,
   ScrollText,
   Search,
@@ -47,6 +48,7 @@ export const NAVIGATION: readonly NavSection[] = [
     items: [
       { id: "customers", path: "/customers", icon: Users, planned: false },
       { id: "products", path: "/products", icon: Package, planned: false },
+      { id: "inventory", path: "/inventory", icon: Boxes, planned: false },
       { id: "vault", path: "/vault", icon: Archive, planned: false },
       { id: "trash", path: "/trash", icon: Trash2, planned: false },
       { id: "search", path: "/search", icon: Search, planned: true },
