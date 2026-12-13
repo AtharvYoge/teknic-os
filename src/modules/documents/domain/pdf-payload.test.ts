@@ -5,7 +5,7 @@ import { resources } from "@/i18n";
 import { FONT_SCALE_PERCENT, LOGO_HEIGHT_MM, type IssuerSnapshot } from "@/modules/company";
 import { fileNameFor } from "../application/pdf";
 import type { CommercialDocument } from "./model";
-import { buildPdfPayload, cityPincode, joinedAddress } from "./pdf-payload";
+import { buildPdfPayload, cityPincode, joinedAddress, markRuns } from "./pdf-payload";
 import { documentLayout, issuerLogos, showsBankDetails } from "./presentation";
 import { LEGACY_TERMS_QR_FORMAT, isTermsUrl, termsSha256 } from "./terms-qr";
 
@@ -319,5 +319,24 @@ describe("addresses with missing parts", () => {
     const stateOnly = { line1: null, line2: null, line3: null, city: null, state: "Maharashtra", stateCode: "27", pincode: null };
     expect(joinedAddress(stateOnly)).toBe("Maharashtra (27)");
     expect(joinedAddress({ ...stateOnly, city: "Pune" })).toBe("Pune, Maharashtra (27)");
+  });
+});
+
+describe("Spiral/Slicer highlight marks", () => {
+  it("marks every occurrence, longest phrase first, keeping the printed case", () => {
+    expect(
+      markRuns("Speed 000 rpm; SPEED max", [
+        { text: "speed", style: "BOLD" },
+        { text: "000 rpm", style: "HIGHLIGHT" },
+      ]),
+    ).toEqual([
+      { text: "Speed", mark: "bold" },
+      { text: " ", mark: null },
+      { text: "000 rpm", mark: "highlight" },
+      { text: "; ", mark: null },
+      { text: "SPEED", mark: "bold" },
+      { text: " max", mark: null },
+    ]);
+    expect(markRuns("plain", [])).toEqual([{ text: "plain", mark: null }]);
   });
 });

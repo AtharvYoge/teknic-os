@@ -759,13 +759,13 @@ describe("Spiral Machinery layout", () => {
     expect(finalized.version.spiral).toEqual(draft.version.spiral);
     const payload = await s.documents.pdfPayload(draft.id, "en");
     expect(payload.spiral).toMatchObject({
-      kindAttn: { value: "Mr. Sir" },
+      kindAttn: { value: [{ text: "Mr. Sir", mark: null }] },
       rows: [
-        { no: "1.", description: "Main Spiral\nMin. Dia. 75 mm", type: "10 HP x 2 Nos AC Motor" },
-        { no: "2.", description: "Cascade glue tank", type: "304SS x 1.5 thick" },
+        { no: "1.", description: [{ text: "Main Spiral\nMin. Dia. 75 mm", mark: null }], type: [{ text: "10 HP x 2 Nos AC Motor", mark: null }] },
+        { no: "2.", description: [{ text: "Cascade glue tank", mark: null }], type: [{ text: "304SS x 1.5 thick", mark: null }] },
       ],
       basicCost: { label: "Total Basic cost of Spiral Machine" },
-      note: { text: "Raw material in your scope." },
+      note: { text: [{ text: "Raw material in your scope.", mark: null }] },
       basicOnly: true,
     });
     expect(payload.spiral?.intro).toContain("Quotation");
@@ -836,13 +836,13 @@ describe("Slicer layout (mirrors Spiral Machinery)", () => {
     const en = await s.documents.pdfPayload(draft.id, "en");
     expect(en.spiral).toMatchObject({
       heading: "Machine Details",
-      basicCost: { label: "Total Basic cost of Slicer Machine" },
-      rows: [{ no: "1.", description: "Slitting unit", type: "Servo drive" }],
+      basicCost: { label: "Total Basic Cost of the Machine" },
+      rows: [{ no: "1.", description: [{ text: "Slitting unit", mark: null }], type: [{ text: "Servo drive", mark: null }] }],
       basicOnly: true,
     });
     const mr = await s.documents.pdfPayload(draft.id, "mr");
     expect(mr.spiral?.heading).toBe("यंत्राचा तपशील");
-    expect(mr.spiral?.basicCost.label).toBe("स्लायसर मशीनची एकूण मूळ किंमत");
+    expect(mr.spiral?.basicCost.label).toBe("मशीनची एकूण मूळ किंमत");
     await s.documents.finalize(spiralDraft.id);
     expect((await s.documents.pdfPayload(spiralDraft.id, "en")).spiral?.heading).toBe("Only Spiral Machinery Details");
 

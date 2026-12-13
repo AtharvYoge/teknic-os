@@ -25,6 +25,11 @@ export interface CustomerInput {
   gstin: string;
   pan: string;
   udyamNumber: string;
+  /** Foreign customers (schema 27): e.g. UAE "TRN". Printed only; never used in tax. */
+  foreignTaxLabel: string;
+  foreignTaxNumber: string;
+  exportDestination: string;
+  exportCurrencyNote: string;
   billingAddress: CustomerAddressInput;
   shippingSameAsBilling: boolean;
   shippingAddress: CustomerAddressInput;
@@ -35,6 +40,17 @@ export interface CustomerInput {
   notes: string;
 }
 
+/** Optional foreign/export details (schema 27). Printed on documents only; never used in tax. */
+export interface CustomerForeign {
+  /** e.g. "TRN" for the UAE. */
+  taxLabel: string | null;
+  taxNumber: string | null;
+  /** Port of discharge / final destination. */
+  destination: string | null;
+  /** e.g. "Prices in INR; payable in AED". */
+  currencyNote: string | null;
+}
+
 export interface CustomerAddress {
   /** Optional: a customer may be known only by state (and city). */
   line1: string | null;
@@ -42,7 +58,8 @@ export interface CustomerAddress {
   line3: string | null;
   city: string | null;
   state: string;
-  stateCode: GstStateCode;
+  /** Optional since schema 27 (foreign addresses have none). */
+  stateCode: GstStateCode | null;
   pincode: string | null;
   country: string;
 }
@@ -53,6 +70,7 @@ export interface Customer {
   gstin: string | null;
   pan: string | null;
   udyamNumber: string | null;
+  foreign: CustomerForeign | null;
   stateCode: GstStateCode | null;
   billingAddress: CustomerAddress | null;
   shippingSameAsBilling: boolean;
@@ -126,6 +144,7 @@ export interface NormalizedCustomer {
   gstin: string | null;
   pan: string | null;
   udyamNumber: string | null;
+  foreign: CustomerForeign | null;
   stateCode: GstStateCode | null;
   billingAddress: CustomerAddress | null;
   shippingSameAsBilling: boolean;
@@ -135,13 +154,20 @@ export interface NormalizedCustomer {
   notes: string | null;
 }
 
+const foreignSchema = z.object({
+  taxLabel: z.string().nullable(),
+  taxNumber: z.string().nullable(),
+  destination: z.string().nullable(),
+  currencyNote: z.string().nullable(),
+});
+
 const addressSchema = z.object({
   line1: z.string().nullable(),
   line2: z.string().nullable(),
   line3: z.string().nullable(),
   city: z.string().nullable(),
   state: z.string(),
-  stateCode: z.string(),
+  stateCode: z.string().nullable(),
   pincode: z.string().nullable(),
   country: z.string(),
 });
@@ -155,6 +181,8 @@ export const customerSnapshotSchema = z.object({
   gstin: z.string().nullable(),
   pan: z.string().nullable(),
   udyamNumber: z.string().nullable(),
+  /** Added in schema 27; absent in older snapshots. */
+  foreign: foreignSchema.nullable().optional(),
   stateCode: z.string().nullable(),
   billingAddress: addressSchema.nullable(),
   shippingAddress: addressSchema.nullable(),
@@ -183,6 +211,10 @@ export function emptyCustomerInput(): CustomerInput {
     gstin: "",
     pan: "",
     udyamNumber: "",
+    foreignTaxLabel: "",
+    foreignTaxNumber: "",
+    exportDestination: "",
+    exportCurrencyNote: "",
     billingAddress: { ...EMPTY_ADDRESS },
     shippingSameAsBilling: true,
     shippingAddress: { ...EMPTY_ADDRESS },
@@ -202,7 +234,7 @@ function addressToInput(address: CustomerAddress | null): CustomerAddressInput {
     line3: address.line3 ?? "",
     city: address.city ?? "",
     state: address.state,
-    stateCode: address.stateCode,
+    stateCode: address.stateCode ?? "",
     pincode: address.pincode ?? "",
     country: address.country,
   };
@@ -214,6 +246,10 @@ export function customerToInput(customer: Customer): CustomerInput {
     gstin: customer.gstin ?? "",
     pan: customer.pan ?? "",
     udyamNumber: customer.udyamNumber ?? "",
+    foreignTaxLabel: customer.foreign?.taxLabel ?? "",
+    foreignTaxNumber: customer.foreign?.taxNumber ?? "",
+    exportDestination: customer.foreign?.destination ?? "",
+    exportCurrencyNote: customer.foreign?.currencyNote ?? "",
     billingAddress: addressToInput(customer.billingAddress),
     shippingSameAsBilling: customer.shippingSameAsBilling,
     shippingAddress: addressToInput(customer.shippingAddress),
@@ -244,6 +280,7 @@ export function toCustomerSnapshot(customer: Customer, capturedAt: string): Cust
     gstin: customer.gstin,
     pan: customer.pan,
     udyamNumber: customer.udyamNumber,
+    foreign: customer.foreign ? { ...customer.foreign } : null,
     stateCode: customer.stateCode,
     billingAddress,
     shippingAddress,
@@ -261,6 +298,7 @@ export function customerAuditValue(customer: Customer): {
   gstin: string | null;
   pan: string | null;
   udyamNumber: string | null;
+  foreign: CustomerForeign | null;
   stateCode: string | null;
   billingAddress: CustomerAddress | null;
   shippingSameAsBilling: boolean;
@@ -278,6 +316,7 @@ export function customerAuditValue(customer: Customer): {
     gstin: customer.gstin,
     pan: customer.pan,
     udyamNumber: customer.udyamNumber,
+    foreign: customer.foreign ? { ...customer.foreign } : null,
     stateCode: customer.stateCode,
     billingAddress: copyAddress(customer.billingAddress),
     shippingSameAsBilling: customer.shippingSameAsBilling,

@@ -7,6 +7,7 @@ import type {
   CustomerAddress,
   CustomerAlias,
   CustomerDependencies,
+  CustomerForeign,
   CustomerListItem,
   CustomerNameMatch,
   NormalizedCustomer,
@@ -19,6 +20,10 @@ const customerRow = z.object({
   gstin: column.text().nullable(),
   pan: column.text().nullable(),
   udyam_number: column.text().nullable(),
+  foreign_tax_label: column.text().nullable(),
+  foreign_tax_number: column.text().nullable(),
+  export_destination: column.text().nullable(),
+  export_currency_note: column.text().nullable(),
   state_code: column.text().nullable(),
   notes: column.text().nullable(),
   shipping_same_as_billing: column.boolean(),
@@ -44,7 +49,7 @@ const addressRow = z.object({
   line3: column.text().nullable(),
   city: column.text().nullable(),
   state: column.text(),
-  state_code: column.text(),
+  state_code: column.text().nullable(),
   pincode: column.text().nullable(),
   country: column.text(),
 });
@@ -135,12 +140,18 @@ function optionalStateCode(value: string | null): GstStateCode | null {
   return value;
 }
 
-function requiredStateCode(value: string): GstStateCode {
+function addressStateCode(value: string | null): GstStateCode | null {
+  if (value === null) return null;
   if (!isGstStateCode(value)) throw badRow("customer_addresses.state_code: unknown GST state code.");
   return value;
 }
 
-const CUSTOMER_COLUMNS = `id, name, gstin, pan, udyam_number, state_code, notes, shipping_same_as_billing,
+function foreignParams(foreign: CustomerForeign | null): (string | null)[] {
+  return [foreign?.taxLabel ?? null, foreign?.taxNumber ?? null, foreign?.destination ?? null, foreign?.currencyNote ?? null];
+}
+
+const CUSTOMER_COLUMNS = `id, name, gstin, pan, udyam_number, foreign_tax_label, foreign_tax_number,
+  export_destination, export_currency_note, state_code, notes, shipping_same_as_billing,
   is_active, (SELECT trashed_at FROM customer_trash t WHERE t.customer_id = customers.id) AS trashed_at,
   created_at, updated_at`;
 
@@ -187,7 +198,7 @@ export function createCustomerRepository(db: SqlExecutor): CustomerRepository {
           line3: found.line3,
           city: found.city,
           state: found.state,
-          stateCode: requiredStateCode(found.state_code),
+          stateCode: addressStateCode(found.state_code),
           pincode: found.pincode,
           country: found.country,
         };
@@ -199,6 +210,15 @@ export function createCustomerRepository(db: SqlExecutor): CustomerRepository {
         gstin: row.gstin,
         pan: row.pan,
         udyamNumber: row.udyam_number,
+        foreign:
+          row.foreign_tax_label === null && row.foreign_tax_number === null && row.export_destination === null && row.export_currency_note === null
+            ? null
+            : {
+                taxLabel: row.foreign_tax_label,
+                taxNumber: row.foreign_tax_number,
+                destination: row.export_destination,
+                currencyNote: row.export_currency_note,
+              },
         stateCode: optionalStateCode(row.state_code),
         billingAddress: address("BILLING"),
         shippingSameAsBilling: row.shipping_same_as_billing,
@@ -218,8 +238,9 @@ export function createCustomerRepository(db: SqlExecutor): CustomerRepository {
     async insert(id, customer) {
       await db.execute(
         `INSERT INTO customers (
-           id, name, name_normalized, gstin, pan, udyam_number, state_code, notes, shipping_same_as_billing
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           id, name, name_normalized, gstin, pan, udyam_number, state_code, notes, shipping_same_as_billing,
+           foreign_tax_label, foreign_tax_number, export_destination, export_currency_note
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           id,
           customer.name,
@@ -230,6 +251,7 @@ export function createCustomerRepository(db: SqlExecutor): CustomerRepository {
           customer.stateCode,
           customer.notes,
           customer.shippingSameAsBilling ? 1 : 0,
+          ...foreignParams(customer.foreign),
         ],
       );
     },
@@ -238,7 +260,8 @@ export function createCustomerRepository(db: SqlExecutor): CustomerRepository {
       await db.execute(
         `UPDATE customers
          SET name = ?, name_normalized = ?, gstin = ?, pan = ?, udyam_number = ?, state_code = ?, notes = ?,
-             shipping_same_as_billing = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+             shipping_same_as_billing = ?, foreign_tax_label = ?, foreign_tax_number = ?,
+             export_destination = ?, export_currency_note = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
          WHERE id = ?`,
         [
           customer.name,
@@ -249,6 +272,7 @@ export function createCustomerRepository(db: SqlExecutor): CustomerRepository {
           customer.stateCode,
           customer.notes,
           customer.shippingSameAsBilling ? 1 : 0,
+          ...foreignParams(customer.foreign),
           id,
         ],
       );

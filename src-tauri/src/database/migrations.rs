@@ -375,6 +375,7 @@ mod tests {
         }
         let too_long = "UPDATE customers SET foreign_tax_label = '000000000000000000000'";
         assert!(connection.execute(too_long, []).is_err());
+        // The rebuilt tables keep their LAN sync triggers.
         let triggers: i64 = connection
             .query_row(
                 "SELECT count(*) FROM sqlite_master WHERE type = 'trigger'

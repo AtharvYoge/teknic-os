@@ -58,6 +58,8 @@ function message(t: (key: `customers.validation.${CustomerValidationCode}`) => s
       return t("customers.validation.aliasIsName");
     case "unknownAlias":
       return t("customers.validation.unknownAlias");
+    case "trn":
+      return t("customers.validation.trn");
     default: {
       const exhaustive: never = code;
       return exhaustive;
@@ -675,6 +677,53 @@ export function CustomerFormPage() {
                   patch({ udyamNumber: event.target.value });
                 }}
                 className={controlClass(Boolean(errorAt("udyamNumber")))}
+                spellCheck={false}
+              />
+            </Field>
+          </div>
+          <p className="mt-3 text-zinc-500">{t("customers.fields.foreignHint")}</p>
+          <div className="mt-2 grid grid-cols-2 gap-3">
+            <Field id={`${formId}-foreignTaxLabel`} label={t("customers.fields.foreignTaxLabel")} error={errorAt("foreignTaxLabel")}>
+              <input
+                id={`${formId}-foreignTaxLabel`}
+                value={input.foreignTaxLabel}
+                onChange={(event) => {
+                  patch({ foreignTaxLabel: event.target.value });
+                }}
+                className={controlClass(Boolean(errorAt("foreignTaxLabel")))}
+                spellCheck={false}
+              />
+            </Field>
+            <Field id={`${formId}-foreignTaxNumber`} label={t("customers.fields.foreignTaxNumber")} error={errorAt("foreignTaxNumber")}>
+              <input
+                id={`${formId}-foreignTaxNumber`}
+                value={input.foreignTaxNumber}
+                onChange={(event) => {
+                  patch({ foreignTaxNumber: event.target.value });
+                }}
+                className={controlClass(Boolean(errorAt("foreignTaxNumber")))}
+                spellCheck={false}
+              />
+            </Field>
+            <Field id={`${formId}-exportDestination`} label={t("customers.fields.exportDestination")} error={errorAt("exportDestination")}>
+              <input
+                id={`${formId}-exportDestination`}
+                value={input.exportDestination}
+                onChange={(event) => {
+                  patch({ exportDestination: event.target.value });
+                }}
+                className={controlClass(Boolean(errorAt("exportDestination")))}
+                spellCheck={false}
+              />
+            </Field>
+            <Field id={`${formId}-exportCurrencyNote`} label={t("customers.fields.exportCurrencyNote")} error={errorAt("exportCurrencyNote")}>
+              <input
+                id={`${formId}-exportCurrencyNote`}
+                value={input.exportCurrencyNote}
+                onChange={(event) => {
+                  patch({ exportCurrencyNote: event.target.value });
+                }}
+                className={controlClass(Boolean(errorAt("exportCurrencyNote")))}
                 spellCheck={false}
               />
             </Field>

@@ -25,6 +25,7 @@ use crate::error::{HostError, HostResult};
 
 #[cfg(test)]
 mod designed_tests;
+mod marks;
 pub mod preview;
 pub mod terms_qr;
 
@@ -313,6 +314,8 @@ fn prepare(data: &str, logos: &[PdfLogo], assets: &[PdfAsset]) -> HostResult<Pre
         object.insert("termsQrSizeMm".into(), qr.size_mm.into());
         files.push((file_id(path), Bytes::new(qr.svg.into_bytes())));
     }
+
+    marks::validate(object.get("spiral"))?;
 
     let mut warnings = Vec::new();
     let template = apply_design(object, assets, &mut files, &mut warnings)?;
@@ -973,6 +976,32 @@ mod tests {
             "basicOnly": basic_only,
         });
         serde_json::to_string(&value).unwrap()
+    }
+
+    #[test]
+    fn the_machine_box_and_highlights_render_and_bad_marks_are_refused() {
+        for base in [ENGLISH, MARATHI] {
+            let mut value: serde_json::Value =
+                serde_json::from_str(&spiral_document(base, false)).unwrap();
+            value["spiral"]["machine"] = json!({ "label": "Machine:", "value": [
+                { "text": "Sample Slicer ", "mark": null },
+                { "text": "000", "mark": "highlight" }
+            ]});
+            value["spiral"]["note"]["text"] = json!([
+                { "text": "Synthetic ", "mark": null },
+                { "text": "note", "mark": "bold" }
+            ]);
+            let pages = pages_of(&value.to_string(), &[]);
+            let mut texts = Vec::new();
+            for page in &pages {
+                text_boxes(page, Point::zero(), &mut texts);
+            }
+            let all: String = texts.iter().map(|t| t.3.clone()).collect();
+            assert!(all.contains("Sample Slicer"), "{all}");
+            assert!(all.contains("000"));
+            value["spiral"]["note"]["text"] = json!([{ "text": "x", "mark": "<script>" }]);
+            assert!(render(&value.to_string(), &[]).is_err());
+        }
     }
 
     #[test]
